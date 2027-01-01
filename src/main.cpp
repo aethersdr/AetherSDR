@@ -1,4 +1,5 @@
 #include "gui/MainWindow.h"
+#include "gui/NewInstallDefaults.h"
 #include "gui/ConnectionPanel.h"
 #include "gui/FramelessMessageBox.h"
 #include "gui/SliceColorManager.h"
@@ -608,6 +609,7 @@ int main(int argc, char* argv[])
     // to LogManager. SHistorySoftEdgeDb migration moved here for the same
     // reason.
     AetherSDR::AppSettings::instance().load();
+    AetherSDR::NewInstallDefaults::apply();
     // What AetherSDRUpdater did last time, read once; a rolled-back release
     // is remembered so it is not offered again (RFC #5304 Phase 3).
     AetherSDR::UpdateInstaller::takeSwapResult();

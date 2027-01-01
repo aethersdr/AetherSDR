@@ -146,6 +146,38 @@ public:
         setDeviceField(device, field, QJsonValue(value));
     }
 
+    // A device whose settings are one object (the passive amplifier).
+    static QJsonObject deviceObject(const QString& device)
+    {
+        return deviceObj(device);
+    }
+
+    // False when the store refused the write; the stored settings are then
+    // unchanged, on disk and in the cache.
+    static bool setDeviceObject(const QString& device, const QJsonObject& value)
+    {
+        migrateLegacy();
+        // The update edits the file's value: a change still held for a save
+        // retry goes to the file first, or the update would drop it.
+        AppSettings::instance().save();
+        return AppSettings::instance().updateAppRow(
+            QString::fromLatin1(kRootKey), [&device, &value](const QString& stored) {
+                QJsonObject root = QJsonDocument::fromJson(stored.toUtf8()).object();
+                root[device] = value;
+                return QString::fromUtf8(QJsonDocument(root).toJson(QJsonDocument::Compact));
+            });
+    }
+
+    static void removeDevice(const QString& device)
+    {
+        QJsonObject root = readObj();
+        if (!root.contains(device)) {
+            return;
+        }
+        root.remove(device);
+        write(root);
+    }
+
     static void clearDeviceField(const QString& device, const QString& field)
     {
         QJsonObject root = readObj();

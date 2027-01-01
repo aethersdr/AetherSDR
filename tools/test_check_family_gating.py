@@ -11,6 +11,13 @@ class FamilyGatingTest(unittest.TestCase):
         self.assertEqual(list(gate.findings(text, re.compile('(?!)'))),
                          [(2, 'radio.family()==QLatin1String("aetherd")')])
 
+    def test_retired_predicate(self):
+        code = ('bool usesFlexCommandPlane() const;\n'
+                'model.usesFlexCommandPlane();\n'
+                'auto p = &RadioModel::usesFlexCommandPlane;\n'
+                '// usesFlexCommandPlane()\n"usesFlexCommandPlane()"')
+        self.assertEqual([n for n, _ in gate.findings(code, re.compile("(?!)"))], [1, 2, 3])
+
     def test_unused_slots(self):
         baseline = {"a.cpp": ("x", "x"), "gone.cpp": ("y",)}
         self.assertEqual(list(gate.unused_slots(baseline, {"a.cpp": ["x", "z"]})),

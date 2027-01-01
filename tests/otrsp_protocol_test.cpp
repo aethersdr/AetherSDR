@@ -1,3 +1,4 @@
+#include "FlexSliceStatusTestSupport.h"
 #include "TestSettingsProfile.h"
 #include "core/OtrspProtocol.h"
 #include "core/backends/flex/FlexBackend.h"
@@ -58,6 +59,7 @@ struct Fixture {
         });
         radio.setBackendForTest(std::move(owned), QStringLiteral("otrsp-test"));
         for (int id : {2, 5, 7}) {
+            createOwnedFlexSlice(radio, id);
             SliceDelta delta;
             delta.inUse = true;
             delta.frequency = 14.2;

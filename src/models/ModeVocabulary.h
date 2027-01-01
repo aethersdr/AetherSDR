@@ -85,12 +85,16 @@ inline std::pair<int, int> rttyPassbandEdges(QStringView mode, int widthHz, int 
 // squelch follows the receiver's declared mode restrictions.
 inline bool isDecoderDataMode(QStringView mode)
 {
-    return mode == u"DIGU" || mode == u"DIGL" || mode == u"NT" || isRttyMode(mode);
+    return mode == u"DIGU" || mode == u"DIGL" || mode == u"NT" || mode == u"RAD2"
+        || isRttyMode(mode);
 }
 
+// Modes that transmit a client's data audio. RAD2 stays out: it decodes like a
+// data mode but sends the PC microphone.
 inline bool isDataMode(QStringView mode)
 {
-    return isDecoderDataMode(mode) || mode == u"DFM" || mode == u"DAM";
+    return (isDecoderDataMode(mode) && mode != u"RAD2")
+        || mode == u"DFM" || mode == u"DAM";
 }
 
 // Modes represented by a radio-side DATA flag on top of an analog base mode
@@ -116,6 +120,13 @@ inline bool isVoiceMode(const QString& mode)
 inline bool isVoiceTransmitMode(const QString& mode, const QStringList& receiveOnlyModes)
 {
     return isVoiceMode(mode) && !receiveOnlyModes.contains(mode, Qt::CaseInsensitive);
+}
+
+// Modes whose transmit audio comes from the DAX stream rather than the mic.
+// NFM is analog voice and stays out; DFM is FM data.
+inline bool isDaxTxMode(QStringView mode)
+{
+    return isDataMode(mode);
 }
 
 // CW/CWU use the upper sideband; CWL/CWR explicitly use the reverse sideband.

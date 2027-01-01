@@ -27,7 +27,7 @@ The checks are written so you can do them without putting a signal on the air. W
 
 - [ ] **Your callsign is set** in **Settings → Radio Setup... → Radio → Callsign:** (on macOS, **AetherSDR → Preferences... → Radio**). AetherSDR uses it for PSK Reporter, WSPR and spotting; on a FlexRadio it is also stored on the radio. See [Radio Setup](./radio-setup.md).
 - [ ] **Your callsign and grid are set wherever a feature transmits them.** AetherSDR has no single station grid; each feature that sends one has its own fields:
-  - [RADE Digital Voice](./rade-digital-voice.md) end-of-over frames and FreeDV Reporter: **SpotHub → FreeDV**, **Callsign** (or **Use radio**) and **Grid Square** (or **Use GPS**). See [SpotHub](./spothub.md).
+  - The callsign [RADE Digital Voice](./rade-digital-voice.md) sends with your voice, and FreeDV Reporter: **SpotHub → FreeDV**, **Callsign** (or **Use radio**) and **Grid Square** (or **Use GPS**). See [SpotHub](./spothub.md).
   - The WSPR beacon in **Tools → AetherMap...**: **TX call:** and **Grid:**. See [AetherMap](./psk-reporter-map.md).
   - APRS in [AetherModem Packet Radio](./aethermodem-packet-radio.md): **MY CALLSIGN**, and **GRID** when the radio has no GPS fix.
   - D-STAR: **MYCALL**, which defaults to the radio's callsign. See [D-STAR (ThumbDV)](./d-star-thumbdv.md).
@@ -38,7 +38,7 @@ The checks are written so you can do them without putting a signal on the air. W
 - [ ] **The microphone path is the one you mean to use.** On a FlexRadio, **Mic source** in the **P/CW** applet chooses MIC, BAL, LINE, ACC or PC; for a microphone on this computer, choose **PC**. On a radio that takes its transmit audio over the network, such as a networked Icom, turn on **PC Audio** in the title bar. See [TX Controls](./tx-controls.md).
 - [ ] **The computer's Input device is your real microphone,** not a virtual device such as a DAX microphone. Check **Settings → Radio Setup... → Audio**. See [Audio Settings](./audio-settings.md).
 - [ ] **The Mic level gauge in the P/CW applet moves when you speak.**
-- [ ] **AetherTX is set up, if you use a computer microphone.** AetherTX shapes only a microphone on this computer. Open **Tools → AetherTX...**, check which stages are ticked, and set the **Gate** stage so it opens on your voice and closes between words. Use **REC / PLAY** to record and hear your processed audio **without keying the radio**. See [Aetherial Audio](./aetherial-audio.md).
+- [ ] **AetherTX is set up, if you use a computer microphone.** AetherTX shapes only a microphone on this computer. Open **Tools → AetherTX...**, check which stages are ticked, and switch on **RN2** on the **Tube** page if your room is noisy. Use **REC / PLAY** to record and hear your processed audio **without keying the radio**. See the [AetherTX Guide](./aethertx-guide.md).
 
 ### Power, tuner and antenna
 

@@ -18,6 +18,21 @@ Every slice has a VFO widget (the "flag") floating on the spectrum next to its f
 - **Double-click** to type a frequency directly. Accepts `14.225` (MHz), `14225` (kHz), `14225000` (Hz) or `14.225.000` (dotted). Until you start editing, the box follows the slice if something else retunes it.
 - On XVTR bands: `1446` = 144.6 MHz (the decimal goes after the third digit).
 - Click the slice letter badge to **collapse** the flag to a compact label; click the collapsed label to expand it again. Right-click → Add Spot works in both forms.
+- **View → VFO Font Size** sets the default frequency size (Small, Medium or Large). On **AetherSDR 2027**, the frequency starts at Medium unless you pick another size.
+
+### Flag style (AetherSDR 2027)
+
+On the **AetherSDR 2027** theme, **View → VFO Flag Style** switches every VFO flag live between five glass finishes (on **AetherSDR 2026** and **Default Light**, the menu is dimmed because those themes draw the classic flat flag):
+
+| Style | Look |
+|-------|------|
+| **Chrome Prism** | Lit glass in a brushed chrome rim with a recessed frequency well (showing faint unlit segments), signal-reactive bottom glow, glass signal tube, faceted badges, and matching SmartMTR. Turns red while transmitting. |
+| **Clear Obsidian** *(default)* | Smoked translucent obsidian glass with a 1 px top bevel, sapphire rim, and quiet bottom glow so live spectrum traces show softly behind the flag. |
+| **Frosted Obsidian** | Denser satin obsidian with a static frosted sheen matching the applet headers for higher contrast over busy bands. |
+| **Anchored Edge Glass** | Translucent obsidian with a luminous rail and soft inward glow along the edge touching the VFO tuning line (flips sides with the flag and shifts warm red while transmitting). |
+| **Adaptive Frost** | Clear Obsidian while compact, stepping to Frosted Obsidian whenever a tab or meter selector is open. |
+
+<img src="/img/vfo/flag-styles.png" width="940" alt="The same VFO flag at 14.225.000 in each style. Chrome Prism has a bright chrome rim, a dark recessed frequency well with glowing digits and a cyan edge. Clear Obsidian is see-through dark glass. Frosted Obsidian is denser and grainy. Anchored Edge Glass has a bright rail down its right edge. Adaptive Frost looks like Clear Obsidian, and like Frosted Obsidian with its DSP tab open." />
 
 ### Tuning indicator (CW and RTTY)
 
@@ -47,7 +62,7 @@ In both modes:
 
 ### Meter
 
-Below the frequency is the signal meter. **Click it** to choose between the classic **S-Meter** bar and **SmartMTR**, which adds min/max extremes markers, numeric values and a transmit meter (Mic Level, SWR, Power or Compression). The choice applies to every flag. Full details are on [Meters](./meters.md).
+Below the frequency is the signal meter. **Click it** to choose between the classic **S-Meter** bar and **SmartMTR**, which adds min/max extremes markers, numeric values and a transmit meter (Mic Level, SWR, Power or Compression). New installs start with SmartMTR; upgrading keeps the meter you had. The choice applies to every flag. Full details are on [Meters](./meters.md).
 
 <img src="/img/screens/vfo-meter-selector.png" width="316" alt="VFO flag with the meter selector open below the tab row: S-Meter (selected) and SmartMTR buttons, a Show extremes checkbox, Extremes speed Medium, Show values None, TX meter None and a Show meter type checkbox." />
 
@@ -90,7 +105,7 @@ The slice's filter width sets the audio bandwidth. One slice at a time can use *
 
 Where the stereo comes from depends on the slice's receiver:
 
-- **FlexRadio:** AetherSDR decodes the panadapter's DAX IQ on channel 1 and mutes the radio's own AM audio for that slice while stereo is playing. If the IQ stops, the radio's mono audio comes back by itself. The stereo audio plays through AetherSDR, so it needs **PC Audio** on; with PC Audio off you keep hearing the radio's mono. The stereo audio is silent while you transmit, and returns a moment after you unkey; in full duplex it keeps playing. Turning **Stereo** on or retuning may recenter the panadapter on the slice; if you drag the panadapter too far from the station, you hear mono until it is back in range. While stereo plays, the slice's mute button and Mute All silence the stereo audio. It needs a radio with DAX IQ and DAX IQ channel 1 free (not used by WFM, the DAX IQ applet or TCI), and it can't run while RADE is active.
+- **FlexRadio:** AetherSDR decodes the panadapter's DAX IQ on channel 1 and mutes the radio's own AM audio for that slice while stereo is playing. If the IQ stops, the radio's mono audio comes back by itself. The stereo audio plays through AetherSDR, so it needs **PC Audio** on; with PC Audio off you keep hearing the radio's mono. The stereo audio is silent while you transmit, and returns a moment after you unkey; in full duplex it keeps playing. Turning **Stereo** on or retuning may recenter the panadapter on the slice; if you drag the panadapter too far from the station, you hear mono until it is back in range. While stereo plays, the slice's mute button and Mute All silence the stereo audio. It needs a radio with DAX IQ and DAX IQ channel 1 free (not used by WFM, the DAX IQ applet or TCI).
 - **KiwiSDR or Web-888:** when the slice uses one as its RX antenna, AetherSDR asks the receiver for IQ and decodes it. See [KiwiSDR and Web-888](./kiwisdr-and-web-888.md).
 
 ### Filter widen and narrow shortcuts
@@ -228,7 +243,6 @@ No stereo pilot is being received, so the audio stays mono.
 The FlexRadio path couldn't start. The message says why:
 
 - **C-QUAM stereo needs DAX IQ channel 1 to be free** (or **…which WFM is using**) — stop WFM, or set the DAX IQ applet or TCI to another channel.
-- **C-QUAM stereo cannot run while RADE is active** — turn RADE off first.
 - **C-QUAM stereo needs DAX IQ, which this radio does not provide** — use a KiwiSDR as the slice's RX antenna instead.
 
 ### The flag is a small label with no controls

@@ -27,6 +27,8 @@ class PskReporterClient;
 class RadioModel;
 class TransmitModel;
 class WsprSpotFeed;
+class PathForecastFeature;
+class PathForecastLayerModel;
 struct PskReporterSpot;
 
 // AetherMap, the PSK Reporter reception map (Tools menu): a CanonWindow
@@ -42,11 +44,10 @@ public:
     // propForecast may be null; the band-conditions row is simply hidden
     // when no propagation client is available.
     // wsprFeed may be null: the WSPR receiver's decodes are then not shown.
-    explicit PskReporterMapDialog(AudioEngine* audioEngine,
-                                  RadioModel* radioModel,
-                                  PropForecastClient* propForecast = nullptr,
-                                  WsprSpotFeed* wsprFeed = nullptr,
-                                  QWidget* parent = nullptr);
+    // `pathForecast` must not be null.
+    PskReporterMapDialog(AudioEngine* audioEngine, RadioModel* radioModel,
+                         PropForecastClient* propForecast, WsprSpotFeed* wsprFeed,
+                         PathForecastLayerModel* pathForecast, QWidget* parent = nullptr);
     ~PskReporterMapDialog() override;
 
     // Every way the window closes ends here: the close button and the window
@@ -59,6 +60,8 @@ protected:
     void showEvent(QShowEvent* event) override;
 
 private:
+    void showHistoryStatus();
+    void confirmDeleteHistory();
     void rebuildMarkers();
     void updateHomeFromRadio();
     void onLookbackChanged(int index);
@@ -102,7 +105,6 @@ private:
     // Called from reassertBeaconChannel(), i.e. at the KEY and not at arm, so
     // the operator's own station keeps its audio processing (and VOX) for the
     // whole time the beacon is merely waiting for its slot.
-    void borrowBeaconSpeechChain(TransmitModel& tx);
     void restoreBorrowedTxState(const TxCoordinator::Request& original);
 
     QPointer<AudioEngine> m_audioEngine;
@@ -117,6 +119,11 @@ private:
     // The WSPR receiver on the radio: stations this station heard, as
     // reports, shown alongside PSK Reporter's.
     QPointer<WsprSpotFeed> m_wsprFeed;
+    QCheckBox* m_collectReportsCheck{nullptr};
+    QPushButton* m_deleteHistoryButton{nullptr};
+    QLabel* m_historyProblem{nullptr};
+    PathForecastFeature* m_pathForecast{nullptr};
+    QPointer<PathForecastLayerModel> m_forecastModel;
     QVector<PskReporterSpot> m_wsprReports;
     PropForecastClient* m_propForecast{nullptr};
     MapDisplayWidget*   m_mapView{nullptr};
@@ -178,13 +185,7 @@ private:
     int                 m_beaconPrevTxFilterLow{0};
     int                 m_beaconPrevTxFilterHigh{0};
     bool                m_beaconTxFilterSaved{false};
-    // The station TX processing the beacon switches off for the duration of a
-    // frame, and the values to hand back afterwards. Flex command plane only.
-    bool                m_beaconTxChainSaved{false};
-    bool                m_beaconPrevSpeechProc{false};
-    bool                m_beaconPrevCompander{false};
-    bool                m_beaconPrevVox{false};
-    bool                m_beaconPrevTxEq{false};
+    RadioModel::WsprProcessing m_beaconProcessing;
     bool                m_beaconArmed{false};
     bool                m_beaconTransmitting{false};
     bool                m_beaconStoppedByTimeout{false};

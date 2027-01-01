@@ -34,6 +34,13 @@ Rules that come with the store:
 
 - **Never include `sqlite3.h` outside `src/core/SettingsDatabase.cpp`** — the
   engine is a single-point seam (see `third_party/sqlite/README.md`).
+  Data that is no setting and needs a file of its own, such as AetherMap's
+  report history, uses `src/core/SqliteFile.h`, which is implemented there.
+  AetherMap compares report arrival and deletion times using the computer's
+  uptime. These timestamps are comparable only on one computer during one
+  boot. A synced settings folder cannot order deletions across computers.
+  After a restart, a queued report can be discarded if processing crosses
+  the previous boot's recorded deletion uptime.
 - **Credentials never go in the settings store.** QtKeychain (service
   `"AetherSDR"`) is the only persistent credential store; without keychain
   support a credential is session-only via

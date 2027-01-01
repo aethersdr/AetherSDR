@@ -1,23 +1,9 @@
-#include "FlexCommandTestSupport.h"
-// Controls that were silently dead on a radio with no Flex command plane
-// (HL2, ANAN, Icom, RTL), although the radio could do what they ask through a
-// path another control already uses. Each case below pins one reroute or one
-// refusal at the model/seam level, against a backend with NO command plane and
-// a call log in place of hardware.
-//
-// The Flex half of every change is pinned too, as wire text: where a caller
-// used to write `slice set ...` by hand and now calls a SliceModel setter, the
-// setter's output -- commandReady, plus the receive intents a real FlexBackend
-// encodes -- is compared with the exact strings the hand written version
-// produced. That is the claim "a Flex sees the same commands",
-// checked rather than asserted -- with one deliberate exception, pinned as
-// such: a net filter stored with positive lower-sideband edges is now mirrored
-// by setFilterWidth() before it is sent.
-//
-// Socket-free: an injected stub backend, an unopened RadioConnection where a
-// command plane has to exist, and no transport, DSP or radio of any kind.
-// Nothing is keyed.
+// Exercise direct controls and refusals on an injected backend, then check
+// the wire output a real FlexBackend produces from the same typed intents.
+// setFilterWidth() mirrors positive lower-sideband net edges before dispatch.
+// The fixtures use unopened writers and never key a radio.
 
+#include "FlexCommandTestSupport.h"
 #include "ModelControlWireSpy.h"
 #include "TestSettingsProfile.h"
 #include "core/AppSettings.h"
@@ -213,8 +199,7 @@ struct Fixture {
     }
 };
 
-// The Flex wire text in send order: the slice's commandReady and the receive
-// intents a real FlexBackend encodes through its slice sink.
+// Observe the encoded requests at the Flex sink in dispatch order.
 struct FlexWire {
     QStringList lines;
     explicit FlexWire(Fixture& f)
@@ -222,8 +207,6 @@ struct FlexWire {
         f.backend->flex = std::make_unique<FlexBackend>();
         f.backend->flex->setSliceCommandSinkForTest(
             [this](const QString& c) { lines.append(c); });
-        QObject::connect(f.slice, &SliceModel::commandReady,
-                         [this](const QString& c) { lines.append(c); });
     }
 };
 

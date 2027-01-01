@@ -84,7 +84,7 @@ void modelBudget()
     QVector<quint64> positions;
     auto queue = std::make_shared<SpeakerFrameQueue>(&owner, [&](const PcmFrame& frame) {
         positions.append(frame.firstSample());
-    }, clockNs, SpeakerFrameQueue::kModelBudgetMs, [&](quint64 lost) {
+    }, clockNs, SpeakerFrameQueue::Delivery::Model, [&](quint64 lost) {
         warnings.append(lost);
     });
     auto send = [&] {
@@ -113,18 +113,83 @@ void modelBudget()
         send();
     }
     drain(owner);
-    check(positions.size() == 104 && positions[96] == 128 && warnings == QVector<quint64>{1},
+    constexpr int kBatch = SpeakerFrameQueue::kMaxModelBatch;
+    check(positions.size() == 96 + kBatch && positions[96] == 128 && warnings == QVector<quint64>{1},
           "two seconds of model audio fits and the first overflow is reported");
     now = PcmFrame::clockNs() + 2'000'000'001;
-    for (int i = 0; i < 46; ++i) {
+    for (int i = kBatch; i < 375; i += kBatch) {
         drain(owner);
     }
-    check(positions.size() == 104 && warnings.size() == 1, "expiration warnings are rate limited");
+    check(positions.size() == 96 + kBatch && warnings.size() == 1, "expiration warnings are rate limited");
     now += 5'000'000'000;
     send();
     drain(owner);
-    check(warnings == QVector<quint64>{1, 368}, "next warning includes suppressed losses");
+    check(warnings == QVector<quint64>{1, 376 - kBatch}, "next warning includes suppressed losses");
     queue->close();
+}
+
+void recurringModelStalls()
+{
+    QObject owner;
+    PcmProducer source;
+    source.start();
+    now = 0;
+    quint64 delivered = 0;
+    quint64 lost = 0;
+    bool contiguous = true;
+    auto queue = std::make_shared<SpeakerFrameQueue>(&owner, [&](const PcmFrame& frame) {
+        contiguous = contiguous && frame.firstSample() == delivered * 128;
+        ++delivered;
+    }, clockNs, SpeakerFrameQueue::Delivery::Model, [&](quint64 count) { lost += count; });
+
+    // 20 blocks of 128 stereo samples at 24 kHz span about 107 ms.
+    // Service one event per burst, even if the queue posts a continuation.
+    for (int turn = 0; turn < 50; ++turn) {
+        for (int i = 0; i < 20; ++i) {
+            queue->push(source.produce(QVector<float>(256)).value());
+        }
+        drain(owner);
+    }
+    const SpeakerFrameQueue::Stats stats = queue->stats();
+    check(delivered == 1000 && contiguous && !lost && !stats.overflow && !stats.expired,
+          "recurring display stalls cannot outrun a fast recording consumer");
+    queue->close();
+}
+
+void modelTurnBudget()
+{
+    QObject owner;
+    PcmProducer source;
+    source.start();
+    now = PcmFrame::clockNs();
+    int delivered = 0;
+    auto queue = std::make_shared<SpeakerFrameQueue>(&owner, [&](const PcmFrame&) {
+        ++delivered;
+        now += 200'000;
+        drain(owner);
+    }, clockNs, SpeakerFrameQueue::Delivery::Model);
+    for (int i = 0; i < 20; ++i) {
+        queue->push(source.produce(QVector<float>(256)).value());
+    }
+    drain(owner);
+    check(delivered == 10 && queue->stats().wakes == 2,
+          "model catch-up yields after two milliseconds and posts one continuation");
+    drain(owner);
+    check(delivered == 20 && queue->stats().wakes == 2, "the continuation finishes the remaining audio");
+    queue->close();
+
+    // A long presentation delay must not enable model catch-up on the device.
+    delivered = 0;
+    auto playback = std::make_shared<SpeakerFrameQueue>(&owner, [&](const PcmFrame&) {
+        ++delivered;
+    }, clockNs);
+    playback->setPlaybackBudgetMs(SpeakerFrameQueue::kModelBudgetMs);
+    for (int i = 0; i < 20; ++i) {
+        playback->push(source.produce(QVector<float>(256)).value());
+    }
+    drain(owner);
+    check(delivered == 8 && playback->stats().wakes == 2, "buffer size does not change playback work");
+    playback->close();
 }
 
 void slowConsumer()
@@ -220,6 +285,8 @@ int main(int argc, char** argv)
     QCoreApplication app(argc, argv);
     limits();
     modelBudget();
+    recurringModelStalls();
+    modelTurnBudget();
     slowConsumer();
     lifetime();
     return failures ? 1 : 0;

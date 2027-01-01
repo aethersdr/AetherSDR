@@ -27,6 +27,7 @@ The same folder also holds:
 | `settings-backups/` | Verified automatic backups of the database |
 | `settings-quarantine/` | Where a damaged database is moved if one is ever found |
 | `logs/` | Application logs and support bundles. See [Support and Logging](./support-and-logging.md). |
+| `satellites/` | Orbit data fetched for the SAT applet, and your own `satellites.json` if you add one. See [Satellite Passes](./satellite-passes.md). It appears once the applet has been opened, and the orbit data in it is fetched again if deleted. |
 
 To print the exact database path on your machine, run `AetherSDR --config path` (see [Using the command line](#using-the-command-line-aethersdr---config)).
 

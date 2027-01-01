@@ -599,7 +599,7 @@ existing occupancy edge rather than publishing another `sliceAdded`. The
 resource adapter observes the same model graph; this adds no client-control
 method or transmit authority. Waveform-specific slice status retains its
 separate compatibility route. Native backend values remain on `sliceChanged`;
-Demo's synthetic transport contributes lifecycle only.
+Demo publishes its own session, display and slice observations and supplies receive data directly.
 
 The headless daemon also owns a bounded, observe-only `radioCatalogue` through
 the normalized `RadioDiscoverySource` seam. Native discovery adapters stay under
@@ -692,8 +692,9 @@ at the queued transport boundary. Unknown allocation outcomes retain bounded
 reservations; a late reply can clean only its original, still-owned allocation.
 These control-plane operations do not select DAX TX, change the global DAX input,
 or grant keying authority. Native RX and host EQ retain their local routes;
-sample formats, resamplers and DSP scheduling are unchanged. DAX/IQ status
-decoding above the seam and the remaining command-plane sites are still M4 work.
+sample formats, resamplers and DSP scheduling are unchanged. Flex status decoding and stream and pan creation reply parsing live in the
+backend. The model applies typed observations, including DAX/IQ ownership
+facts, and retains registration and transmit policy.
 The desktop adapter has not landed; UI code still consumes models directly, and that
 remains correct. The remote-engine backend ([`aetherd-remote-backend.md`](aetherd-remote-backend.md))
 is not that adapter: it is a radio family whose "radio" is a remote aetherd. New resource fields belong in the adapter and the versioned

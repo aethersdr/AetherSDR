@@ -395,12 +395,9 @@ inline PassbandGeometry classifyPassbandGeometry(std::string_view mode,
         if ((u == "WFM" || u == "WBFM") && width < 20000) {
             return PassbandGeometry::UnexpectedWidth;
         }
-        if (width < 2500) {
-            return PassbandGeometry::UnexpectedWidth;
-        }
         return PassbandGeometry::Valid;
     }
-    if (u == "USB" || u == "DIGU" || u == "FDV" || u == "FDVU" || u == "NT") {
+    if (u == "USB" || u == "DIGU" || u == "FDV" || u == "FDVU" || u == "RAD2" || u == "NT") {
         // Wide SSB IF filters (e.g. 3.6 kHz centered at +1500 Hz -> -300..3300)
         // can extend slightly past 0 Hz while still centered strictly above the carrier.
         return (static_cast<long long>(lowHz) + highHz > 0 && highHz > 0)

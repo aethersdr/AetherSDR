@@ -9,6 +9,7 @@
 //   wire round-trips and pin current baseline defects before the fix PR.
 
 #include "TestSettingsProfile.h"
+#include "core/DigitalVoiceModeRegistry.h"
 #include "core/RadioCertification.h"
 #include "core/backends/IRadioBackend.h"
 #include "core/backends/icom/CivCodec.h"
@@ -17,22 +18,26 @@
 #include "core/backends/sim/SimBackend.h"
 #include "models/RadioModel.h"
 #include "models/SliceModel.h"
+#include "models/TransmitModel.h"
 
 #include <QCoreApplication>
 #include <QEvent>
 #include <QPointer>
 #include <QJsonArray>
 #include <QJsonObject>
+#include <QJsonValue>
 #include <QList>
 #include <QMap>
 #include <QMetaObject>
 #include <QString>
 #include <QStringList>
+#include <QTimer>
 
 #include <algorithm>
 #include <array>
 #include <cstdint>
 #include <cstdio>
+#include <functional>
 #include <memory>
 #include <optional>
 #include <ranges>
@@ -52,7 +57,7 @@ public:
     }
     static void stageSquelchModeConsistency(RadioCertification& cert)
     {
-        cert.stageSquelchModeConsistency();
+        cert.stageSquelchModeConsistency({});
     }
     static void stageModeContractAudit(RadioCertification& cert)
     {
@@ -168,6 +173,8 @@ struct TuneProofFaults {
     enum class WidthReply { Combined, Missing, BeforeMode, LowOnly, Queued };
     WidthReply widthReply = WidthReply::Combined;
     bool ignoreFilters = false;
+    bool savedFilterSlot = false;
+    bool refuseRestore = false;
     bool ignoreModes = false;
     bool silentRewrite = false;
     bool cwuAlias = false;
@@ -189,6 +196,10 @@ public:
         : m_advertised(std::move(advertisedModes)), m_faults(faults)
     {
         m_caps.canTransmit = false;
+        if (faults.savedFilterSlot) {
+            // A different receiver can own the focused (default) controls.
+            m_caps.sliceFilterControls[0].presets = {{1, "FIL1", 2400}, {2, "FIL2", 1800}};
+        }
         m_caps.hasModeIndependentSquelch = false;
         m_caps.squelchLevelScale = legacyDbmSquelchScale();
         m_caps.squelchLevelScale->controlUnavailableModes = {
@@ -206,6 +217,9 @@ public:
             ? ReceiveControlPolicy::Optimistic : ReceiveControlPolicy::Confirmed;
     }
     int modeWrites = 0;
+    QStringList modesRequested;
+    std::function<void(int)> onModeWrite;
+    std::function<void(int, int)> onFilterWrite;
     QString firstRequestedMode;
     int filterWrites = 0;
     int secondaryWrites = 0;
@@ -239,6 +253,8 @@ public:
     void setSliceMode(int sliceId, const QString& mode) override
     {
         ++modeWrites;
+        modesRequested << mode;
+        if (onModeWrite) { onModeWrite(modeWrites); }
         if (modeWrites == 1) { firstRequestedMode = mode; }
         if (sliceId != 0) { ++secondaryWrites; }
         if (m_faults.ignoreModes) {
@@ -303,6 +319,7 @@ public:
     void setSliceFilter(int sliceId, int lowHz, int highHz) override
     {
         ++filterWrites;
+        if (onFilterWrite) { onFilterWrite(lowHz, highHz); }
         SliceState& st = m_slices[sliceId];
         if (m_faults.ignoreFilters) {
             SliceDelta preview;
@@ -312,8 +329,10 @@ public:
             emit sliceChanged(sliceId, preview);
             return;
         }
-        st.lo = lowHz;
-        st.hi = highHz;
+        if (!m_faults.refuseRestore || filterWrites != 3) {
+            st.lo = lowHz;
+            st.hi = highHz;
+        }
         SliceDelta d;
         d.filterLow = st.lo;
         d.filterHigh = st.hi;
@@ -602,6 +621,29 @@ void testFaultInjectionDetection()
               "a genuine advertised change without a report stops the sweep and cannot count as retained");
     }
 
+    for (bool savedSlot : {true, false}) {
+        RadioModel radio;
+        auto backend = std::make_unique<TuneProofBackend>(modes,
+            TuneProofFaults{.savedFilterSlot = savedSlot, .refuseRestore = !savedSlot});
+        TuneProofBackend* raw = backend.get();
+        radio.setBackendForTest(std::move(backend), QStringLiteral("sim"));
+        raw->emitInitialSlice(0, QStringLiteral("USB"));
+        RadioCertification cert(&radio, nullptr);
+        RadioCertificationTestAccess::setFastSettle(cert);
+        RadioCertificationTestAccess::stagePassbandTuning(cert, {});
+        const QJsonObject stage = findStage(cert, QStringLiteral("passband-tuning"));
+        const QJsonObject width = stage["measured"].toObject()["widthTuning"].toObject();
+        if (savedSlot) {
+            check(raw->filterWrites == 0 && width["result"] == "skipped",
+                  "a width probe must never edit a receiver's saved filter slot");
+        } else {
+            check(raw->filterWrites == 3 && width["restored"] == false
+                      && width["requestedRestore"] == "100..2900" && width["readbackRestore"] == "100..2800"
+                      && stage["concern"].toString().contains("restoration mismatch"),
+                  "a fresh report of the wide filter does not confirm restoration");
+        }
+    }
+
     using Reply = TuneProofFaults::WidthReply;
     for (Reply reply : {Reply::Missing, Reply::BeforeMode, Reply::LowOnly, Reply::Queued}) {
         RadioModel radio;
@@ -659,11 +701,12 @@ void testFaultInjectionDetection()
     {
         RadioModel radio;
         TuneProofFaults f;
+        f.silentRewrite = true;
         f.stickyCwWidthOnDigu = true;
         auto backend = std::make_unique<TuneProofBackend>(modes, f);
         TuneProofBackend* raw = backend.get();
         radio.setBackendForTest(std::move(backend), QStringLiteral("sim"));
-        raw->emitInitialSlice(0, QStringLiteral("USB"), 0);
+        raw->emitInitialSlice(0, QStringLiteral("CW"), 0);
 
         RadioCertification cert(&radio, nullptr);
         RadioCertificationTestAccess::setFastSettle(cert);
@@ -734,6 +777,132 @@ void testFaultInjectionDetection()
 // ---------------------------------------------------------------------------
 // Part 2: All-Icom-Models Bidirectional Wire Audit (Option A baseline proof)
 // ---------------------------------------------------------------------------
+// A key-down during the tune stages is the operator going on the air.
+// ---------------------------------------------------------------------------
+void testTuneStopsWhenKeyed()
+{
+    const QStringList modes{QStringLiteral("USB"), QStringLiteral("LSB"), QStringLiteral("CW"),
+                            QStringLiteral("AM"), QStringLiteral("FM"), QStringLiteral("DIGU")};
+    RadioCertification::Options options;
+    options.phase = RadioCertification::Phase::Tune;
+    {
+        RadioModel radio;
+        auto backend = std::make_unique<TuneProofBackend>(modes);
+        TuneProofBackend* raw = backend.get();
+        radio.setBackendForTest(std::move(backend), QStringLiteral("sim"));
+        raw->emitInitialSlice(0, QStringLiteral("USB"), 0);
+        radio.transmitModel().setTransmitting(true);
+        RadioCertification cert(&radio, nullptr);
+        RadioCertificationTestAccess::setFastSettle(cert);
+        cert.run(options);
+        check(!raw->modeWrites && !raw->filterWrites
+                  && findStage(cert, QStringLiteral("mode-map")).value(QStringLiteral("observation"))
+                         .toString().contains(QStringLiteral("keyed")),
+              "tune does not start while the transmitter is keyed");
+        check(radio.transmitModel().isTransmitting(), "the refused run leaves the over alone");
+    }
+    for (const auto phase : {RadioCertification::Phase::Tune, RadioCertification::Phase::All}) {
+        options.phase = phase;
+        RadioModel radio;
+        auto backend = std::make_unique<TuneProofBackend>(modes);
+        TuneProofBackend* raw = backend.get();
+        radio.setBackendForTest(std::move(backend), QStringLiteral("sim"));
+        raw->emitInitialSlice(0, QStringLiteral("USB"), 0);
+        int writesWhileKeyed = 0;
+        bool unkeyedByOperator = false;
+        raw->onModeWrite = [&](int count) {
+            if (radio.transmitModel().isTransmitting()) { ++writesWhileKeyed; }
+            if (count != 2) { return; }
+            radio.transmitModel().setTransmitting(true);
+            QTimer::singleShot(250, &radio, [&] {
+                unkeyedByOperator = radio.transmitModel().isTransmitting();
+                radio.transmitModel().setTransmitting(false);
+            });
+        };
+        RadioCertification cert(&radio, nullptr);
+        RadioCertificationTestAccess::setFastSettle(cert);
+        cert.run(options);
+        check(raw->modeWrites == 3 && writesWhileKeyed == 0 && raw->filterWrites == 0,
+              "a key-down ends the sweep, and nothing is written during the over");
+        check(unkeyedByOperator, "the diagnostic does not end the operator's over");
+        check(raw->modesRequested.last() == QLatin1String("USB")
+                  && radio.slice(0)->mode() == QLatin1String("USB"),
+              "the starting mode returns after the over");
+        check(findStage(cert, QStringLiteral("mode-map")).value(QStringLiteral("concern")).toString()
+                  .contains(QStringLiteral("the transmitter was keyed")),
+              "the report says why the sweep stopped");
+    }
+    {
+        RadioModel radio;
+        auto backend = std::make_unique<TuneProofBackend>(modes);
+        TuneProofBackend* raw = backend.get();
+        radio.setBackendForTest(std::move(backend), QStringLiteral("sim"));
+        raw->emitInitialSlice(0, QStringLiteral("USB"), 0);
+        std::vector<std::pair<int, int>> filters;
+        raw->onFilterWrite = [&](int low, int high) {
+            filters.emplace_back(low, high);
+            if (filters.size() != 1) { return; }
+            radio.transmitModel().setTransmitting(true);
+            QTimer::singleShot(250, &radio, [&] { radio.transmitModel().setTransmitting(false); });
+        };
+        options.phase = RadioCertification::Phase::Tune;
+        RadioCertification cert(&radio, nullptr);
+        RadioCertificationTestAccess::setFastSettle(cert);
+        const int low = radio.slice(0)->filterLow();
+        const int high = radio.slice(0)->filterHigh();
+        cert.run(options);
+        check(filters.size() == 2 && filters.front() == std::pair{100, 1900}
+                  && filters.back() == std::pair{low, high},
+              "a key-down in the width probe still returns the filter after the over");
+    }
+}
+
+#ifdef AETHER_ENABLE_RADE_V2
+// Digital voice belongs to one slice. The sweep must not take it from another.
+void testDigitalVoiceStaysWithItsSlice()
+{
+    auto& registry = DigitalVoiceModeRegistry::instance();
+    registry.activateMode(DigitalVoiceModeId::RadeV2);
+    for (const bool heldBySecond : {true, false}) {
+        RadioModel radio;
+        const QStringList modes{QStringLiteral("RAD2"), QStringLiteral("USB"), QStringLiteral("LSB"),
+                                QStringLiteral("CW"), QStringLiteral("DIGU")};
+        // Only an optimistic receiver such as a Flex hands digital voice over.
+        TuneProofFaults faults;
+        faults.silentRewrite = true;
+        auto backend = std::make_unique<TuneProofBackend>(modes, faults);
+        TuneProofBackend* raw = backend.get();
+        radio.setBackendForTest(std::move(backend), QStringLiteral("sim"));
+        raw->emitInitialSlice(0, QStringLiteral("USB"), 0);
+        raw->emitInitialSlice(1, heldBySecond ? QStringLiteral("RAD2") : QStringLiteral("LSB"), 0);
+        check(registry.activeSliceId() == (heldBySecond ? 1 : -1), "digital voice starts as arranged");
+
+        RadioCertification cert(&radio, nullptr);
+        RadioCertificationTestAccess::setFastSettle(cert);
+        RadioCertificationTestAccess::stageModeMap(cert);
+        const QJsonObject row = findStage(cert, QStringLiteral("mode-map"))["measured"]
+                                    .toObject()["modes"].toObject()["RAD2"].toObject();
+        if (heldBySecond) {
+            check(radio.slice(1)->mode() == QLatin1String("RAD2") && registry.activeSliceId() == 1
+                      && raw->secondaryWrites == 0,
+                  "the other slice keeps RAD2 and its claim through the sweep");
+            check(row["class"].toString() == QLatin1String("skipped")
+                      && !raw->modesRequested.contains(QStringLiteral("RAD2")),
+                  "the omitted mode is reported as skipped");
+        } else {
+            check(raw->modesRequested.contains(QStringLiteral("RAD2"))
+                      && row["class"].toString() != QLatin1String("skipped"),
+                  "RAD2 is still probed when no other slice holds it");
+        }
+        RadioCertificationTestAccess::stageModeContractAudit(cert);
+        check(findStage(cert, QStringLiteral("mode-contract-audit"))["measured"].toObject()["RAD2"]
+                      .toObject()["tciEcho"].toString() == QLatin1String("RAD2"),
+              "the TCI audit follows the real echo rule for RAD2");
+    }
+    registry.deactivateMode(DigitalVoiceModeId::RadeV2);
+}
+#endif
+
 void testAllIcomModelsWireAudit()
 {
     int vfoModeModelsChecked = 0;
@@ -849,6 +1018,10 @@ int main(int argc, char** argv)
 
     testCleanTuneStages();
     testFaultInjectionDetection();
+    testTuneStopsWhenKeyed();
+#ifdef AETHER_ENABLE_RADE_V2
+    testDigitalVoiceStaysWithItsSlice();
+#endif
     testAllIcomModelsWireAudit();
 
     std::printf("\nradiocert_tune_proof_test: %d failure(s)\n", g_failures);

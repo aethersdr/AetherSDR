@@ -74,7 +74,9 @@ QColor ClientEqCurveWidget::bandColor(int bandIdx)
     return kPalette[static_cast<size_t>(bandIdx) % kPalette.size()];
 }
 
-ClientEqCurveWidget::ClientEqCurveWidget(QWidget* parent) : QWidget(parent)
+ClientEqCurveWidget::ClientEqCurveWidget(QWidget* parent)
+    : QWidget(parent)
+    , m_peakHoldFrameMs(1000 / kPanelTickHz)
 {
     setMinimumHeight(80);
     setAttribute(Qt::WA_OpaquePaintEvent, false);
@@ -118,8 +120,8 @@ void ClientEqCurveWidget::setFftBinsDb(const std::vector<float>& binsDb,
     // frame rather than the whole elapsed time, so the trail does not fall
     // off a cliff on the way back.
     const qint64 sinceMs = m_peakHoldClock.isValid()
-        ? std::clamp<qint64>(m_peakHoldClock.restart(), 1, 1000 / kPanelTickHz)
-        : (m_peakHoldClock.start(), 1000 / kPanelTickHz);
+        ? std::clamp<qint64>(m_peakHoldClock.restart(), 1, m_peakHoldFrameMs)
+        : (m_peakHoldClock.start(), m_peakHoldFrameMs);
     if (m_peakHoldDb.size() != m_fftBinsDb.size()) {
         m_peakHoldDb.assign(m_fftBinsDb.size(), kPeakFloorDb);
     }
@@ -250,6 +252,17 @@ const QStringList& ClientEqCurveWidget::referenceCurveIds()
         return out;
     }();
     return ids;
+}
+
+QList<QPointF> ClientEqCurveWidget::referenceCurve(const QString& id)
+{
+    QList<QPointF> points;
+    if (const RefPreset* preset = findPreset(id)) {
+        for (int i = 0; i < preset->count; ++i) {
+            points << QPointF(preset->pts[i].hz, preset->pts[i].db);
+        }
+    }
+    return points;
 }
 
 void ClientEqCurveWidget::setReferenceCurvePreset(const QString& id)
@@ -849,6 +862,14 @@ void ClientEqCurveWidget::paintEvent(QPaintEvent* /*ev*/)
     const quint64 elapsedUs = static_cast<quint64>(paintTimer.nsecsElapsed() / 1000);
     m_perfStats.paintUsTotal += elapsedUs;
     m_perfStats.paintUsMax = std::max(m_perfStats.paintUsMax, elapsedUs);
+}
+
+void ClientEqCurveWidget::countPaint(quint64 us, bool rebuilt)
+{
+    ++m_perfStats.paints;
+    m_perfStats.paintUsTotal += us;
+    m_perfStats.paintUsMax = std::max(m_perfStats.paintUsMax, us);
+    ++(rebuilt ? m_perfStats.responseCacheRebuilds : m_perfStats.responseCacheHits);
 }
 
 void ClientEqCurveWidget::resetPerfStats()

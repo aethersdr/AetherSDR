@@ -146,7 +146,8 @@ signals:
     // works when the radio publishes no AMP meters. Sourced from `fwd`, never
     // `peakfwd`: the device latches peakfwd without decay (an idle PGXL reports
     // non-zero), and peak-hold belongs to the gauge.
-    void directMetersChanged(float fwdWatts, float swr);
+    // The peak is the amplifier's own (`peakfwd`); -1 when it sent none.
+    void directMetersChanged(float fwdWatts, float swr, float fwdPeakWatts);
     // The Maximum Efficiency Algorithm's reported state: ACTIVE, STANDBY or
     // OFF. Empty until the amplifier has reported one. See meffa().
     void meffaChanged(const QString& state);

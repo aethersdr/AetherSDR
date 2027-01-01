@@ -100,7 +100,10 @@ PanadapterStream::PanadapterStream(QObject* parent, std::shared_ptr<FlexReceiveD
     // on the network thread after moveToThread(). (#561)
 }
 
-PanadapterStream::~PanadapterStream() = default;
+PanadapterStream::~PanadapterStream()
+{
+    for (auto& route : m_iqStreamIds) { route.active->store(false); }
+}
 
 void PanadapterStream::init()
 {
@@ -130,15 +133,7 @@ void PanadapterStream::init()
         connect(m_rxReorderTimer, &QTimer::timeout, this, &PanadapterStream::flushRxReorder);
     }
 
-    // Pick up the persisted PLC toggle. Default true — strictly better in
-    // the failure mode and a no-op when no packets are lost. (#2731)
-    m_plcEnabled.store(
-        AppSettings::instance().value("AudioPacketLossConcealment", "True")
-            .toString() == "True");
-
-    // Seed the receive-buffer request from the persisted operator setting; each
-    // bind path then applies it via applyReceiveBufferSize(). (#3810)
-    m_desiredRcvBufBytes = NetworkSettings::vitaReceiveBufferBytes();
+    reloadReceivePreferences();
 
     connect(m_socket, &QUdpSocket::readyRead,
             this, &PanadapterStream::onDatagramReady);
@@ -174,6 +169,14 @@ bool PanadapterStream::isRunning() const
     if (m_wanBindForTest || m_lanBindForTest)
         return m_wanBoundForTest || m_lanBoundForTest;
     return m_socket && m_socket->state() == QAbstractSocket::BoundState;
+}
+
+void PanadapterStream::reloadReceivePreferences()
+{
+    // A queued live edit may have retired with the previous binding.
+    m_plcEnabled.store(AppSettings::instance().value("AudioPacketLossConcealment", "True")
+                           .toString() == "True");
+    m_desiredRcvBufBytes = NetworkSettings::vitaReceiveBufferBytes();
 }
 
 void PanadapterStream::applyReceiveBufferSize()
@@ -236,7 +239,7 @@ bool PanadapterStream::start(RadioConnection* conn)
     const FlexLanEndpoint endpoint{conn ? conn->radioAddress() : QHostAddress(),
         conn ? conn->localAddress() : QHostAddress(), conn ? conn->sessionLocalBindAddress() : QHostAddress(),
         conn ? conn->explicitLocalBindAddress() : QHostAddress(),
-        conn && conn->bindMode() == RadioBindMode::Explicit, conn && conn->isSyntheticDemo()};
+        conn && conn->bindMode() == RadioBindMode::Explicit};
     return start(endpoint);
 }
 
@@ -244,11 +247,10 @@ bool PanadapterStream::start(const FlexLanEndpoint& endpoint)
 {
     if (isRunning()) stop();  // clean up previous session before rebinding (#561)
     restartSpeakerBinding();
+    reloadReceivePreferences();
 
     if (endpoint.synthetic) {
-        // Demo radio: nothing to bind or generate. SimBackend produces the demo's audio
-        // and FFT from one NoiseMixer over the IRadioBackend seam (RFC #4288 Route A),
-        // so this stream stays idle; RadioModel still harvests it as a normal pan stream.
+        // An in-memory LAN test transport must never bind UDP.
         return true;
     }
 
@@ -326,7 +328,7 @@ bool PanadapterStream::rebindToEphemeralPort(RadioConnection* conn)
     const FlexLanEndpoint endpoint{conn ? conn->radioAddress() : QHostAddress(),
         conn ? conn->localAddress() : QHostAddress(), conn ? conn->sessionLocalBindAddress() : QHostAddress(),
         conn ? conn->explicitLocalBindAddress() : QHostAddress(),
-        conn && conn->bindMode() == RadioBindMode::Explicit, conn && conn->isSyntheticDemo()};
+        conn && conn->bindMode() == RadioBindMode::Explicit};
     return rebindToEphemeralPort(endpoint);
 }
 
@@ -345,7 +347,14 @@ bool PanadapterStream::rebindToEphemeralPort(const FlexLanEndpoint& endpoint)
     // above the guard revoked every queued frame and reset continuity on a
     // stream that then kept running unchanged.
     restartSpeakerBinding();
+    {
+        QMutexLocker lock(&m_streamMutex);
+        m_daxPcm.clear();
+        for (auto& route : m_daxRoutes) { route = ++m_daxRouteGeneration; }
+        for (auto& route : m_iqStreamIds) { route.retire(); }
+    }
     if (m_receiveData) { m_receiveData->rebind(); }
+    reloadReceivePreferences();
     if (m_rxReorderTimer) { m_rxReorderTimer->stop(); }
     restartAllStreamSequences();
     {
@@ -364,6 +373,10 @@ bool PanadapterStream::rebindToEphemeralPort(const FlexLanEndpoint& endpoint)
     if (m_socket->state() != QAbstractSocket::UnconnectedState)
         m_socket->close();
 
+    // After close, even a failed rebind must not advertise the previous socket.
+    m_localAddress = QHostAddress();
+    m_localPort = 0;
+    m_grantedRcvBufBytes.store(0);
     resetAudioStreamStats();
     m_isWanMode = false;
     m_hasReceivedPacket = false;
@@ -464,6 +477,7 @@ bool PanadapterStream::startWan(const QHostAddress& radioAddr, quint16 radioUdpP
 {
     stop();
     restartSpeakerBinding();
+    reloadReceivePreferences();
 
     resetAudioStreamStats();
 
@@ -582,6 +596,8 @@ void PanadapterStream::stop()
     {
         QMutexLocker lock(&m_streamMutex);
         m_daxPcm.clear();
+        for (auto& route : m_daxRoutes) { route = ++m_daxRouteGeneration; }
+        for (auto& route : m_iqStreamIds) { route.retire(); }
     }
     if (m_wanRegisterTimer) {
         m_wanRegisterTimer->stop();
@@ -646,7 +662,7 @@ void PanadapterStream::publishReceiveTelemetry()
 void PanadapterStream::registerPanStream(quint32 streamId)
 {
     QMutexLocker lock(&m_streamMutex);
-    if (m_receiveData) { m_receiveData->registerStream(streamId, false); }
+    if (!streamId || (m_receiveData && !m_receiveData->registerStream(streamId, false))) { return; }
     m_knownPanStreams.insert(streamId);
     m_everRegisteredPanStreams.insert(streamId);   // arms leak detection (#3856)
     m_orphanStreams.remove(streamId);              // reclaim drops stale orphan
@@ -656,7 +672,7 @@ void PanadapterStream::registerPanStream(quint32 streamId)
 void PanadapterStream::registerWfStream(quint32 streamId)
 {
     QMutexLocker lock(&m_streamMutex);
-    if (m_receiveData) { m_receiveData->registerStream(streamId, true); }
+    if (!streamId || (m_receiveData && !m_receiveData->registerStream(streamId, true))) { return; }
     m_knownWfStreams.insert(streamId);
     m_everRegisteredWfStreams.insert(streamId);    // arms leak detection (#3856)
     m_orphanStreams.remove(streamId);              // reclaim drops stale orphan
@@ -669,6 +685,7 @@ void PanadapterStream::unregisterPanStream(quint32 streamId)
         QMutexLocker lock(&m_streamMutex);
         if (m_receiveData) { m_receiveData->unregisterStream(streamId, false); }
         m_knownPanStreams.remove(streamId);
+        m_yPixels.remove(streamId);
         m_dbmRanges.remove(streamId);
         m_dbmRangeGenerations.remove(streamId);
         m_pendingDbmRanges.remove(streamId);
@@ -774,27 +791,43 @@ void PanadapterStream::restartAllStreamSequences()
     }
 }
 
-void PanadapterStream::clearRegisteredStreams()
+void PanadapterStream::retireDisplaySession()
 {
     QMutexLocker lock(&m_streamMutex);
+    for (quint32 id : std::as_const(m_knownPanStreams)) { restartStreamSequence(id); }
+    for (quint32 id : std::as_const(m_knownWfStreams)) { restartStreamSequence(id); }
+    clearDisplaysLocked();
+}
+
+void PanadapterStream::clearDisplaysLocked()
+{
     m_frames.clear();
     m_wfFrames.clear();
     if (m_receiveData) { m_receiveData->clearStreams(); }
     m_knownPanStreams.clear();
     m_knownWfStreams.clear();
+    m_yPixels.clear();
     m_dbmRanges.clear();
     m_dbmRangeGenerations.clear();
     m_pendingDbmRanges.clear();
+    m_orphanStreams.clear();
+    m_everRegisteredPanStreams.clear();
+    m_everRegisteredWfStreams.clear();
+}
+
+void PanadapterStream::clearRegisteredStreams()
+{
+    QMutexLocker lock(&m_streamMutex);
+    clearDisplaysLocked();
     m_daxPcm.clear();
     m_daxStreamIds.clear();
+    m_daxRoutes.clear();
+    for (auto& route : m_iqStreamIds) { route.active->store(false); }
     m_iqStreamIds.clear();
     m_loggedDaxPacketStreams.clear();
     m_loggedIqPacketStreams.clear();
     // PLC is worker-owned; sequence generations retire its state on the next
     // delivery, and stop() clears it on the worker during disconnect.
-    m_orphanStreams.clear();
-    m_everRegisteredPanStreams.clear();   // new session — re-arm from scratch (#3856)
-    m_everRegisteredWfStreams.clear();
     resetAudioStreamStats();
     // Sequence tracking is keyed by stream id too, and a reconnect can reuse
     // an id: without this, its first packet is measured against the previous
@@ -803,28 +836,24 @@ void PanadapterStream::clearRegisteredStreams()
     qCDebug(lcVita49) << "PanadapterStream: cleared all registered streams";
 }
 
-QVector<PanadapterStream::OrphanStream> PanadapterStream::orphanStreams() const
+ReceiveDisplays PanadapterStream::registeredDisplays() const
 {
     QMutexLocker lock(&m_streamMutex);
+    return {m_knownPanStreams, m_knownWfStreams};
+}
+
+ReceiveStreamDiagnostics PanadapterStream::streamDiagnostics() const
+{
+    QMutexLocker lock(&m_streamMutex);
+    ReceiveStreamDiagnostics snapshot;
+    snapshot.registered = {m_knownPanStreams, m_knownWfStreams};
+    snapshot.kernelReceiveBufferBytes = grantedReceiveBufferBytes();
     const qint64 now = m_orphanClock.isValid() ? m_orphanClock.elapsed() : 0;
-    QVector<OrphanStream> out;
-    out.reserve(m_orphanStreams.size());
-    for (auto it = m_orphanStreams.cbegin(); it != m_orphanStreams.cend(); ++it)
-        out.push_back(OrphanStream{it.key(), it->waterfall, it->packets,
-                                   now - it->lastSeenMs});
-    return out;
-}
-
-QVector<quint32> PanadapterStream::registeredPanStreams() const
-{
-    QMutexLocker lock(&m_streamMutex);
-    return QVector<quint32>(m_knownPanStreams.cbegin(), m_knownPanStreams.cend());
-}
-
-QVector<quint32> PanadapterStream::registeredWfStreams() const
-{
-    QMutexLocker lock(&m_streamMutex);
-    return QVector<quint32>(m_knownWfStreams.cbegin(), m_knownWfStreams.cend());
+    snapshot.orphans.reserve(m_orphanStreams.size());
+    for (auto it = m_orphanStreams.cbegin(); it != m_orphanStreams.cend(); ++it) {
+        snapshot.orphans.push_back({it.key(), it->waterfall, it->packets, now - it->lastSeenMs});
+    }
+    return snapshot;
 }
 
 void PanadapterStream::resetOrphanStreams()
@@ -835,10 +864,12 @@ void PanadapterStream::resetOrphanStreams()
 
 SpectrumDecodeScale PanadapterStream::setDbmRange(quint32 streamId, float minDbm, float maxDbm, bool waitForEcho)
 {
+    if (!std::isfinite(minDbm) || !std::isfinite(maxDbm)) { return {}; }
     minDbm = std::max(minDbm, kMinSpectrumDbm);
     maxDbm = std::max(maxDbm, minDbm + 10.0f);
 
     QMutexLocker lock(&m_streamMutex);
+    if (m_receiveData && !m_knownPanStreams.contains(streamId)) { return {}; }
     const auto currentScale = [&]() {
         const QPair<float, float> range = m_dbmRanges.value(streamId, {-130.0f, -40.0f});
         return SpectrumDecodeScale{range.first, range.second, m_dbmRangeGenerations.value(streamId)};
@@ -890,6 +921,7 @@ bool PanadapterStream::cancelPendingDbmRange(quint32 streamId)
 void PanadapterStream::setYPixels(quint32 streamId, int yPixels)
 {
     QMutexLocker lock(&m_streamMutex);
+    if (m_receiveData && !m_knownPanStreams.contains(streamId)) { return; }
     m_yPixels[streamId] = yPixels;
 }
 
@@ -967,15 +999,22 @@ void PanadapterStream::processDatagram(const QByteArray& data)
     // Check if this stream ID is a DAX stream — route separately
     // Lock for stream ID lookups (written from main thread) (#502)
     int daxChannel = -1, iqChannel = -1;
+    quint64 daxRoute = 0;
+    std::shared_ptr<std::atomic_bool> iqLease;
     bool isPan = false, isWf = false;
     bool logFirstDaxPacket = false;
     bool logFirstIqPacket = false;
     {
         QMutexLocker lock(&m_streamMutex);
-        if (m_daxStreamIds.contains(streamId))
-            daxChannel = m_daxStreamIds[streamId];
-        if (m_iqStreamIds.contains(streamId))
-            iqChannel = m_iqStreamIds[streamId];
+        if (m_daxStreamIds.contains(streamId)) {
+            daxChannel = m_daxStreamIds.value(streamId);
+            daxRoute = m_daxRoutes.value(streamId);
+        }
+        const auto iq = m_iqStreamIds.constFind(streamId);
+        if (iq != m_iqStreamIds.cend()) {
+            iqChannel = iq->channel;
+            iqLease = iq->active;
+        }
         if (daxChannel >= 0 && !m_loggedDaxPacketStreams.contains(streamId)) {
             m_loggedDaxPacketStreams.insert(streamId);
             logFirstDaxPacket = true;
@@ -1214,7 +1253,7 @@ void PanadapterStream::processDatagram(const QByteArray& data)
         } else {
             return;
         }
-        publishLegacyDaxAudio(streamId, channel, pcm);
+        publishDaxAudio(streamId, channel, daxRoute, pcm);
         return;
     }
 
@@ -1235,9 +1274,33 @@ void PanadapterStream::processDatagram(const QByteArray& data)
         int channel = iqChannel;
         const int payloadStart = VITA49_HEADER_BYTES;
         const int payloadBytes = data.size() - payloadStart - (hasTrailer ? 4 : 0);
-        if (payloadBytes < 8) return;
-        QByteArray payload(reinterpret_cast<const char*>(raw + payloadStart), payloadBytes);
-        emit iqDataReady(channel, payload, rate);
+        if (payloadBytes < 8 || payloadBytes % 8 != 0 || payloadBytes > 65536) { return; }
+        DaxIqFrame frame;
+        frame.channel = channel;
+        frame.streamId = streamId;
+        frame.sampleRate = rate;
+        frame.producedNs = PcmFrame::clockNs();
+        frame.samples.resize(payloadBytes / 4);
+        // Flex IQ is float32le, unlike the network-order audio packets.
+        for (qsizetype i = 0; i < frame.samples.size(); ++i) {
+            const quint32 bits = qFromLittleEndian<quint32>(raw + payloadStart + i * 4);
+            std::memcpy(&frame.samples[i], &bits, sizeof(bits));
+            if (!std::isfinite(frame.samples[i])) { return; }
+        }
+        {
+            QMutexLocker lock(&m_streamMutex);
+            auto it = m_iqStreamIds.find(streamId);
+            if (it == m_iqStreamIds.end() || it->active != iqLease) { return; }
+            if (it->packetRate != rate) {
+                it->retire();
+                it->packetRate = rate;
+            }
+            frame.active = it->active;
+            frame.discontinuity = it->lastSequence < 0 || ((it->lastSequence + 1) & 15) != vitaSeq;
+            it->lastSequence = vitaSeq;
+        }
+        ++m_iqBlocks;
+        emit iqDataReady(frame);
         return;
     }
 
@@ -1702,23 +1765,19 @@ void PanadapterStream::setPacketLossConcealment(bool on)
 {
     m_plcEnabled.store(on);
     if (!on) {
-        // Drop any queued concealment so a future re-enable doesn't dump
-        // a stale tail into the next emitted packet.  Safe because the
-        // only caller (RadioSetupDialog) routes this through
-        // QMetaObject::invokeMethod(..., Qt::QueuedConnection), so the
-        // map-clear runs on the same network worker thread that owns
-        // m_audioPlc — no cross-thread access on the map. (#2731)
+        // Only the network worker mutates concealment history. Do not
+        // replay a stale tail if the operator enables concealment again.
         m_audioPlc.clear();
     }
 }
 
-void PanadapterStream::publishLegacyDaxAudio(quint32 streamId, int channel,
+void PanadapterStream::publishDaxAudio(quint32 streamId, int channel, quint64 route,
                                             const QByteArray& pcm)
 {
     std::optional<PcmFrame> frame;
     {
         QMutexLocker lock(&m_streamMutex);
-        if (m_daxStreamIds.value(streamId, -1) != channel) {
+        if (m_daxStreamIds.value(streamId, -1) != channel || m_daxRoutes.value(streamId) != route) {
             return;
         }
         auto it = m_daxPcm.find(streamId);
@@ -1735,6 +1794,7 @@ void PanadapterStream::publishLegacyDaxAudio(quint32 streamId, int channel,
         frame = it->second->legacyStereo24(pcm);
     }
     if (frame) {
+        ++m_pcmBlocks;
         emit daxPcmReady(channel, *frame);
     }
 }
@@ -2128,9 +2188,14 @@ QVector<PanadapterStream::AudioStreamDiagnostics> PanadapterStream::audioStreamD
     return snapshot;
 }
 
-void PanadapterStream::registerDaxStream(quint32 streamId, int channel)
+bool PanadapterStream::registerDaxStream(quint32 streamId, int channel)
 {
+    if (!streamId || channel < 1 || channel > 8) { return false; }
     QMutexLocker lock(&m_streamMutex);
+    auto& st = m_daxChannelStates[channel];
+    if (m_daxStreamIds.value(streamId) == channel) {
+        return st.managed && !st.holders.isEmpty();
+    }
     // Enforce one active stream per channel. A stale stream from a previous
     // session or a duplicate subscription created by another code path would
     // cause daxPcmReady to fire twice per audio period — doubling perceived
@@ -2140,6 +2205,8 @@ void PanadapterStream::registerDaxStream(quint32 streamId, int channel)
             qCDebug(lcVita49) << "PanadapterStream: evicting stale DAX stream"
                               << Qt::hex << it.key() << "from channel" << channel;
             m_daxPcm.erase(it.key());
+            m_daxRoutes.remove(it.key());
+            m_loggedDaxPacketStreams.remove(it.key());
             it = m_daxStreamIds.erase(it);
         } else {
             ++it;
@@ -2148,24 +2215,19 @@ void PanadapterStream::registerDaxStream(quint32 streamId, int channel)
     if (m_daxStreamIds.value(streamId, -1) != channel) {
         m_daxPcm.erase(streamId);
     }
-    const bool changesRoute = !m_daxStreamIds.contains(streamId);
+    m_daxRoutes.insert(streamId, ++m_daxRouteGeneration);
     m_daxStreamIds[streamId] = channel;
-    if (changesRoute) {
-        restartStreamSequence(streamId);
-    }
+    restartStreamSequence(streamId);
     m_loggedDaxPacketStreams.remove(streamId);
-    // Ownership table (#3305): the create we requested has materialized (or a
-    // leftover stream from a previous arm was adopted). If nobody holds the
-    // channel, start the grace clock — an unheld stream is an orphan-in-waiting.
-    {
-        auto& st = m_daxChannelStates[channel];
-        st.streamId = streamId;
-        st.createPending = false;
-        st.generation = ++m_daxGenCounter;
-        if (st.holders == 0)
-            scheduleDaxRemovalLocked(channel);
-    }
-    qCDebug(lcVita49) << "PanadapterStream: registered DAX stream" << Qt::hex << streamId << "-> channel" << channel;
+    // Observation alone grants neither removal nor the legacy slice rebind.
+    // A late allocation after the last release still needs one grace timer.
+    m_daxCommands[channel - 1] = 0;
+    st.managed = st.createPending;
+    st.streamId = streamId;
+    st.createPending = false;
+    st.generation = ++m_daxGenCounter;
+    if (st.managed && st.holders.isEmpty()) { scheduleDaxRemovalLocked(channel); }
+    return st.managed && !st.holders.isEmpty();
 }
 
 quint32 PanadapterStream::daxStreamIdForChannel(int channel) const
@@ -2185,6 +2247,7 @@ void PanadapterStream::unregisterDaxStream(quint32 streamId)
         QMutexLocker lock(&m_streamMutex);
         m_daxPcm.erase(streamId);
         m_daxStreamIds.remove(streamId);
+        m_daxRoutes.remove(streamId);
         m_loggedDaxPacketStreams.remove(streamId);
         // Ownership table (#3305): if the radio tore the stream down while
         // consumers still hold the channel (profile load / slice teardown),
@@ -2195,7 +2258,7 @@ void PanadapterStream::unregisterDaxStream(quint32 streamId)
                 channel = it.key();
                 it->streamId = 0;
                 it->generation = ++m_daxGenCounter;
-                if (it->holders != 0)
+                if (!it->holders.isEmpty())
                     scheduleDaxRecreateLocked(it.key());
                 else
                     m_daxChannelStates.erase(it);
@@ -2222,7 +2285,6 @@ const char* PanadapterStream::daxConsumerName(DaxConsumer who)
     switch (who) {
     case DaxConsumer::Bridge: return "bridge";
     case DaxConsumer::Tci:    return "tci";
-    case DaxConsumer::Rade:   return "rade";
     case DaxConsumer::Clock:  return "clock";
     case DaxConsumer::CwDecoder: return "cw-decoder";
     case DaxConsumer::RttyDecoder: return "rtty-decoder";
@@ -2233,55 +2295,51 @@ const char* PanadapterStream::daxConsumerName(DaxConsumer who)
     return "?";
 }
 
-static inline quint16 daxHolderBit(PanadapterStream::DaxConsumer who)
-{
-    return quint16(1u << quint8(who));
-}
-
-quint32 PanadapterStream::acquireDaxChannel(int channel, DaxConsumer who)
+quint32 PanadapterStream::acquireDaxChannel(int channel, DaxConsumer who, const QObject* subscriber)
 {
     if (channel < 1 || channel > 8) return 0;
-    bool needCreate = false;
+    quint64 ticket = 0;
     quint32 streamId = 0;
     {
         QMutexLocker lock(&m_streamMutex);
         auto& st = m_daxChannelStates[channel];
-        const quint16 bit = daxHolderBit(who);
-        const bool alreadyHeld = st.holders & bit;
-        st.holders |= bit;
+        auto& subscribers = st.holders[who];
+        const bool alreadyHeld = subscribers.contains(subscriber);
+        subscribers.insert(subscriber);
         // Any acquire invalidates a pending deferred removal.
         st.generation = ++m_daxGenCounter;
         if (st.streamId == 0 && !st.createPending) {
             st.createPending = true;
-            needCreate = true;
+            ticket = m_daxCommands[channel - 1] = ++m_daxCommandSerial;
         }
         streamId = st.streamId;
         if (!alreadyHeld) {
             qCInfo(lcVita49) << "PanadapterStream: DAX ch" << channel
                              << "acquired by" << daxConsumerName(who)
-                             << "holders=0x" + QString::number(st.holders, 16)
-                             << (needCreate ? "(creating stream)" : "");
+                             << "roles=" << st.holders.size()
+                             << (ticket ? "(creating stream)" : "");
         }
     }
-    if (needCreate)
-        emit daxStreamCreateNeeded(channel);
+    if (ticket)
+        emit daxStreamCreateNeeded(channel, ticket);
     return streamId;
 }
 
-void PanadapterStream::releaseDaxChannel(int channel, DaxConsumer who)
+void PanadapterStream::releaseDaxChannel(int channel, DaxConsumer who, const QObject* subscriber)
 {
     if (channel < 1 || channel > 8) return;
     QMutexLocker lock(&m_streamMutex);
     auto it = m_daxChannelStates.find(channel);
     if (it == m_daxChannelStates.end()) return;
-    const quint16 bit = daxHolderBit(who);
-    if (!(it->holders & bit)) return;
-    it->holders &= ~bit;
+    auto role = it->holders.find(who);
+    if (role == it->holders.end() || !role->remove(subscriber) || !role->isEmpty()) { return; }
+    it->holders.erase(role);
+    if (!it->holders.isEmpty()) { return; }
     it->generation = ++m_daxGenCounter;
     qCInfo(lcVita49) << "PanadapterStream: DAX ch" << channel
                      << "released by" << daxConsumerName(who)
-                     << "holders=0x" + QString::number(it->holders, 16);
-    if (it->holders == 0) {
+                     << "roles=" << it->holders.size();
+    if (it->holders.isEmpty()) {
         if (it->streamId != 0) {
             scheduleDaxRemovalLocked(channel);
         } else if (!it->createPending) {
@@ -2295,17 +2353,31 @@ void PanadapterStream::releaseDaxChannel(int channel, DaxConsumer who)
     }
 }
 
-void PanadapterStream::notifyDaxCreateFailed(int channel)
+bool PanadapterStream::currentDaxRemoval(quint32 id, quint64 session) const
+{
+    QMutexLocker lock(&m_streamMutex);
+    return session == m_daxSession && !m_daxStreamIds.contains(id);
+}
+
+bool PanadapterStream::currentDaxCommand(int channel, quint64 ticket) const
+{
+    QMutexLocker lock(&m_streamMutex);
+    return channel >= 1 && channel <= 8 && ticket && m_daxCommands[channel - 1] == ticket;
+}
+
+void PanadapterStream::notifyDaxCreateFailed(int channel, quint64 ticket)
 {
     if (channel < 1 || channel > 8) return;
     bool retryArmed = false;
     {
         QMutexLocker lock(&m_streamMutex);
         auto it = m_daxChannelStates.find(channel);
-        if (it == m_daxChannelStates.end() || it->streamId != 0) return;
+        if (it == m_daxChannelStates.end() || it->streamId != 0 || !it->createPending
+            || !ticket || m_daxCommands[channel - 1] != ticket) { return; }
+        m_daxCommands[channel - 1] = 0;
         it->createPending = false;
         it->generation = ++m_daxGenCounter;
-        if (it->holders == 0) {
+        if (it->holders.isEmpty()) {
             m_daxChannelStates.erase(it);
         } else {
             // Still wanted: retry on a gentle cadence. Each cycle re-enters
@@ -2314,21 +2386,21 @@ void PanadapterStream::notifyDaxCreateFailed(int channel)
             // — and heals the moment a slot frees or the connection is up.
             const quint32 gen = it->generation;
             QTimer::singleShot(kDaxCreateRetryMs, this, [this, channel, gen]() {
-                bool needCreate = false;
+                quint64 ticket = 0;
                 {
                     QMutexLocker lock(&m_streamMutex);
                     auto it = m_daxChannelStates.find(channel);
                     if (it == m_daxChannelStates.end()) return;
                     if (it->generation != gen) return;
-                    if (it->holders == 0 || it->streamId != 0 || it->createPending) return;
+                    if (it->holders.isEmpty() || it->streamId != 0 || it->createPending) return;
                     it->createPending = true;
                     it->generation = ++m_daxGenCounter;
-                    needCreate = true;
+                    ticket = m_daxCommands[channel - 1] = ++m_daxCommandSerial;
                 }
-                if (needCreate) {
+                if (ticket) {
                     qCInfo(lcVita49) << "PanadapterStream: retrying DAX ch" << channel
                                      << "stream create after failure (#3305)";
-                    emit daxStreamCreateNeeded(channel);
+                    emit daxStreamCreateNeeded(channel, ticket);
                 }
             });
             retryArmed = true;
@@ -2339,17 +2411,17 @@ void PanadapterStream::notifyDaxCreateFailed(int channel)
                         << (retryArmed ? "retry armed" : "channel unheld, entry dropped");
 }
 
-void PanadapterStream::releaseAllDaxChannels(DaxConsumer who)
+void PanadapterStream::releaseAllDaxChannels(DaxConsumer who, const QObject* subscriber)
 {
     for (int ch = 1; ch <= 8; ++ch)
-        releaseDaxChannel(ch, who);
+        releaseDaxChannel(ch, who, subscriber);
 }
 
 bool PanadapterStream::daxChannelHeldBy(int channel, DaxConsumer who) const
 {
     QMutexLocker lock(&m_streamMutex);
     auto it = m_daxChannelStates.constFind(channel);
-    return it != m_daxChannelStates.constEnd() && (it->holders & daxHolderBit(who));
+    return it != m_daxChannelStates.constEnd() && (it->holders.contains(who));
 }
 
 QVector<PanadapterStream::DaxChannelSnapshot> PanadapterStream::daxChannelSnapshot() const
@@ -2362,11 +2434,11 @@ QVector<PanadapterStream::DaxChannelSnapshot> PanadapterStream::daxChannelSnapsh
         s.channel = it.key();
         s.streamId = it->streamId;
         s.createPending = it->createPending;
-        for (DaxConsumer who : {DaxConsumer::Bridge, DaxConsumer::Tci, DaxConsumer::Rade,
+        for (DaxConsumer who : {DaxConsumer::Bridge, DaxConsumer::Tci,
                                 DaxConsumer::Clock, DaxConsumer::CwDecoder,
                                 DaxConsumer::RttyDecoder, DaxConsumer::Ax25Decoder,
                                 DaxConsumer::TuningIndicator, DaxConsumer::Ft8Decoder}) {
-            if (it->holders & daxHolderBit(who))
+            if (it->holders.contains(who))
                 s.holders << QString::fromLatin1(daxConsumerName(who));
         }
         out.append(s);
@@ -2386,6 +2458,8 @@ void PanadapterStream::resetDaxChannelsForDisconnect()
     // generation via the counter so in-flight deferred lambdas expire.
     ++m_daxGenCounter;
     m_daxChannelStates.clear();
+    ++m_daxSession;
+    m_daxCommands.fill(0);
     qCDebug(lcVita49) << "PanadapterStream: DAX channel ownership reset for disconnect";
 }
 
@@ -2396,26 +2470,33 @@ void PanadapterStream::resetDaxChannelsForDisconnect()
 void PanadapterStream::scheduleDaxRemovalLocked(int channel)
 {
     auto it = m_daxChannelStates.find(channel);
-    if (it == m_daxChannelStates.end()) return;
+    if (it == m_daxChannelStates.end() || !it->managed) { return; }
     const quint32 gen = it->generation;
     QTimer::singleShot(kDaxRemovalGraceMs, this, [this, channel, gen]() {
         quint32 removeId = 0;
+        quint64 ticket = 0;
         {
             QMutexLocker lock(&m_streamMutex);
             auto it = m_daxChannelStates.find(channel);
             if (it == m_daxChannelStates.end()) return;
             if (it->generation != gen) return;      // state changed — expired
-            if (it->holders != 0) return;           // re-acquired
+            if (!it->holders.isEmpty()) return;           // re-acquired
             removeId = it->streamId;
+            if (!removeId || m_daxStreamIds.value(removeId) != channel) { return; }
+            ticket = m_daxSession;
             m_daxChannelStates.erase(it);
+            m_daxPcm.erase(removeId);
+            m_daxStreamIds.remove(removeId);
+            m_daxRoutes.remove(removeId);
+            m_loggedDaxPacketStreams.remove(removeId);
         }
         if (removeId) {
             qCInfo(lcVita49) << "PanadapterStream: DAX ch" << channel
                              << "unheld past grace — removing stream"
                              << Qt::hex << removeId << "(#3305)";
-            unregisterDaxStream(removeId);   // entry already erased: no recreate
+            restartStreamSequence(removeId);
             emit daxStreamUnregistered(channel, removeId);
-            emit daxStreamRemoveNeeded(removeId, channel);
+            emit daxStreamRemoveNeeded(removeId, channel, ticket);
         }
     });
 }
@@ -2431,40 +2512,57 @@ void PanadapterStream::scheduleDaxRecreateLocked(int channel)
     if (it == m_daxChannelStates.end()) return;
     const quint32 gen = it->generation;
     QTimer::singleShot(kDaxRecreateDelayMs, this, [this, channel, gen]() {
-        bool needCreate = false;
+        quint64 ticket = 0;
         {
             QMutexLocker lock(&m_streamMutex);
             auto it = m_daxChannelStates.find(channel);
             if (it == m_daxChannelStates.end()) return;
             if (it->generation != gen) return;
-            if (it->holders == 0 || it->streamId != 0 || it->createPending) return;
+            if (it->holders.isEmpty() || it->streamId != 0 || it->createPending) return;
             it->createPending = true;
             it->generation = ++m_daxGenCounter;  // keep the mutation⇒generation-bump invariant
-            needCreate = true;
+            ticket = m_daxCommands[channel - 1] = ++m_daxCommandSerial;
         }
-        if (needCreate) {
+        if (ticket) {
             qCInfo(lcVita49) << "PanadapterStream: DAX ch" << channel
                              << "still held after radio-side removal — re-creating (#3476)";
-            emit daxStreamCreateNeeded(channel);
+            emit daxStreamCreateNeeded(channel, ticket);
         }
     });
 }
 
-void PanadapterStream::registerIqStream(quint32 streamId, int channel)
+void PanadapterStream::registerIqStream(quint32 id, int channel, const QString& pan, int rate)
 {
+    if (!id || channel < 1 || channel > 4) { return; }
     QMutexLocker lock(&m_streamMutex);
-    m_iqStreamIds[streamId] = channel;
-    m_loggedIqPacketStreams.remove(streamId);
-    qCDebug(lcVita49) << "PanadapterStream: registered IQ stream" << Qt::hex << streamId << "-> channel" << channel;
+    for (auto it = m_iqStreamIds.begin(); it != m_iqStreamIds.end();) {
+        if (it->channel == channel && it.key() != id) {
+            it->active->store(false);
+            m_loggedIqPacketStreams.remove(it.key());
+            it = m_iqStreamIds.erase(it);
+        } else { ++it; }
+    }
+    auto& route = m_iqStreamIds[id];
+    if (route.channel == channel && route.pan == pan && route.reportedRate == rate) { return; }
+    route.retire();
+    route.channel = channel;
+    route.pan = pan;
+    route.reportedRate = rate;
+    route.packetRate = 0;
+    m_loggedIqPacketStreams.remove(id);
+    restartStreamSequence(id);
 }
 
 void PanadapterStream::unregisterIqStream(quint32 streamId)
 {
     {
         QMutexLocker lock(&m_streamMutex);
-        m_iqStreamIds.remove(streamId);
+        auto it = m_iqStreamIds.find(streamId);
+        if (it != m_iqStreamIds.end()) {
+            it->active->store(false);
+            m_iqStreamIds.erase(it);
+        }
         m_loggedIqPacketStreams.remove(streamId);
-        qCDebug(lcVita49) << "PanadapterStream: unregistered IQ stream" << Qt::hex << streamId;
     }
     restartStreamSequence(streamId);
 }

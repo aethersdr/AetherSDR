@@ -7,10 +7,11 @@ namespace AetherSDR::CrossNeedleMeterSettingsCodec {
 
 QString normalizeTheme(const QString& theme)
 {
-    if (theme == kClassicTheme || theme == kDarkTheme) {
+    if (theme == kClassicTheme || theme == kUplightTheme || theme == kDarkTheme
+        || theme == kCanonLightTheme) {
         return theme;
     }
-    return kUplightTheme;
+    return kAetherTheme;
 }
 
 QString encode(const Snapshot& settings)

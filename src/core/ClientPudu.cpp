@@ -358,6 +358,11 @@ void ClientPudu::process(float* interleaved, int frames, int channels) noexcept
             wetSumSq += static_cast<double>(wetL) * wetL
                       + static_cast<double>(wetR) * wetR;
             wetCount += 2;
+
+            const std::size_t slot = m_liveScratch.frames++ % ExciterLive::kSamples;
+            m_liveScratch.dry[slot] = 0.5f * (dryL + dryR);
+            m_liveScratch.body[slot] = pooMix * 0.5f * (lfWetL + lfWetR);
+            m_liveScratch.clarity[slot] = dooMix * 0.5f * (hfWetL + hfWetR);
         }
 
         interleaved[f * channels] = outL;
@@ -365,6 +370,14 @@ void ClientPudu::process(float* interleaved, int frames, int channels) noexcept
 
         const float outAbs = std::max(std::fabs(outL), std::fabs(outR));
         if (outAbs > outPeakLin) outPeakLin = outAbs;
+    }
+
+    if (enabled) {
+        m_liveUnpublished += frames;
+        if (m_liveUnpublished >= static_cast<int>(sampleRate() / 100.0)) {
+            m_liveUnpublished = 0;
+            m_live.publish(m_liveScratch);
+        }
     }
 
     m_meters.inputPeakDb.store(linToDb(std::max(inPeakLin, 1e-6f)),

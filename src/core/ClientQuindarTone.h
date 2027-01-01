@@ -102,6 +102,9 @@ public:
     // duration is consumed.
     void  process(int16_t* interleaved, int frames, int channels) noexcept;
     void  process(float*   interleaved, int frames, int channels) noexcept;
+    // Audio thread: how many frames of the last process(), from its start, are the
+    // tone and not the microphone.
+    int toneFrames() const noexcept { return m_toneFrames; }
 
     // Local sidetone fill.  Called from the dedicated QuindarLocalSink
     // each audio block so the operator hears the tone the moment MOX
@@ -173,6 +176,7 @@ private:
     // phase transition.  Sine phase accumulator is per-phase too —
     // each phase starts from 0 so there's no carry-over click.
     int   m_phaseFrame{0};
+    int m_toneFrames{0};
     float m_sinePhase{0.0f};
     Phase m_currentPhase{Phase::Idle};
 

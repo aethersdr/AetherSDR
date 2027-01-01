@@ -739,6 +739,9 @@ like `grab`.
 ← {"ok":true,"target":"Master volume","class":"QSlider","action":"setValue","newValue":"35"}
 ```
 
+Sliders and integer fields take a whole number, decimal fields and the DSP pages'
+knobs and gain handles any number in the control's own unit.
+
 `newValue` echoes the control's state *after* the action (same field `dumpTree`
 reports) — a free round-trip confirmation.
 
@@ -754,10 +757,10 @@ the no-op is an explicit, assertable signal.
 | `click` | any `QAbstractButton` | — |
 | `toggle` | any `QAbstractButton` (checkable → toggle, else click) | — |
 | `setChecked` | checkable button | `true`/`false`/`on`/`off`/`1`/`0` |
-| `setValue` | slider / scrollbar / spinbox | integer (or number for double-spin) |
+| `setValue` | slider / scrollbar / spinbox; also a knob, fader or gain handle of our own that takes keyboard focus and has an accessible value | integer (a number for a double-spin and our own controls) |
 | `wheel` | any visible widget | one wheel notch: `-1` or `1` |
 | `setText` | `QLineEdit` | the text (side-effect-free — does **not** submit) |
-| `editText` | opted-in editable `QLineEdit` (currently **Radio nickname** only) | text, including empty; a changed value marks the field modified without committing |
+| `editText` | opted-in editable `QLineEdit` (currently **Radio nickname** and AetherMap's **Forecast destination**) | text, including empty; a changed value marks the field modified without committing |
 | `commit` | the same opted-in field | no value; emits `editingFinished` on a later event-loop turn, preserving the modified flag |
 | `submit` | `QLineEdit` | optional text, then fires `returnPressed` (retune / login / send) |
 | `setCurrentText` | `QComboBox` (item text) / `QTabBar` (tab label, case-insensitive — reaches deferred setup-dialog tabs) | text |
@@ -922,7 +925,7 @@ connects).
 | `dax` | — | DAX RX channel-ownership table — see [`get dax`](#get-dax) |
 | `daxtx` | — (optional property) | This client's DAX TX stream identity, observed ownership, media readiness, pending operation, and live refusal reasons — see [`get daxtx`](#get-daxtx) |
 | `waveforms` | — | installed legacy/Docker waveforms (each container with `environmentKeys`: its environment variable names, never their values), WFP state, local Digital Voice service/mode configuration and delivery metrics, raw radio `mode_list` values, duplicate counts, last maintenance response, and recent `waveform status` reports |
-| `ntp` | — (optional property) | the radio's own NTP time sources (SmartSDR 4.3.16 or later): `available` (the radio has them), `maxSources`, and `sources`, each with `id`, `address`, `directive` (server/pool/peer), `description`, `enabled`, `selected`, `inUse` (selected, or chrony state `selected`), `prefer`, `state` (raw chrony state), `stratum` and `reach` (−1 while unknown), and `updating` (an edit's remove-and-create is in flight; `enabled` is the radio's live value). Read-only; edits go through Radio Setup ▸ Time. |
+| `ntp` | — (optional property) | the radio's own NTP time sources (SmartSDR 4.3.16 or later): `available` (the radio has them), `maxSources`, `listState` (`notRequested`, `waiting`, `ready` or `failed`), and `sources`, each with `id`, `address`, `directive` (server/pool/peer), `description`, `enabled`, `selected`, `inUse` (selected, or chrony state `selected`), `prefer`, `state` (raw chrony state), `stratum` and `reach` (−1 while unknown), and `updating` (an edit's remove-and-create is in flight; `enabled` is the radio's live value). The property is one of `available`, `maxSources`, `listState` or `sources` (`get ntp listState`); anything else, or more than one, is an error and sends nothing. The list is not loaded on connect: the first `get ntp` asks the radio for it (`sub ntp_sources all`) and returns at once, so repeat it until `listState` is `ready` or `failed`. A failed request is not repeated by `get ntp`; opening Radio Setup ▸ Time again retries it. In Observe only mode `get ntp` never asks the radio and reports only what is already loaded, so `listState` stays `notRequested` until the Time page loads the list. **A radio with no internet access can take about 40 s to answer the first request after a restart, and answers no other command until then.** Nothing is sent while connecting or transmitting (`listState` stays `notRequested`), and every transmit start is refused while `listState` is `waiting`. Changes nothing on the radio; edits go through Radio Setup ▸ Time. |
 
 Read-only Flex metadata is available as `get radio` → `iaruRegion` (1–3 or
 `null`) and `get slice` / `get slices` → `chainMode` (bounded radio-reported
@@ -951,11 +954,12 @@ chunks dispatched to Receive Presentation Sync analysis, while
 that were captured for automation but skipped because no KiwiSDR audio source
 was active.
 
-`opusTxPacing` reports the live remote-audio TX pacing queue:
-`queueDepth`, lifetime `maxQueueDepth`, `packetsSent`, `catchUpPackets`, and
-`droppedPackets`. A late audio-thread timer increments `catchUpPackets` when the
-pacer repays missed 10 ms deadlines; `droppedPackets` must remain zero during a
-healthy TX-mic run.
+`opusTxPacing` reports the active writer’s `queueDepth`. The peak
+`maxQueueDepth` and totals for `packetsSent`, `catchUpPackets` and
+`droppedPackets` span the audio engine’s lifetime, including retired writers.
+A late audio-thread timer increments `catchUpPackets` when the pacer repays
+missed 10 ms deadlines. In a healthy TX-mic run, `droppedPackets` stays at
+its starting value.
 
 The TX input endpoint also exposes in-memory capture-health evidence for TCI
 handoffs: `buffer_bytes_available`, `buffer_capacity_bytes`,
@@ -1149,9 +1153,12 @@ QRhi software drivers (WARP, llvmpipe, etc.). QPainter builds
 (`AETHER_GPU_SPECTRUM=OFF`) and legacy native-pan windows start disabled.
 After a `repaintScheduling` call, windows that join later (for example a pan
 floated afterwards) start in the requested state instead, for the rest of the
-process. Disabling delivers any pending final update immediately.
+process. Disabling delivers any pending final update immediately, or for a
+minimized or hidden window once it is shown again.
 
-`get repaintstats [reset]` reports one entry per participating window:
+`get repaintstats [reset]` reports one entry per window, including those without
+a pan. These are never paced (`enabled` is false), only held while minimized or
+hidden. Each entry has
 `enabled`, `frameIntervalMs`, `requests`, `deferredRequests`,
 `updateDeliveries`, `updateDeliveriesPerSec`, `pending`, and `sinceSeconds`.
 These count QWidget update-request deliveries, not screen presentations,
@@ -1233,7 +1240,7 @@ cost a few integer adds per frame.
 | `wfUploadBytesPerSec` | waterfall texture upload volume |
 | `nativeWaterfall*` / `kiwiWaterfall*` | source-specific ingest rate and GUI-thread cost; `HiddenUpdates` identifies background Flex/Kiwi work |
 | `waterfallVisibleRows*` / `waterfallHistoryRows*` | viewport and retained compact-intensity-history write rates/cost (history is written only for the visible source) |
-| `dssLiveRows*` / `dssHistoryRows*` | 96-row live surface and retained scrollback work count only in 3D mode. `dssHiddenLiveRowsPerSec` exposes the hidden-Flex live-ring warming (#4081) — hidden sources retain no deep history |
+| `dssLiveRows*` / `dssHistoryRows*` | live surface work (96 rows, up to 384 with 3D History), counted only in 3D mode; the 3D view keeps no history, so `dssHistoryRows*` stay 0. `dssHiddenLiveRowsPerSec` exposes the hidden-Flex live-ring warming (#4081) — hidden sources retain no deep history |
 | `waterfallAllocatedBytes` / `dssAllocatedBytes` | current plus cached Flex/Kiwi/profile storage; waterfall history is counted by actually allocated lazy chunks, not logical capacity |
 | `paintsPerSec` / `paintMsPerSec` | software-QPainter path — always 0 in a GPU build, where `SpectrumWidget::paintEvent()` is not compiled at all (see README ▸ GPU Spectrum Rendering); non-zero only in a build configured `-DAETHER_GPU_SPECTRUM=OFF` |
 | `renderScheduler` | shared panadapter repaint scheduler counters; `coalescedRequests` and `avgWidgetsPerFlush` show cross-pan request coalescing |
@@ -1399,6 +1406,14 @@ remains available in supported modes.
 Other slices are read-only snapshots. If the initial hardware DATA level cannot
 be restored by a mode request (for example D2 or D3), `tune` and `all` skip the
 radio changes and still run the local mode contract audit.
+They do the same when the transmitter is already keyed. If it is keyed while the
+tune stages run, the run ends there with an `INCONCLUSIVE` concern, and `all`
+marks `rx`, `tx` and `meters` skipped. The starting filter, mode and frequency
+return once the radio has received for one second. If that does not happen within
+10 seconds, the `restore` stage is skipped and names the values to set by hand.
+
+Only one slice at a time can use digital voice (`DSTR`, `RAD2`). While another
+slice holds it, `mode-map` marks those modes `skipped` and does not select them.
 
 - `mode-map` probes advertised modes first, followed by common cross-radio
   modes and aliases. If the first advertised mode is already active, the
@@ -1413,14 +1428,24 @@ radio changes and still run the local mode contract audit.
   uses `IRadioBackend::setSliceMode()` directly because the desktop setter
   can ignore a repeat request. A missing echo leaves the rewrite inconclusive.
   A backend report alone cannot establish how the radio demodulates a signal.
+  Read each result from `measured.modes` in the `mode-map` stage. For example,
+  migrate `measured.USB` to `measured.modes.USB`. FDVL passbands use signed
+  lower-sideband offsets even when the receiver reports positive audio offsets.
+  Narrow AM filters are valid when they straddle the carrier.
 - `passband-tuning` checks sideband centres, carrier-straddling filters and
-  whether DIGU kept the exact CW edges. It requests narrow and wide filters
-  and restores the reported starting edges. Both edges must be reported with
-  or after the mode. A mode-only report can confirm the mode but leaves its
-  passband inconclusive and prevents width writes without a confirmed baseline.
+  whether DIGU kept the exact CW edges. A mode-only reply leaves the
+  passband inconclusive. Both edges must arrive with or after the mode.
+  The width probe skips mutable filter presets because the reported edges
+  cannot recover a saved IF width and independent tuning offsets. On a
+  supported continuous filter it requests narrow and wide settings, then
+  compares the restored edges with the confirmed starting pair. Inspect
+  `measured.widthTuning` for `skippedReason`, `requestedRestore`,
+  `readbackRestore` and `restored`. Missing confirmation is inconclusive.
 - `squelch-mode-consistency` audits the advertised modes and checks whether
   a voice → data/CW → voice change activates squelch. It skips this round trip
-  when squelch is already on in the selected voice mode. Each `policyByMode`
+  when automatic squelch is active or the selected voice mode already has
+  squelch on. Each voice sample needs a fresh on/off report with or after the
+  corresponding mode report. A missing sample is inconclusive. Each `policyByMode`
   row records whether the effective restriction matches DIGU (`matchesDigu`). AM and FM
   data modes can differ from DIGU without raising a policy concern.
 - `mode-contract-audit` checks filter polarity, memory storage and the rigctl,
@@ -1784,10 +1809,11 @@ comparing screenshots.
    "wfBlackLevel":15,"wfAutoBlack":true,"wfAutoBlackOffset":50,
    "wfAutoBlackRadioSide":false,"effectiveWfAutoBlackRadioSide":false,
    "wfColorGain":50,"wfLineDuration":100,
-   "backgroundImage":":/bg-default.jpg","backgroundOpacity":80,
+   "wfScrollbackEnabled":true,"wfScrollbackMinutes":20,
+   "backgroundImage":":/bg-2027.jpg","backgroundOpacity":80,
    "backgroundFillColor":"#0a0a14",
    "freqGridSpacing":0,"freqScaleFontPt":8,"wfColorScheme":0,
-   "spectrumRenderMode":0,"dssFloorDepth":6,"dssGain":70,"dssRowSpan":100,
+   "spectrumRenderMode":0,"dssFloorDepth":6,"dssGain":70,"dssRowSpan":100,"dssTilt":58,"dssHistory":100,
    "kiwiWaterfallActive":false}]}
 ```
 
@@ -1804,7 +1830,8 @@ Field notes:
   intent when checking what a preference action copied, the effective value when
   checking what renders.
 - `backgroundImage` is `""` when the background is off entirely (the "Off"
-  button), `:/bg-default.jpg` for the bundled logo, otherwise a file path.
+  button), `:/bg-2027.jpg` for the default, `:/bg-silk-wave.jpg` for Silk Wave,
+  otherwise a file path.
 - `dssFloorDepth` and `noiseFloorPosition` are stored per display source;
   `kiwiWaterfallActive` says which one these resolved from, so a Flex-vs-Kiwi
   mismatch reads as a labelled difference rather than a mystery failure.
@@ -2401,6 +2428,7 @@ below the high edge after applying the default or retaining the existing edge.
 | USB, FDVU, FDV, DV, DSTR, DSTAR | 100 / 2900 |
 | LSB, FDVL | −2900 / −100 |
 | DIGU, NT | 150 / 3000 |
+| RAD2 | 800 / 2200 |
 | DIGL | −3000 / −150 |
 | RTTY | −285 / 115 |
 | CW, CWU, CWL, CWR | −250 / 250 |
@@ -2582,9 +2610,10 @@ coordinates and oscillator lock. It never establishes position validity or lock.
 `clearfixture` clears fix state, position validity, source, UTC date and the location report.
 These fixtures prove presentation and propagation, not physical GPS acquisition.
 Run `python3 tools/automation_gps_fix_probe.py --socket <socket> --output <directory>`
-against an isolated disconnected app to check all five states in the real
-AetherGPS readout, independent lock/time/position validity, and save screenshots
-and JSON evidence. The probe clears its fixture when it finishes.
+against an isolated disconnected app with the default UTC, 24-hour clock and
+seconds visible. The probe checks all five states in the AetherGPS readout,
+independent lock/time/position validity, clock advancement and recovery after
+a lost fix. It saves screenshots and JSON evidence and clears the fixture.
 
 #### `slice rxsource`
 Selects the receive source for a slice through the same virtual-Kiwi path as
@@ -3394,15 +3423,17 @@ so `connect show` is safe when the dialog is already open. `connect local first`
 captures the first currently discovered local radio's serial before scheduling
 the request, so the response and deferred connect target stay consistent.
 `connect local serial <serial>` selects by discovery serial. `connect ip
-<host-or-ip> [flex|hl2|icom]` uses the manual **Connect by IP** probe path; if the
+<host-or-ip> [flex|hl2|anan|icom|rtl]` uses the manual **Connect by IP** probe path; if the
 probe finds a radio, the panel emits its normal `connectRequested` signal and
 `MainWindow` performs the standard Multi-Flex/client-slot checks before
 `RadioModel` connects.
 
 The optional radio type selects which wire protocol to probe, matching the
 dialog's **Radio type** dropdown: `flex` opens the TCP/4992 command plane, `hl2`
-sends a directed HPSDR Protocol 1 discovery datagram to UDP/1024, and `icom`
-uses the CI-V backend. They are disjoint — a Hermes-Lite 2 never answers the
+sends a directed HPSDR Protocol 1 discovery datagram to UDP/1024, `anan` does
+the same with Protocol 2, and `icom` uses the CI-V backend. `rtl` connects to an
+`rtl_tcp` server at the port and sample rate last used with that address, or port
+1234 at 1 MS/s; it is refused by a build without the RTL-SDR backend. They are disjoint — a Hermes-Lite 2 never answers the
 Flex probe and vice versa — so an address is only reached with the right type.
 A directed HL2 probe is the only way to reach a Hermes-Lite 2 that discovery
 broadcasts cannot see (VPN, routed subnet), and it is bounded at ~600 ms.
@@ -3747,7 +3778,7 @@ keyed has not been measured.
 
 ### `get dax`
 Read the centralized DAX RX channel-ownership table (#3305): which consumers
-(`bridge` / `tci` / `rade`) hold each channel, the radio-side stream id, and
+(`bridge` / `tci` / the decoders) hold each channel, the radio-side stream id, and
 whether a `stream create` is in flight — plus each slice's `dax=` assignment.
 This is the assertion surface for DAX/TCI lifecycle tests: storm regressions
 (#4009), co-hold survival across a bridge or TCI teardown (#3363), and
@@ -3761,11 +3792,16 @@ grace-window stream removal, all without log-grepping.
    "slices":[{"sliceId":0,"daxChannel":1}]}
 ```
 
-Semantics to assert against: a channel with holders and `streamId=0x0` +
-`createPending=true` is mid-create; a channel with a stream and **no** holders
-is inside the 1.5 s removal grace window (it disappears once the removal
-lands); a channel entry that persists with holders across a consumer teardown
-proves the co-hold path.
+A channel with holders, `streamId=0x0` and `createPending=true` is waiting
+for creation. Only managed streams enter the 1.5 second removal grace period
+after their final holder leaves. A passively observed stream can remain
+listed indefinitely with no holders.
+
+The response also includes `iqChannels` with `channel`, `streamId`, `sampleRate`,
+`panId`, `active` and `createPending`. Compare `pcmBlocks` and `iqBlocks` across
+reads to check receive activity. `deliveryDrops` counts queue drops across
+subscribers. Without a receive endpoint the error is
+`no DAX receive source available`.
 
 ### `get daxtx`
 
@@ -3827,16 +3863,16 @@ in `packets_dropped` and `dropped.packet_not_permitted`. Only whole input-block
 refusals enter `blocks_dropped`. The snapshot includes
 `blocks_dropped`, `last_drop`, `last_outcome` (`none`, `sent` or `dropped`),
 `last_outcome_seq` and `keyed_seq` (stamped on the radio's rising transmit edge). `blocks_in` also counts audio AetherSDR sends on that path itself: the WSPR
-beacon, the AX.25 modem, RADE, the voice keyer and TX Playback. `packets_sent`
+beacon, the AX.25 modem, the voice keyer and TX Playback. `packets_sent`
 means the packet left the audio engine: one refused at the very end of an over
 is still counted. On Linux and macOS, AetherSDR checks the DAX bridge when
-a block arrives and again when the audio engine handles it. If RADE owns audio
+a block arrives and again when the audio engine handles it. If RAD2 owns audio
 at either check, the block counts as `rade_active`. Otherwise, DAX TX mode off
 at either check counts as `dax_tx_mode_off`. These drops are ordered by arrival.
 A queued drop from before key-up still increments the totals but cannot set
 the current verdict or replace a newer outcome. The engine's DAX TX mode is reported as
 `audio_devices.dax_tx_mode` in the Slice Troubleshooting report. A `rade_active` drop does not set
-`last_drop` or `last_outcome`: RADE's own modem audio decides the over, so a
+`last_drop` or `last_outcome`: RAD2's own modem audio decides the over, so a
 program left playing into the bridge does not fail it. A `tci_active` drop
 (DAX audio while a TCI client has fed this over within the last 200 ms) is the
 same: the TCI client's audio decides the over. `feed.tci` is the TCI layer's count
@@ -4547,18 +4583,18 @@ It is RX-only: no radio commands and no transmit keying.
    "centerMhz":14.1,"bandwidthMhz":0.192,"dssHistoryRows":0,...}
 
 → {"cmd":"dss","action":"inject","target":"0","value":"99 100 1 native"}
-← {"ok":true,"dssHistoryRows":99,"waterfallHistoryRows":99,
+← {"ok":true,"dssHistoryRows":0,"waterfallHistoryRows":99,
    "maxHistoryOffsetRows":3,
-   "dssHistoryRowsAdded":99,"waterfallHistoryRowsAdded":99,...}
+   "dssHistoryRowsAdded":0,"waterfallHistoryRowsAdded":99,...}
 
 → {"cmd":"dss","action":"scrollback","target":"0","value":"1"}
 ← {"ok":true,"live":false,"historyOffsetRows":1,
    "maxHistoryOffsetRows":3,...}
 
 → {"cmd":"dss","action":"inject","target":"0","value":"3 420 0 native"}
-← {"ok":true,"live":false,"dssHistoryRows":102,
+← {"ok":true,"live":false,"dssHistoryRows":0,
    "waterfallHistoryRows":102,"historyOffsetRows":4,
-   "dssHistoryRowsAdded":3,"waterfallHistoryRowsAdded":3,
+   "dssHistoryRowsAdded":0,"waterfallHistoryRowsAdded":3,
    ...}
 
 → {"cmd":"dss","action":"scrollback","target":"0","value":"0"}
@@ -4576,16 +4612,30 @@ Actions:
 | `snapshot` | optional pan target | Read `live`, current center/bandwidth MHz, waterfall/DSS history row counts, visible DSS row count, the current front-row peak bin/min/max/span, localized plateau metrics (`dssVisibleFrontMinValueBins`, `dssVisibleFrontLongestFlatRunBins`, and visible maxima), flat/non-flat visible-row counts, and the waterfall time-marker state (`waterfallTimeMarkerSeconds`, `waterfallTimeMarkers`). |
 | `reset` | `native` or `kiwi` | Clear the selected stream's current/history rows and make that stream active for subsequent injection. |
 | `inject` | `<count> <firstPeakBin> <stepBin> [native\|kiwi [rowLowMhz rowHighMhz]]` | Add synthetic rows with one strong peak per row. `count` is rejected if it exceeds the retained waterfall history capacity. Native injection adds one fallback-style waterfall/DSS row per input row; Kiwi injection drives `updateKiwiSdrWaterfallRow()`. Kiwi frame arguments override the source row's frequency span, so tests can cover partial-overlap rows. |
-| `scrollback` | `<offsetRows>` | Enter waterfall history mode and rebuild the 3D surface using the same offset. |
+| `scrollback` | `<offsetRows>` | Enter waterfall history mode at that offset. The 3D surface keeps no history and stays live. Fails with `waterfall scrollback is off` when Display → **Scrollback** is off. |
 | `live` | none | Return to live mode. |
 
 The paused/live-history assertion is: enter `scrollback`, inject more rows,
-confirm both `waterfallHistoryRowsAdded` and `dssHistoryRowsAdded` match the
-injected count while `historyOffsetRows` advances and `dssVisiblePeakBin` stays
-on the same paused historical row, then set `scrollback 0` and confirm the newly
-injected peak becomes visible. The total row counts are still returned, but the
+confirm `waterfallHistoryRowsAdded` matches the injected count while
+`historyOffsetRows` advances, then set `scrollback 0` and confirm the waterfall
+is live again. The 3D view keeps no history (#8077): `dssHistoryRows` stays 0,
+and `dssVisiblePeakBin` follows the newest rows while the waterfall is paused. The total row counts are still returned, but the
 `*RowsAdded` fields are the deterministic assertion surface if live data is also
 arriving between bridge requests.
+
+### Waterfall scrollback state
+
+`dss snapshot` also reports the Display → **Scrollback** row (#8077), which is
+driven with `invoke displayWfScrollbackBtn click` and
+`invoke displayWfScrollbackSlider setValue <minutes>`:
+
+| field | meaning |
+|---|---|
+| `waterfallScrollbackEnabled` / `waterfallScrollbackMinutes` | The saved setting for this pan. |
+| `waterfallSampleBits` | `8` with scrollback on, `16` with it off. |
+| `waterfallHistorySpanMs` | Time between the newest and oldest kept rows. |
+| `waterfallValuePipeline` | `true` when the shader maps 16-bit rows. `false` with scrollback off means the CPU does. |
+| `waterfallValueFallbackReason` | Why the shader path is unavailable; empty otherwise. |
 
 ### Waterfall time markers
 
@@ -4617,8 +4667,8 @@ To reproduce a low-coverage Kiwi row, read `centerMhz` and `bandwidthMhz` from
 `dss snapshot`, then inject a Kiwi source row whose span overlaps less than 5%
 of the current view. For example, with `viewHigh = centerMhz + bandwidthMhz/2`,
 `dss inject 3 120 0 kiwi <viewHigh - 0.03*bandwidthMhz> <viewHigh + 0.97*bandwidthMhz>`
-keeps row counts aligned while proving the DSS history stores the partial row
-content instead of a flat fallback row.
+proves the live 3D surface stores the partial row content instead of a flat
+fallback row.
 
 ### `whoami`
 Identify **this** bridge instance among concurrent bridges (each app process gets

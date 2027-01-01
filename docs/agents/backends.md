@@ -106,6 +106,15 @@ Contract: [`docs/aetherd-stage4-tx-coordinator.md`](../aetherd-stage4-tx-coordin
   through backend queues and retries. Producer identity does not confer an
   independent actor grant.
 
+Keep three decisions independent in `IRadioBackend::txRoutingPolicy()`.
+The default publishes backend TX events with the existing readback and command
+fallback rules, times every transmission and offers no client DAX selection.
+Flex uses interlock for radio-wide TX, times only the local client's interval
+and implements client stream selection. Ownership can change without a TX
+edge. It never grants permission to key. A WSPR request waits for its own
+stream selection to finish even when an audio permit is already available.
+The policy is an owner-thread query and adds no daemon capability or method.
+
 ## Radio and client status observations
 
 `FlexStatusIngress` decodes Flex `radio`, `radio oscillator`,
@@ -118,9 +127,7 @@ session is open for that epoch; the ingress hop and the transport's disconnect
 both reach the model in wire order, so a forced or duplicate-identity
 disconnect of this client lands before the session ends. The model owns client
 inventory, discovery precedence and notification policy; delayed client
-notices keep the original client incarnation. Demo relays client, oscillator
-and static-network reports and keeps its own radio-global values. No daemon
-method or TX authority is added by this status migration.
+notices keep the original client incarnation. Demo publishes its own oscillator and radio identity.
 
 ## Flex LAN session ownership
 
@@ -168,9 +175,28 @@ wait for actual cleanup completion, even after a deferred close was requested.
 RadioModel retains GUI registration, settings, presentation, and desktop retry
 policy. The daemon's connection target requires fresh intent after failure.
 SmartLink uses the backend-owned `FlexWanSession`; selecting another route retires
-the previous session. Demo uses the same lifecycle coordinator for its selected
-synthetic transport, while its native engine API remains socket-free. Neither
-worker topology nor TX authority changes.
+the previous session.
+
+## Demo session ownership
+
+The desktop and daemon select the same in-process `SimBackend`. A selected
+serial completes on the next owner-thread turn. An empty direct request
+completes synchronously. Both use one epoch from `connectionSessionStarting`
+through teardown. The live synthetic snapshot supplies the client handle
+and has no network endpoints. The reserved serial is rejected on Flex LAN.
+
+The backend reserves the primary display before `connected`, reports each
+pan and waterfall pair before its geometry, and publishes slice 0 with
+ownership and receiver values together. The signal source starts with the
+PCM session established by `connected`. A display revision rejects rows
+queued before a slot was reused. The compatibility stream retains DAX
+bookkeeping only. Demo never starts UDP, Flex registration or a second feed.
+
+Retirement invalidates the snapshot, pending callbacks, PCM and DAX ownership
+before `disconnected`. The model withdraws public resources and can retain
+private objects until a fresh observation reclaims them. A queued disconnect
+fault belongs to its original epoch. Clearing sustained faults does not
+restore a dropped slice.
 
 ## SmartLink account and WAN ownership
 
@@ -214,7 +240,7 @@ or reply map. The `ForTest` sink setters are encoding and transport injections
 only. LAN queues immutable writes to its existing worker. The owned SmartLink
 transport uses the same ledger for controls and heartbeat sequencing.
 
-Register a pending reply before invoking the writer: Demo can answer immediately.
+Register a pending reply before invoking the writer, which can answer immediately.
 LAN replies capture their original epoch on the producer and cross one queued
 hop, preserving status-before-reply order. A write receipt means only that the
 local transport accepted the bytes; it does not confirm execution or radio idle.
@@ -232,6 +258,20 @@ Profile-load timing, deferred pan intent, local memory storage, registration and
 administrative intent remain model policy. The backend enforces the profile
 write hold after encoding. DSP relocation and process isolation remain separate work.
 
+## Receiver topology
+
+`IRadioBackend::receiverTopology()` describes how the backend supplies receiver
+limits, display IDs, initial slice state, session identity and display pacing.
+Keep these choices independent. Read live capacity from the declared source.
+Neither a command channel nor a display index grants permission to write.
+
+For opaque IDs, allocate a neutral slot only on slice association or geometry.
+Look up existing slots for metadata and removal. A backend that publishes
+display IDs and generates local frames (Demo) supplies `publishedPanFrameIndex()`.
+Use one live display for the spectrum and its waterfall, even when focus moves.
+After emitting the spectrum, discard the row if the session, display or pairing
+changed. Retiring a slot also discards its geometry and rate history.
+
 ## Display status observations
 
 `FlexStatusIngress` decodes Flex panadapter/waterfall reports, LAN and WAN
@@ -245,8 +285,7 @@ publishing a new or reclaimed pan; optional waterfall status may follow later.
 Explicit foreign or zero ownership revokes writes while a held pan remains quiet.
 Do not clear confirmed ownership evidence to relieve cache pressure: an incomplete
 inventory refuses controls until reconnect. Repeated cadence reports remain
-observations even when their numeric values do not change. Native backend values
-and Demo's synthetic lifecycle retain their distinct existing routes.
+observations even when their numeric values do not change. Demo publishes typed display observations directly.
 
 ## In-process audio and spectrum — one route each
 
@@ -254,7 +293,10 @@ The mixed speaker feed uses `IRadioBackend::audioFrameReady` on the owner
 thread. Flex selects the owned stream after allocation or restored status.
 Its UDP decoder posts one revocable frame to independent model and device
 queues. Only the model queue publishes the signal. Recording and decoding
-observe the model before playback mute. DAX and IQ remain separate.
+observe the model before playback mute. Use the optional
+`IRadioBackend::daxReceive()` endpoint for DAX RX and IQ. Subscribe on
+the consumer's thread or bind an existing thread-safe PCM queue. Passive
+IQ status does not request a rate or start desktop audio output.
 See [Flex receive data](../aetherd-flex-receive-data.md).
 
 Use exactly one device route. In `wireBackendSeam()` a successful
@@ -263,6 +305,10 @@ to avoid waiting for display rendering. Demo alone connects directly to
 `AudioEngine::feedPcmFrame`. Other backends, including HL2, need the
 model relay. Client recording policy depends on whether the feed
 requires PC Audio, independently of which backend supplies the frames.
+
+Use the model's receive controls for display registration, decoder calibration,
+UDP buffer and concealment changes, and stream diagnostics. Only the backend
+owns the decoder and publishes the admitted IDs.
 
 Spectrum has one producer and one path: `spectrumFrameReady` is consumed by
 `RadioModel::onBackendSpectrumFrame` and re-emitted on the neutral `panFeed`
@@ -295,9 +341,11 @@ baseline warn; a new violation or a grown baseline errors.
   `peripheral(...)`, USB input surfaces `ui-support`, and generic models fused
   with vendor relay (e.g. `TunerModel`) `mixed(flex)`; none are EB3-gated.
 - **Family-gating freeze** (#5443, `tools/check_family_gating.py`). Literal
-  radio-family comparisons on recognized family names, concrete radio backend casts and calls to
-  `usesFlexCommandPlane()` in `src/` outside `src/core/backends/` may only
-  shrink. The baseline records the expressions and their counts per file.
+  radio-family comparisons and concrete radio backend casts above the backend
+  boundary may only shrink. The retired `usesFlexCommandPlane()` predicate
+  has no allowance. Select band recall, EQ paths, text speed and processing
+  from their own capabilities. A WSPR bypass profile names the controls that
+  stay in the digital audio path, independently of voice control availability.
   Remove unused baseline entries reported by notices in the same PR. Review
   spare slots, renamed locals, named constants (such as ConnectionPanel's
   `kFamilyIcom`), `SimBackend::familyName()`, aliases and runtime values by
@@ -453,7 +501,7 @@ See [Flex receive data](../aetherd-flex-receive-data.md) for the delivery limits
   `CommandParser`) live under `src/core/backends/flex/`; existing callers use
   those explicit paths and remain tracked. No forwarding headers or new
   include-directory shortcuts. Demo-only compatibility data lives in
-  `core/backends/DemoRadioConstants.h`.
+  `core/backends/sim/DemoRadioConstants.h`.
 - **The rule.** Each tracked file's baseline row
   (`KNOWN_VENDOR_INCLUDE_BASELINE`, top of `tools/check_engine_boundary.py`) is
   the exact **set** of vendor headers it may include. A vendor `#include` in an
@@ -499,10 +547,9 @@ lowers its EB3 baseline.
 
 ### The Flex status ingress
 
-Every Flex wire line (status and message) enters the model through
-`FlexStatusIngress` (`src/core/backends/flex/`), one per transport: the LAN
-`RadioConnection`, a SmartLink `WanConnection`, and the Demo's synthetic
-connection.
+Each `FlexBackend` owns one `FlexStatusIngress` (`src/core/backends/flex/`).
+It binds to the active transport, either a LAN `RadioConnection` or a
+SmartLink `WanConnection`, and delivers typed events to the model.
 
 - **One entry.** A transport emits `lineReceived(line, epoch)` once per line,
   and only the ingress subscribes. No model, dialog or tool reads raw status:
@@ -517,8 +564,9 @@ connection.
   queued hop, fenced per bind, so a reply never overtakes status read ahead
   of it (as on the LAN, where replies queue as `commandResponse`).
 - **Decoders live in the ingress** (`FlexStatusDecoders.cpp`, plus header-only
-  `Flex*Status.h` parses that lightweight tests share) and run before the line
-  is handed on. A decoder's state moves with it (DAX TX streams, TUNE output
+  `Flex*Status.h` parses that lightweight tests share) and emit typed results. A handler
+  can retire or replace the session synchronously, so each subsequent delta
+  must check the route, epoch and object lifetime again. A decoder's state moves with it (DAX TX streams, TUNE output
   bands, amp/tuner encode handles); `FlexBackend` reads it through accessors.
 - **Typed results travel an existing seam signal where one fits** (transmit,
   audio streams, amplifier/tuner, notches). Flex-only features (TX band tables,
@@ -526,32 +574,25 @@ connection.
   go out as `FlexBackend`-only signals that `RadioModel` relays, so the seam
   does not grow.
 - **The relays need the concrete backend.** `RadioModel::wireStatusIngress()`
-  casts to `FlexBackend` and `SimBackend` to connect the Flex-only relays.
+  casts to `FlexBackend` to connect the Flex-only relays.
   This is a deliberate exception to "no new `dynamic_cast` to a concrete
   backend": the alternative is growing `IRadioBackend` with Flex-only signals.
   It is a separate site from `setupBackend()` because `setBackendForTest()`
   skips that and must still wire the ingress.
-- **Demo** turns value decoding off (`setDecodeValues(false)`): its native
-  producer owns the values. Identity and lifecycle are still decoded: a TGXL's
-  handle, display pan/waterfall reports, whose values `SimBackend` drops
-  except their dimensions, slice reports, of which it keeps identity,
-  ownership and presence, and setup reports, which it relays whole (its
-  native producer has no setup inventory), and client, oscillator and
-  static-network reports (radio-global values are the native producer's).
-  Its synthetic wire carries radio, display and slice
-  status only, so the Flex-only relays above are not wired for it.
-- **Tests feed lines through `RadioModel::handleLineForTest()` or
-  `handleStatusForTest()`**, never `onStatusReceived` directly: that skips the
-  decoders. A Flex fixture installs its backend with `setBackendForTest()`,
-  which wires the ingress; a Flex alias without one aborts the test rather
-  than pass with every decoder skipped. `tests/flex_ingress_characterization_test` (run with
-  `-vs -maxwarnings 0` and `tools/flex_ingress_trace.py`) traces a wire
-  corpus for before/after comparison of an ingress change.
-- **No Flex status is decoded in `RadioModel`.** Every domain is a decoder
-  in the ingress, the voice keyer and NAVTEX (`FlexTransmitServiceStatus.cpp`)
-  last; a new one joins them, with no transport decoder or lifetime token of
-  its own. One raw relay remains: `slice N waveform_status` reports reach
-  FlexWaveformModel as their fields from `RadioModel::onStatusReceived`.
+- **Tests inject lines through `FlexStatusTestPeer::line()` or `status()`**
+  in `tests/FlexStatusTestSupport.h`. A Flex fixture installs its backend with
+  `setBackendForTest()` or `rebuildBackendForTest()` so the real ingress runs.
+  A Flex alias without that backend aborts the test. For a before/after
+  comparison, run `flex_ingress_characterization_test` with the wire corpus,
+  `-vs -maxwarnings 0` and `tools/flex_ingress_trace.py`.
+- **No raw line is handed to `RadioModel`.** The handle notice arms startup
+  suppression before connection, and the model sees message text and severity.
+  Both forms of slice waveform status use `WaveformStatusDelta::Kind::Report`.
+  The decoder rejects reports with an object longer than 64 UTF-16 code units,
+  more than 256 incoming fields, or more than 65,536 UTF-16 code units across
+  field names and values. The slice ID comes from the object.
+  A band report refreshes TUNE once, even without a valid suppression value.
+  `lineAccepted` is a backend test probe only.
 
 Do not pre-emptively restructure code toward the RFC — no new engine/UI
 seams, backend interfaces, or speculative library targets ahead of a landed

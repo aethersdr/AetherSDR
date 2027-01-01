@@ -32,6 +32,15 @@ public:
         model.applyInterlockStatus(d);
     }
     static void radioKey(RadioModel& model, bool on) { model.m_radioTransmitting = on; }
+    static void interlock(RadioModel& model, const char* state, const char* source)
+    {
+        InterlockStatusDelta d;
+        d.txClientHandle = 0;
+        d.state = QString::fromLatin1(state);
+        d.source = QString::fromLatin1(source);
+        model.applyInterlockStatus(d);
+    }
+    static void requested(RadioModel& model, bool on) { model.m_txRequested = on; }
     static void disconnect(RadioModel& model)
     {
         model.m_intentionalDisconnect = true;
@@ -91,6 +100,33 @@ static void followsOwnTransmissionOnly()
     check(!T::keyed(model), "un-keyed: no tx_sensors");
 }
 
+// Only the radio's VOX is VOX: not a PTT switch, not a request of ours, and not
+// another station.
+static void knowsWhatVoxKeyed()
+{
+    RadioModel model;
+    TransmitDelta vox;
+    vox.voxEnable = true;
+    model.transmitModel().applyChanges(vox);
+    check(!model.txKeyedByVox(), "receiving: VOX keyed nothing");
+    T::interlock(model, "TRANSMITTING", "VOX");
+    check(model.txKeyedByVox(), "VOX keyed the radio");
+    T::interlock(model, "TRANSMITTING", "SW");
+    check(model.txKeyedByVox(), "older firmware reports VOX as SW");
+    T::interlock(model, "TRANSMITTING", "ACC,VOX");
+    check(!model.txKeyedByVox(), "a PTT switch is no VOX");
+    T::interlock(model, "TRANSMITTING", "SW");
+    T::requested(model, true);
+    check(!model.txKeyedByVox(), "MOX is no VOX");
+    T::requested(model, false);
+    T::holder(model, 0x40000001u);
+    check(!model.txKeyedByVox(), "another station's transmission is not ours");
+    T::holder(model, 0u);
+    vox.voxEnable = false;
+    model.transmitModel().applyChanges(vox);
+    check(!model.txKeyedByVox(), "with VOX off, nothing is VOX");
+}
+
 // Disconnecting while another station holds the transmitter must not carry
 // that ownership into the next session. Only the Flex interlock rewrites it,
 // so an HL2 or demo session after it would otherwise never send tx_sensors.
@@ -125,7 +161,18 @@ int main(int argc, char** argv)
 
     followsTune();
     followsOwnTransmissionOnly();
+    knowsWhatVoxKeyed();
     ownershipDoesNotOutliveTheSession();
+
+    RadioModel switched;
+    T::holder(switched, 0x40000001u);
+    T::radioKey(switched, true);
+    check(switched.rebuildBackendForTest(QStringLiteral("sim")), "replace without a disconnect signal");
+    check(switched.txOwnedByUs() && switched.txClientHandle() == 0 && !T::keyed(switched),
+          "the retired owner's state does not cross a backend switch");
+    setTune(switched, true);
+    check(T::keyed(switched), "the replacement's tune can publish sensors");
+    setTune(switched, false);
 
     if (g_failures) {
         std::printf("%d check(s) FAILED\n", g_failures);

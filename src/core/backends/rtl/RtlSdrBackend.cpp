@@ -3,6 +3,8 @@
 #include <QPointer>
 #include "core/backends/rtl/RtlSdrWorker.h"
 #include "core/backends/rtl/RtlSdrDdc.h"
+#include "core/backends/rtl/RtlTcpDevice.h"
+#include "core/RadioDiscovery.h"
 #include "core/backends/RadioDelta.h"
 #include "core/backends/TransmitDelta.h"
 #include "core/backends/NotchDelta.h"
@@ -155,6 +157,13 @@ QString modeName(RtlCaptureTransaction::Mode mode)
 
 QString RtlSdrBackend::familyName() { return QStringLiteral("rtl"); }
 
+static uint32_t networkSampleRate(uint32_t requestedHz)
+{
+    return *std::ranges::min_element(RtlTcpEndpoint::kSampleRatesHz, {}, [requestedHz](uint32_t rate) {
+        return std::abs(int64_t(rate) - requestedHz);
+    });
+}
+
 uint32_t RtlSdrBackend::clampSampleRate(uint32_t requestedHz)
 {
     static const QVector<uint32_t> kSupportedRates = {
@@ -205,7 +214,7 @@ RtlSdrBackend::RtlSdrBackend(QObject* parent)
 
 RtlSdrBackend::~RtlSdrBackend()
 {
-    if (m_worker) {
+    if (m_worker || m_dial) {
         disconnectRadio();
     }
 }
@@ -215,6 +224,7 @@ RadioCapabilities RtlSdrBackend::capabilities() const
     RadioCapabilities c;
     c.cwTextControl = std::nullopt;
     c.hostCwKeyingControl = std::nullopt;
+    c.transmitDriveCeiling = std::nullopt;  // receive only
     PanAmplitudeModel amplitude;
     amplitude.calibratedDbm = false;
     amplitude.binsAbsolute = true;
@@ -255,8 +265,10 @@ RadioCapabilities RtlSdrBackend::capabilities() const
     c.hasAmCarrierLevel = false;
     c.voxControl = std::nullopt;
     c.speechProcessorControl = std::nullopt;
+    c.predistortionControl = std::nullopt;
     c.txMonitorControl = std::nullopt;
     c.lineoutControl = std::nullopt;
+    c.networkModulationRouting = std::nullopt;
     c.txWaterfallClientFlag = std::nullopt;
     c.hasAgcThreshold = true;
     c.hasHostNoiseBlanker = true;
@@ -360,8 +372,15 @@ RadioCapabilities RtlSdrBackend::capabilities() const
 
 void RtlSdrBackend::connectRadio(const RadioConnectRequest& request)
 {
-    if (m_worker) {
+    // The model retries every few seconds; a dial still under way is that retry.
+    if (m_connecting && request.automaticReconnect && !request.host.isEmpty()) { return; }
+    if (m_worker || m_dial) {
         disconnectRadio();
+    }
+    // USB dongles are addressed by serial. Only a network one has a host.
+    if (!request.host.isEmpty()) {
+        connectServer(request);
+        return;
     }
 
     const auto params = request.params;
@@ -432,6 +451,7 @@ void RtlSdrBackend::connectRadio(const RadioConnectRequest& request)
         return;
     }
     m_device = devHandle;
+    m_settingsIdentity.networkEndpoint = false;
 
     char vendorBuf[256] = {0};
     char productBuf[256] = {0};
@@ -448,24 +468,6 @@ void RtlSdrBackend::connectRadio(const RadioConnectRequest& request)
 
     verifyDeviceSettingsIdentity(m_serial);
 
-    m_requested = {};
-    m_nextNotchId = 0;
-    m_requested.hardware.centerHz = static_cast<std::uint32_t>(m_panCenterHz);
-    m_requested.hardware.sampleRateHz = m_sampleRateHz;
-    m_requested.hardware.ppm = m_ppmCorrection;
-    m_requested.dcSuppression = m_dcSuppression;
-    if (params.contains("initialFrequencyHz")) {
-        const double hz = params.value("initialFrequencyHz").toDouble();
-        if (!std::isfinite(hz)) {
-            rtlsdr_close(devHandle); m_device = nullptr;
-            emit connectionError(tr("Invalid RTL-SDR initial frequency")); return;
-        }
-        m_requested.hardware.centerHz = static_cast<std::uint32_t>(clampFrequency(hz));
-    }
-    if (params.contains("sampleRateHz")) {
-        m_requested.hardware.sampleRateHz = clampSampleRate(params.value("sampleRateHz").toUInt());
-    }
-    const int requestedGain = std::clamp(params.value("gainDb", m_panRfGainDb).toInt(), -100, 100);
     m_tunerGainsTenths.clear();
     const int gainCount = rtlsdr_get_tuner_gains(devHandle, nullptr);
     if (gainCount > 0 && gainCount <= 256) {
@@ -474,10 +476,79 @@ void RtlSdrBackend::connectRadio(const RadioConnectRequest& request)
             m_tunerGainsTenths.clear();
         }
     }
-    m_requested.hardware.gainTenths = nearestGainTenths(m_tunerGainsTenths, requestedGain * 10);
-    m_requested.receivers = {initialReceiver()};
+    if (!prepareInitialRequest(params)) {
+        rtlsdr_close(devHandle); m_device = nullptr;
+        emit connectionError(tr("Invalid RTL-SDR initial frequency"));
+        return;
+    }
     m_modelName = m_product;
     startCapture(std::make_unique<RtlSdrWorker>(m_device, nullptr, m_receiverCapacity));
+}
+
+bool RtlSdrBackend::prepareInitialRequest(const QVariantMap& params)
+{
+    m_requested = {};
+    m_nextNotchId = 0;
+    m_requested.hardware.centerHz = static_cast<std::uint32_t>(m_panCenterHz);
+    m_requested.hardware.sampleRateHz = m_sampleRateHz;
+    m_requested.hardware.ppm = m_ppmCorrection;
+    m_requested.dcSuppression = m_dcSuppression;
+    if (params.contains("initialFrequencyHz")) {
+        const double hz = params.value("initialFrequencyHz").toDouble();
+        if (!std::isfinite(hz)) { return false; }
+        m_requested.hardware.centerHz = static_cast<std::uint32_t>(clampFrequency(hz));
+    }
+    if (!m_settingsIdentity.networkEndpoint && params.contains("sampleRateHz")) {
+        m_requested.hardware.sampleRateHz = clampSampleRate(params.value("sampleRateHz").toUInt());
+    }
+    const int requestedGain = std::clamp(params.value("gainDb", m_panRfGainDb).toInt(), -100, 100);
+    m_requested.hardware.gainTenths = nearestGainTenths(m_tunerGainsTenths, requestedGain * 10);
+    m_requested.receivers = {initialReceiver()};
+    return true;
+}
+
+void RtlSdrBackend::connectServer(const RadioConnectRequest& request)
+{
+    const quint16 port = request.port ? request.port : RtlTcpEndpoint::kDefaultPort;
+    // The caller's identity already chose the settings scope; keep it.
+    const QString identity = request.serialIdentity.reportedSerial.isEmpty()
+        ? RtlTcpEndpoint::identity(request.host, port) : request.serialIdentity.reportedSerial;
+    m_settingsIdentity.networkEndpoint = true;
+    m_dial = std::make_unique<RtlTcpDial>();
+    m_connecting = true;
+    // Both handlers retire the dial from inside its own signal.
+    connect(m_dial.get(), &RtlTcpDial::failed, this, [this](const QString& message) {
+        m_dial.release()->deleteLater();
+        m_connecting = false;
+        emit connectionError(message);
+    });
+    connect(m_dial.get(), &RtlTcpDial::ready, this, [this, identity, params = request.params] {
+        RtlTcpDial* const dial = m_dial.release();
+        dial->deleteLater();
+        std::unique_ptr<RtlTcpLink> link = dial->takeLink();
+        const tcp::Greeting greeting = dial->greeting();
+        const int commandDelayMs = dial->commandDelayMs();
+        m_connecting = false;
+        m_vendor = QStringLiteral("rtl_tcp");
+        m_product = tr("RTL-SDR network (%1)").arg(QLatin1String(tcp::tunerName(greeting.tuner)));
+        m_modelName = m_product;
+        m_serial = identity;
+        verifyDeviceSettingsIdentity(m_serial);
+        // Retry ticks can reload the saved capture while the greeting is pending.
+        const uint32_t chosenHz = params.value(QStringLiteral("sampleRateHz")).toUInt();
+        const uint32_t rate = networkSampleRate(chosenHz ? chosenHz : m_sampleRateHz);
+        m_restoreFollowsSlice = m_restoreFollowsSlice || rate < m_sampleRateHz;
+        m_sampleRateHz = rate;
+        const std::vector<int> gains = tcp::tunerGainsTenths(greeting);
+        m_tunerGainsTenths = QVector<int>(gains.cbegin(), gains.cend());
+        if (!prepareInitialRequest(params)) {
+            emit connectionError(tr("Invalid RTL-SDR initial frequency"));
+            return;
+        }
+        startCapture(std::make_unique<RtlSdrWorker>(
+            std::make_unique<RtlTcpDevice>(std::move(link), greeting, commandDelayMs), nullptr, m_receiverCapacity));
+    });
+    m_dial->start(request.host, port, request.requireExplicitLocalBind, request.explicitLocalBindAddress);
 }
 
 RtlCaptureTransaction::Receiver RtlSdrBackend::initialReceiver() const
@@ -517,6 +588,7 @@ void RtlSdrBackend::startCapture(std::unique_ptr<RtlSdrWorker> worker)
         ? std::make_shared<RtlStartupTrace>() : nullptr;
     m_worker->setStartupTrace(m_startupTrace);
     m_diagnostics = {};
+    m_linkStatus = m_worker->linkStatus();
     m_pcmDiagnostics.fill({});
     m_wfmStatus.fill(WfmStereoStatus::Unavailable);
     m_wfmReception.fill({});
@@ -594,6 +666,7 @@ void RtlSdrBackend::wireWorker()
 
 void RtlSdrBackend::disconnectRadio()
 {
+    m_dial.reset();
     retirePcmStreams();
     retireNativeAudio();
     m_wfmStatus.fill(WfmStereoStatus::Unavailable);
@@ -709,6 +782,15 @@ IRadioBackend::HealthSnapshot RtlSdrBackend::healthSnapshot() const
         snapshot.values.insert(QStringLiteral("rtlCallbackDurationUpperBoundsNs"), bounds);
         snapshot.values.insert(QStringLiteral("rtlReceiverWithdrawals"), withdrawals);
         snapshot.values.insert(QStringLiteral("rtlPcmStreams"), pcm);
+    }
+    if (!m_linkStatus.confirmsSettings) {
+        const QStringList keys{QStringLiteral("rtlSettingsConfirmation"), QStringLiteral("rtlMeasuredRateHz")};
+        snapshot.sections.insert(keys[0], tr("RTL-SDR server"));
+        snapshot.order.append(keys);
+        snapshot.labels.insert(keys[0], tr("Dongle settings"));
+        snapshot.labels.insert(keys[1], tr("Measured IQ sample rate (Hz)"));
+        snapshot.values.insert(keys[0], tr("Sent, not confirmed"));
+        if (m_linkStatus.measuredRateHz) { snapshot.values.insert(keys[1], m_linkStatus.measuredRateHz); }
     }
     if (m_lastPublished) {
         QVariantList recipes;
@@ -1464,7 +1546,8 @@ void RtlSdrBackend::invokeExtension(const QString& ns, const QString& verb,
     } else if (ok && verb == QLatin1String("offset_tuning.set") && (value == 0 || value == 1)) {
         desired.hardware.offsetTuning = int(value);
     } else if (ok && verb == QLatin1String("sample_rate.set") && value > 0 && value <= UINT32_MAX) {
-        desired.hardware.sampleRateHz = clampSampleRate(static_cast<std::uint32_t>(value));
+        desired.hardware.sampleRateHz = m_settingsIdentity.networkEndpoint
+            ? networkSampleRate(static_cast<uint32_t>(value)) : clampSampleRate(static_cast<uint32_t>(value));
     } else {
         emit extensionError(requestId, tr("Invalid RTL-SDR control or value")); return;
     }
@@ -1481,12 +1564,16 @@ void RtlSdrBackend::configureSettingsScope(const RadioSettingsScope& scope, cons
     m_settingsActive = false; m_restoreAttempted = false; m_restoreToken = {};
     m_removedSettings.clear(); m_omittedSettings.clear();
     m_savedSettings = RtlSliceSettings(scope).load();
-    m_deviceSettingsAllowed = scope.family() == QLatin1String("rtl")
+    // Calibration belongs to a dongle. An rtl_tcp address names a server, and
+    // whichever dongle is plugged into it.
+    const bool server = identity.networkEndpoint;
+    m_deviceSettingsAllowed = !server && scope.family() == QLatin1String("rtl")
         && !identity.reportedSerial.trimmed().isEmpty()
         && identity.reportedSerial.trimmed() == scope.radioId();
     m_savedDeviceSettings = m_deviceSettingsAllowed ? RtlDeviceSettings(scope).load()
         : RtlDeviceSettings::ReadResult{RtlDeviceSettings::ReadStatus::Refused, {},
-            tr("Session only: no matching reported device serial.")};
+            server ? tr("Session only: an rtl_tcp server does not report which dongle it has.")
+                   : tr("Session only: no matching reported device serial.")};
     m_deviceSettingsSaved = false;
     m_deviceSettingsReason = m_savedDeviceSettings.reason;
 }
@@ -1620,12 +1707,17 @@ void RtlSdrBackend::restoreAcceptedSlices()
 
 void RtlSdrBackend::applyRestoredState(const RestoredRadioState& state)
 {
+    // A retry during initial capture must preserve the chosen rate and slice-follow flag.
+    if (m_connecting && m_worker && m_settingsIdentity.networkEndpoint
+        && m_settingsScope.radioId() == m_serial) {
+        return;
+    }
     m_panCenterHz = 95'200'000.0;
     m_sliceFreqHz = m_panCenterHz;
     m_sliceMode = QStringLiteral("WFM");
     m_sliceFilterLow = -100'000;
     m_sliceFilterHigh = 100'000;
-    m_sampleRateHz = 2'400'000;
+    m_sampleRateHz = m_settingsIdentity.networkEndpoint ? RtlTcpEndpoint::kDefaultSampleRateHz : 2'400'000;
     m_panRfGainDb = kDefaultRfGainDb;
     m_ppmCorrection = m_savedDeviceSettings.values.ppm;
     m_dcSuppression = m_savedDeviceSettings.values.dcSuppression;
@@ -1657,7 +1749,8 @@ void RtlSdrBackend::applyRestoredState(const RestoredRadioState& state)
                                    -100, 100);
     }    if (m_savedSettings.status == RtlSliceSettings::ReadStatus::Ready) {
         const auto& saved = m_savedSettings.document;
-        m_panCenterHz = 95'200'000; m_sampleRateHz = 2'400'000;
+        m_panCenterHz = 95'200'000;
+        m_sampleRateHz = m_settingsIdentity.networkEndpoint ? RtlTcpEndpoint::kDefaultSampleRateHz : 2'400'000;
         if (saved.captureCenterHz >= kMinTuneHz && saved.captureCenterHz <= kMaxTuneHz
             && saved.captureCenterHz == std::floor(saved.captureCenterHz)
             && saved.sampleRateHz >= 225001 && saved.sampleRateHz <= 3000000
@@ -1683,7 +1776,11 @@ void RtlSdrBackend::applyRestoredState(const RestoredRadioState& state)
             m_sliceFilterLow = 100; m_sliceFilterHigh = 2900;
         }
     }
-
+    if (m_settingsIdentity.networkEndpoint) {
+        const uint32_t rate = networkSampleRate(m_sampleRateHz);
+        m_restoreFollowsSlice = m_restoreFollowsSlice || rate < m_sampleRateHz;
+        m_sampleRateHz = rate;
+    }
 }
 
 RestoredRadioState RtlSdrBackend::currentOperatingState() const
@@ -1785,6 +1882,18 @@ void RtlSdrBackend::serviceCapture()
     const std::uint64_t previousTraceDrops = m_diagnostics.droppedTraceEvents;
     m_diagnostics = m_worker->diagnostics();
     markStartup(RtlStartupTrace::SnapshotDone);
+    const auto linkStatus = m_worker->linkStatus();
+    if (m_connected && linkStatus != m_linkStatus) {
+        const bool changed = linkStatus.rateMismatch != m_linkStatus.rateMismatch;
+        m_linkStatus = linkStatus;
+        if (changed || linkStatus.rateMismatch != 0) {
+            const QString warning = sampleRateWarning();
+            emit extensionStatus(QStringLiteral("rtl"), QStringLiteral("settings"), deviceSettingsStatus());
+            if (!producer || producer.data() != m_worker.get()) { return; }
+            if (changed && !warning.isEmpty()) { emit configurationWarning(warning); }
+            if (!producer || producer.data() != m_worker.get()) { return; }
+        }
+    }
     if (m_diagnostics.droppedTraceEvents != previousTraceDrops) {
         qCDebug(lcRtlReceive).nospace() << "RtlReceive ms=" << QDateTime::currentMSecsSinceEpoch()
             << " kind=trace_overflow trace_drops=" << m_diagnostics.droppedTraceEvents;
@@ -2425,6 +2534,16 @@ void RtlSdrBackend::publishRfMeterDefinitions(bool retireValues)
     }
 }
 
+QString RtlSdrBackend::sampleRateWarning() const
+{
+    if (m_linkStatus.rateMismatch == 0) { return {}; }
+    const QString measured = QString::number(m_linkStatus.measuredRateHz / 1e6, 'f', 2);
+    const QString requested = QString::number(m_sampleRateHz / 1e6, 'f', 2);
+    return m_linkStatus.rateMismatch > 0
+        ? tr("The RTL-SDR server is sending %1 MS/s instead of %2. It refused the sample rate, so frequencies and audio are wrong. Reconnect with another rate.").arg(measured, requested)
+        : tr("Samples arrive from the RTL-SDR server at %1 MS/s instead of %2. The network is too slow for this rate, or the server refused it. Reconnect with a lower rate.").arg(measured, requested);
+}
+
 QVariantMap RtlSdrBackend::deviceSettingsStatus() const
 {
     return {{QStringLiteral("serial"), m_serial},
@@ -2433,6 +2552,8 @@ QVariantMap RtlSdrBackend::deviceSettingsStatus() const
         {QStringLiteral("dcSuppression"), m_dcSuppression},
         {QStringLiteral("receiveMetersEnabled"), m_receiveMetersEnabled},
         {QStringLiteral("pending"), m_capture.busy()},
+        {QStringLiteral("confirmedByDevice"), m_linkStatus.confirmsSettings},
+        {QStringLiteral("sampleRateWarning"), sampleRateWarning()},
         {QStringLiteral("requestedPpm"), m_requested.hardware.ppm},
         {QStringLiteral("requestedDcSuppression"), m_requested.dcSuppression},
         {QStringLiteral("saved"), m_deviceSettingsSaved},

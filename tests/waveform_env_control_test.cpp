@@ -2,6 +2,7 @@
 // Flex capability and wire text, `env=` / `waveform restarted` decode, the
 // RadioModel apply sequence and the Environment editor. Recording command sinks
 // and injected status only: no sockets, radio or TX.
+#include "FlexStatusTestSupport.h"
 #include "TestSettingsProfile.h"
 #include "RadioSetupControlFixture.h"
 #include "AutomationSensitiveLineEdit.h"
@@ -67,7 +68,7 @@ QString b64(const QByteArray& json) { return QString::fromLatin1(json.toBase64()
 
 void status(RadioModel& radio, const QString& object, const Kvs& kvs)
 {
-    radio.handleStatusForTest(object, kvs);
+    FlexStatusTestPeer::status(radio, object, kvs);
 }
 
 void requestValidation()
@@ -235,16 +236,7 @@ struct ApplyRig {
     }
 };
 
-// A capable session also subscribes to the radio's NTP sources (#6953); these
-// checks count the environment commands only.
-QStringList envCommands(const ApplyRig& rig)
-{
-    QStringList commands;
-    for (const QString& command : rig.backend->commands) {
-        if (!command.startsWith(QLatin1String("sub ntp_sources"))) { commands.append(command); }
-    }
-    return commands;
-}
+QStringList envCommands(const ApplyRig& rig) { return rig.backend->commands; }
 
 using Result = std::optional<WaveformEnvApplyResult>;
 auto into(Result& result) { return [&result](const WaveformEnvApplyResult& r) { result = r; }; }

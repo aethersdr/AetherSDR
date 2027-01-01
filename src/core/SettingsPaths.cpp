@@ -43,5 +43,10 @@ QString quarantineDir()
     return configDir() + QStringLiteral("/settings-quarantine");
 }
 
+QString pathReportsPath()
+{
+    return configDir() + QStringLiteral("/path-reports.db");
+}
+
 } // namespace SettingsPaths
 } // namespace AetherSDR

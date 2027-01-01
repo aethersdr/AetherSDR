@@ -137,7 +137,7 @@ private:
     // ---- control-plane stages (no DSP, no meters) ----
     void stageModeMap();
     void stagePassbandTuning(const Options& o);
-    void stageSquelchModeConsistency();
+    void stageSquelchModeConsistency(const Options& o);
     void stageModeContractAudit();
     void stageTuning(const Options& o);
     QString interruption() const;
@@ -147,7 +147,7 @@ private:
     bool setDiagnosticMode(const QString& mode);
     bool waitForProbe(const QPointer<SliceModel>& slice,
                       const std::function<bool()>& reported);
-    enum class ModeProbe { Select, Rewrite, MeasurePassband };
+    enum class ModeProbe { Select, Rewrite, MeasurePassband, MeasureSquelch };
     struct ModeConfirmation {
         bool mode = false;
         bool passband = false;
@@ -307,6 +307,11 @@ private:
 
     struct SliceRunState;
     SliceRunState* m_sliceRun = nullptr;
+    // True once anything keyed the transmitter during the tune stages.
+    bool keyedDuringReceiveStage() const;
+    static constexpr int kOperatorOverWaitMs = 10000;
+    static constexpr int kOverEndedMs = 1000;
+    bool digitalVoiceHeldElsewhere(const QString& mode) const;
 
     // ---- keyed-RF evidence, accumulated across every stage that keys ----
     //

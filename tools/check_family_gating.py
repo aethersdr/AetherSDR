@@ -20,19 +20,13 @@ RADIO_TAGS = {"flex", "icom", "hl2", "anan", "sim", "rtl", "aetherd"}
 # Receiver names are part of the expression, so a rename requires review.
 # Keep routing exceptions visible until the corresponding code moves.
 BASELINE = {
-    # Discovery target validation and certification routing still name radio families.
-    "src/core/AutomationServer.cpp": (
-        'family!=QLatin1String("flex")',
-        'family!=QLatin1String("hl2")',
-        'family!=QLatin1String("icom")',
-    ),
+    # Certification routing still names radio families.
     "src/core/DroopCalibration.h": (
         'caps.family==QLatin1String("anan")',
     ),
     "src/core/RadioCertification.cpp": (
         'm_radio->family().compare(QStringLiteral("hl2"),Qt::CaseInsensitive)',
         'm_radio->family()==QLatin1String("icom")',
-        'usesFlexCommandPlane()',
     ),
     # Legacy settings and memory scope identities use literal device namespaces.
     "src/core/RadioSettingsIdentity.h": (
@@ -70,27 +64,12 @@ BASELINE = {
         'dynamic_cast<SimBackend*>',
         'dynamic_cast<hl2::Hl2Backend*>',
         'dynamic_cast<SimBackend*>',
-        'usesFlexCommandPlane()',
-    ),
-    "src/gui/MainWindow_DspApplets.cpp": (
-        'usesFlexCommandPlane()',
-        'usesFlexCommandPlane()',
-        'usesFlexCommandPlane()',
-    ),
-    "src/gui/MainWindow_Nets.cpp": (
-        'usesFlexCommandPlane()',
     ),
     "src/gui/MainWindow_Session.cpp": (
         'family.compare(QLatin1String("icom"),Qt::CaseInsensitive)',
     ),
-    "src/gui/MainWindow_Wiring.cpp": (
-        'usesFlexCommandPlane()',
-    ),
     "src/gui/MemoryDialog.cpp": (
         'capabilities.family==QLatin1String("icom")',
-    ),
-    "src/gui/PskReporterMapDialog.cpp": (
-        'usesFlexCommandPlane()',
     ),
     "src/gui/RadioSetupDialog.cpp": (
         'backend->capabilities().family==QLatin1String("anan")',
@@ -116,16 +95,12 @@ BASELINE = {
         'family.compare(QLatin1String("sim"),Qt::CaseInsensitive)',
         'family.compare(QLatin1String("rtl"),Qt::CaseInsensitive)',
         'm_family==QLatin1String("rtl")',
-        'm_family!=QLatin1String("flex")',
         'dynamic_cast<FlexBackend*>',
         'dynamic_cast<SimBackend*>',
         'dynamic_cast<FlexBackend*>',
-        'dynamic_cast<SimBackend*>',
-        'usesFlexCommandPlane()',
     ),
     "src/models/RadioModel.h": (
         'm_family==QLatin1String("rtl")',
-        'm_family==QLatin1String("flex")',
     ),
 }
 
@@ -157,9 +132,7 @@ COMPARISON = re.compile(
     rf"|{FAMILY}\s*\.\s*(?:compare|startsWith|endsWith|contains)\s*\(\s*{TAG_VALUE}"
     rf"\s*(?:,\s*Qt\s*::\s*Case(?:Sensitive|Insensitive)\s*)?\)"
 )
-LEGACY_PLANE = re.compile(
-    r"(?<![:\w])usesFlexCommandPlane\s*\(\s*\)(?!\s*const\b)"
-)
+LEGACY_PLANE = re.compile(r"\busesFlexCommandPlane\b")
 BACKEND_CLASS = re.compile(
     r"\b(?:class|struct)\s+([A-Za-z_]\w*)(?:\s+final)?\s*:"
     r"\s*public\s+(?:AetherSDR::)?IRadioBackend\b"

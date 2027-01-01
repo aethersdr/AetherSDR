@@ -41,6 +41,9 @@ int main()
            !VfoWidget::defaultFlagOnLeftForMode(QStringLiteral("CWL")));
     report("DIGL defaults to right",
            !VfoWidget::defaultFlagOnLeftForMode(QStringLiteral("DIGL")));
+    report("RTTY defaults to right and RTTYR to left",
+           !VfoWidget::defaultFlagOnLeftForMode(QStringLiteral("RTTY"))
+               && VfoWidget::defaultFlagOnLeftForMode(QStringLiteral("RTTYR")));
 
     expectDir("default-left stays left in middle",
               VfoWidget::autoDirectionForSingleFlag(

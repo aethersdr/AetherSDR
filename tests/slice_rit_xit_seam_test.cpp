@@ -3,7 +3,7 @@
 // them (Slice.RITOn/RITFreq/XITOn/XITFreq). Socket-free: an injected backend
 // records each RIT/XIT verb with the slice id RadioModel passes, two slices are
 // materialised the way a seam backend's first sliceChanged does, and the Flex
-// "slice set <n> rit_*/xit_*" command text is read off SliceModel::commandReady.
+// "slice set <n> rit_*/xit_*" commands are observed at the Flex backend sink.
 
 #include "TestSettingsProfile.h"
 #include "models/RadioModel.h"

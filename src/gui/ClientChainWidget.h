@@ -38,6 +38,9 @@ public:
     // transmissions from other clients don't trigger the pulse.
     void setTxActive(bool active);
 
+    // Where the AetherVoice box is.
+    QRectF voiceBoxRect() const;
+
 signals:
     // Fired when the user clicks a processor stage.  MainWindow maps
     // the stage to the correct editor and opens it.  Endpoint
@@ -77,6 +80,7 @@ private:
         AudioEngine::TxChainStage stage;
         QRectF                    rect;
         bool                      isEndpoint;   // MIC / TX, non-interactive
+        bool                      isVoice{false};   // AetherVoice: always last, not draggable
     };
     QVector<BoxRect> m_boxes;
 
@@ -85,6 +89,8 @@ private:
     int  dropInsertIndex(const QPointF& pos) const;   // computes new-position index for drag-over
 
     bool isStageImplemented(AudioEngine::TxChainStage s) const;
+    bool isVoiceOn() const;   // switched on and has its data
+    void toggleVoice();
     bool isStageBypassed(AudioEngine::TxChainStage s) const;
 
     // Helper: toggle bypass on the stage at m_boxes[idx], saving settings

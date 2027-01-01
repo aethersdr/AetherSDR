@@ -337,11 +337,20 @@ void stories()
     check(txProcessingTargets(c, usb)[kCessb] == kOff, "no CESSB without a compressor");
 
     // What "running" means inside ClientComp, whose enable is not the whole of it.
-    check(!aetherTxRotatorRunning(0) && aetherTxRotatorRunning(1), "the rotator runs by its count");
-    check(aetherTxCompressorRunning(true, 0.0f, false), "the compressor's own enable");
-    check(aetherTxCompressorRunning(false, 6.0f, true), "drive into the limiter is compression");
-    check(!aetherTxCompressorRunning(false, 6.0f, false), "drive alone is gain");
-    check(!aetherTxCompressorRunning(false, 0.0f, true), "the default limiter alone is not");
+    using Comp = AetherTxCompSwitches;
+    check(!Comp{.enabled = true}.rotatorRuns()
+              && Comp{.enabled = true, .phaseRotatorStages = 1}.rotatorRuns(),
+          "the rotator runs by its count");
+    check(Comp{.enabled = true, .ratio = 3.0f}.compressionRuns(), "the curve compresses");
+    check(!Comp{.ratio = 3.0f, .driveDb = 6.0f, .limiter = true, .phaseRotatorStages = 4}.compressionRuns()
+              && !Comp{.driveDb = 6.0f, .limiter = true, .phaseRotatorStages = 4}.rotatorRuns(),
+          "off, nothing of the compressor runs");
+    check(Comp{.enabled = true, .driveDb = 6.0f, .limiter = true}.compressionRuns()
+              && Comp{.enabled = true, .makeupDb = 6.0f, .limiter = true}.compressionRuns(),
+          "at 1:1, gain into the limiter is compression");
+    check(!Comp{.enabled = true, .makeupDb = 6.0f}.compressionRuns(), "gain alone is not");
+    check(!Comp{.enabled = true, .limiter = true, .phaseRotatorStages = 4}.compressionRuns(),
+          "nor is the limiter alone, so the radio's compressor stays");
 }
 }  // namespace
 

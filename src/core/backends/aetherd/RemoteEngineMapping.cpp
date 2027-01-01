@@ -148,6 +148,8 @@ RadioCapabilities capabilitiesFrom(const QJsonObject& radioSession, const QStrin
     c.canTransmit = false;
     c.txPowerMaxWatts = 0.0;
     c.txSliceControl = std::nullopt;
+    c.predistortionControl = std::nullopt;
+    c.transmitDriveCeiling = std::nullopt;
     c.hasFmRepeaterOffset = false;
     c.vfoWideRepeaterDuplex = std::nullopt;
     c.hasCwTune = false;

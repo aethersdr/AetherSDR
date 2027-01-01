@@ -70,6 +70,8 @@ public:
     bool makeupControlEnabled() const { return m_makeupControl; }
     void setMakeupDb(float db);
     float makeupDb() const { return m_makeupDb; }
+    // For a gain with another range than the Compressor's makeup.
+    void setMakeupRange(float minDb, float maxDb);
 
     static constexpr float kMakeupMinDb     = -12.0f;
     static constexpr float kMakeupMaxDb     =  24.0f;
@@ -96,12 +98,16 @@ private:
     // repaints, announces to assistive tech and emits — every entry point
     // (drag, wheel, keys, double-click) goes through it so they cannot
     // drift apart.
-    void  commitMakeup(float db);
     void  setMakeupFromY(int y);
     float makeupNorm() const;
 
+protected:
+    void  commitMakeup(float db);
+    // For a subclass that paints the same meter another way.
     bool  m_makeupControl{false};
     float m_makeupDb{kMakeupDefaultDb};
+    float m_makeupMinDb{kMakeupMinDb};
+    float m_makeupMaxDb{kMakeupMaxDb};
     bool  m_dragging{false};
     // Bar geometry cached by the last paint, so the hit-test maps a click
     // against the strip the operator actually sees.

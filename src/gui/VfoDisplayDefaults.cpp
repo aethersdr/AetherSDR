@@ -14,6 +14,7 @@ constexpr auto kRootKey       = "VfoDisplayDefaults";
 constexpr auto kMarkerWidth   = "markerWidth";
 constexpr auto kFilterEdges   = "filterEdgesHidden";
 constexpr auto kFrequencySize = "frequencySize";
+constexpr auto kFlagStyle     = "flagStyle";
 
 // 3 px is the historical default: before this document existed, a slice with no
 // stored width fell out of the MarkerThin migration as "not thin" → 3. Keeping
@@ -60,7 +61,7 @@ bool filterEdgesHidden()
     return load().value(QString::fromLatin1(kFilterEdges)).toBool(false);
 }
 
-FrequencySize frequencySize()
+FrequencySize frequencySize(FrequencySize unset)
 {
     const QString stored =
         load().value(QString::fromLatin1(kFrequencySize)).toString();
@@ -70,7 +71,7 @@ FrequencySize frequencySize()
     if (stored == QLatin1String("medium")) {
         return FrequencySize::Medium;
     }
-    return FrequencySize::Small;
+    return stored.isEmpty() ? unset : FrequencySize::Small;
 }
 
 double frequencyScale(FrequencySize size)
@@ -107,6 +108,50 @@ void setFrequencySize(FrequencySize size)
                   size == FrequencySize::Large    ? QStringLiteral("large")
                   : size == FrequencySize::Medium ? QStringLiteral("medium")
                                                   : QStringLiteral("small"));
+    store(object);
+}
+
+FlagStyle flagStyle()
+{
+    const QString stored =
+        load().value(QString::fromLatin1(kFlagStyle)).toString();
+    if (stored == QLatin1String("chrome-prism")) {
+        return FlagStyle::ChromePrism;
+    }
+    if (stored == QLatin1String("frosted-obsidian")) {
+        return FlagStyle::FrostedObsidian;
+    }
+    if (stored == QLatin1String("anchored-edge")) {
+        return FlagStyle::AnchoredEdgeGlass;
+    }
+    if (stored == QLatin1String("adaptive-frost")) {
+        return FlagStyle::AdaptiveFrost;
+    }
+    return FlagStyle::ClearObsidian;
+}
+
+void setFlagStyle(FlagStyle style)
+{
+    QJsonObject object = load();
+    QString id = QStringLiteral("chrome-prism");
+    switch (style) {
+    case FlagStyle::ChromePrism:
+        id = QStringLiteral("chrome-prism");
+        break;
+    case FlagStyle::ClearObsidian:
+        id = QStringLiteral("clear-obsidian");
+        break;
+    case FlagStyle::FrostedObsidian:
+        id = QStringLiteral("frosted-obsidian");
+        break;
+    case FlagStyle::AnchoredEdgeGlass:
+        id = QStringLiteral("anchored-edge");
+        break;
+    case FlagStyle::AdaptiveFrost:
+        id = QStringLiteral("adaptive-frost");
+        break;
+    }
+    object.insert(QString::fromLatin1(kFlagStyle), id);
     store(object);
 }
 

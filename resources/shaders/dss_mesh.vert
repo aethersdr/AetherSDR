@@ -45,16 +45,18 @@ layout(std140, binding = 0) uniform U {
     float rowSpanFactor;
     float meshCols;           // mesh columns per row; >= texCols so a widened
                               // row still samples every texel on screen
-    // std140 rounds this 22-float scalar run up to the next vec4 boundary.
-    // SpectrumWidget writes two explicit zeros to match — see kDssMeshUboFloats.
+    float depthTail;          // DssRenderer::depthTail()
+    float backDepth;          // depth of the farthest row; 1 at the default history
     vec4  bgFill;             // plot background colour (for haze)
     vec4  shadowBands[8];     // low u, high u, centre u, band alpha
     vec4  shadowStyles[8];    // cue rgb, centre-line alpha
     vec4  shadowMeta;         // descriptor count, enabled, plot width px, pad
     // Fixed GLSL array sizes cannot consume a C++ constant. SpectrumWidget has
-    // a matching static_assert against DssRenderer::kRows; update both shaders
-    // and the frame-age clamp below if that row count changes.
-    vec4  rowFrames[104];     // FFT centre/bw, supplemental centre/bw; age order
+    // a matching static_assert against DssRenderer::kMaxRows; update both
+    // shaders if that row count changes. Only the first texRows are filled.
+    vec4  rowFrames[392];     // FFT centre/bw, supplemental centre/bw; age order
+    // Smooth surface style (AetherSDR 2027): sheen rgb, a > 0.5 = enabled.
+    vec4  surfaceSheen;
 };
 
 // RGBA16F ring rows: RG = exact FFT dBm/coverage; BA = calibrated native
@@ -62,17 +64,21 @@ layout(std140, binding = 0) uniform U {
 // tile is consulted only outside an FFT row's captured frequency frame.
 layout(binding = 1) uniform sampler2D heightTex;
 
-layout(location = 0) out float vLut;    // palette lookup coord (floor->peak gradient)
-layout(location = 1) out float vDepth;  // row depth 0..1 for haze/fade
-layout(location = 2) out float vEdge;   // edge tag passthrough
-layout(location = 3) out float vBoundaryFade;
+// centroid: with multisampling a thin triangle would otherwise take its color
+// from a point outside itself. Without multisampling it changes nothing.
+layout(location = 0) centroid out float vLut;    // palette lookup coord (floor->peak gradient)
+layout(location = 1) centroid out float vDepth;  // row depth 0..1 for haze/fade
+layout(location = 2) centroid out float vEdge;   // edge tag passthrough
+layout(location = 3) centroid out float vBoundaryFade;
 layout(location = 4) out float vFrequency;
-layout(location = 5) out float vLayerAlpha;
+layout(location = 5) centroid out float vLayerAlpha;
 layout(location = 6) out float vRibbonCoord;  // -1..+1 across AA outline
 layout(location = 7) flat out float vOverlayLayer;
 // Distance to this row's silhouette in plot-width units. vFrequency can no
 // longer serve: past the plot edge it leaves [0,1] and reads as "outside".
-layout(location = 8) out float vSideDistance;
+layout(location = 8) centroid out float vSideDistance;
+layout(location = 9) centroid out float vLight;    // smooth style: diffuse light, 1 = level
+layout(location = 10) centroid out float vSheen;   // smooth style: glint strength 0..1
 
 vec4 sampleHistory(float texU, float sourceAge, float rows)
 {
@@ -96,6 +102,16 @@ float dssDepthScale(float geometryV)
     return mix(1.0, backWidthFrac, geometryV);
 }
 
+// Age in rows -> depth. DssRenderer::depthForRows() is the same formula: the
+// first 96 rows (kVisibleRows) are evenly spaced at any history length, and
+// older rows recede behind them toward the horizon.
+float dssDepthForAge(float ageRows)
+{
+    float age = ageRows / 96.0;
+    float beyond = max(age - 1.0, 0.0) / max(depthTail, 0.0001);
+    return min(age, 1.0) + depthTail * beyond / (1.0 + beyond);
+}
+
 // Mesh column u (0..1 across the drawn row) -> frequency in viewport units,
 // where 0..1 spans the on-screen bandwidth. rowSpanFactor > 1 pushes the ends
 // outside that range, into the offscreen overhang served by the supplemental
@@ -112,7 +128,7 @@ float dssFreqUnit(float meshU)
 vec2 effectiveDbmAt(float geometryU, float sampleAge, float rows)
 {
     int frameAge = int(clamp(
-        floor(sampleAge + 0.5), 0.0, float(103)));
+        floor(sampleAge + 0.5), 0.0, rows - 1.0));
     vec4 frame = rowFrames[frameAge];
     float rowBandwidthMhz = frame.y > 0.0
         ? frame.y
@@ -152,6 +168,70 @@ vec2 effectiveDbmAt(float geometryU, float sampleAge, float rows)
         }
     }
     return vec2(floorDbm, 0.0);
+}
+
+// Smooth style: position between two stored bins, for whichever channel serves
+// this frequency. x = fraction past the lower bin, y = one bin in viewport
+// units, so freqUnit - x*y lands exactly on the lower bin.
+vec2 binPhaseAt(float freqUnit, float sampleAge)
+{
+    vec4 frame = rowFrames[int(clamp(
+        floor(sampleAge + 0.5), 0.0, max(texRows, 1.0) - 1.0))];
+    float target = max(targetBandwidthMhz, 0.000001);
+    float bandwidth = frame.y > 0.0 ? frame.y : target;
+    float sourceU = 0.5 + (targetCenterOffsetMhz - frame.x) / bandwidth
+        + (freqUnit - 0.5) * target / bandwidth;
+    if ((sourceU < 0.0 || sourceU > 1.0) && frame.w > 0.0) {
+        bandwidth = frame.w;
+        sourceU = 0.5 + (targetCenterOffsetMhz - frame.z) / bandwidth
+            + (freqUnit - 0.5) * target / bandwidth;
+    }
+    float bins = max(texCols - 1.0, 1.0);
+    return vec2(fract(sourceU * bins), bandwidth / (target * bins));
+}
+
+// Straight line between the two bins around freqUnit.
+float linearDbmAt(float freqUnit, float sampleAge, float rows)
+{
+    vec2 phase = binPhaseAt(freqUnit, sampleAge);
+    float lower = freqUnit - phase.x * phase.y;
+    vec2 a = effectiveDbmAt(lower, sampleAge, rows);
+    vec2 b = effectiveDbmAt(lower + phase.y, sampleAge, rows);
+    if (a.y < 0.5 || b.y < 0.5) {
+        return phase.x < 0.5 ? a.x : b.x;
+    }
+    return mix(a.x, b.x, phase.x);
+}
+
+// Curve through the bins around freqUnit. It passes through every stored bin
+// and never leaves the range of the two it joins, so no level is invented.
+// Only frequency is interpolated; rows are still never blended in time.
+vec2 curvedDbmAt(float freqUnit, float sampleAge, float rows)
+{
+    vec2 phase = binPhaseAt(freqUnit, sampleAge);
+    float t = phase.x;
+    float lower = freqUnit - t * phase.y;
+    vec2 b = effectiveDbmAt(lower, sampleAge, rows);
+    vec2 c = effectiveDbmAt(lower + phase.y, sampleAge, rows);
+    if (b.y < 0.5 || c.y < 0.5) {
+        return t < 0.5 ? b : c;
+    }
+    vec2 a = effectiveDbmAt(lower - phase.y, sampleAge, rows);
+    vec2 d = effectiveDbmAt(lower + 2.0 * phase.y, sampleAge, rows);
+    float p0 = a.y < 0.5 ? b.x : a.x;
+    float p3 = d.y < 0.5 ? c.x : d.x;
+    float curve = b.x + 0.5 * t * (c.x - p0
+        + t * (2.0 * p0 - 5.0 * b.x + 4.0 * c.x - p3
+        + t * (3.0 * (b.x - c.x) + p3 - p0)));
+    return vec2(clamp(curve, min(b.x, c.x), max(b.x, c.x)), 1.0);
+}
+
+// Ridge height at a surface point as a fraction of the plot height.
+float surfaceHeightAt(float freqUnit, float sampleAge, float rows)
+{
+    float dbm = linearDbmAt(freqUnit, sampleAge, rows);
+    float strength = clamp((dbm - floorDbm) / max(rangeDb, 1.0), 0.0, 1.0);
+    return pow(strength, max(zCurve, 0.05)) * frontMaxRidgeFrac;
 }
 
 vec2 ridgeNdcAt(float freqUnit, float dbm, float geometryV)
@@ -208,18 +288,46 @@ void main()
         // heights or translating their raster coverage through subpixels.
         sampleAge =
             sourceAge + (overlayLayer ? 0.0 : distanceRows);
-        geometryV = sourceV;
+        geometryV = dssDepthForAge(sourceAge);
         vLayerAlpha =
             overlayLayer ? scrollPhase : 1.0 - scrollPhase;
     } else if (boundaryRow) {
         sampleAge =
             sourceAge + (overlayLayer ? 0.0 : distanceRows);
-        geometryV = sourceV;
+        geometryV = dssDepthForAge(sourceAge);
         vLayerAlpha = overlayLayer ? scrollPhase : 1.0;
     } else {
         sampleAge = sourceAge;
-        geometryV = (sourceAge - remainingRows) / depthRows;
+        geometryV = dssDepthForAge(sourceAge - remainingRows);
         vLayerAlpha = overlayLayer ? 1.0 : 0.0;
+    }
+
+    // Smooth style: an interior row is a ribbon of surface reaching to the next
+    // nearer row instead of a curtain hanging to the plot floor, so its lower
+    // edge IS that row's crest. Both edges keep their exact retained row and
+    // move together, so heights are still never interpolated in time. The
+    // fixed front and back rows stay curtains and close the surface.
+    bool smoothSurface = surfaceSheen.a > 0.5 && !ribbonOutline;
+    if (smoothSurface && !boundaryRow) {
+        // Whole ages, one formula: the edge two ribbons share is bit-identical,
+        // so no hairline can open between them.
+        sampleAge = floor(sourceAge + 0.5) - (edge > 0.5 ? 1.0 : 0.0);
+        geometryV = dssDepthForAge(sampleAge - remainingRows);
+        edge = 0.0;
+    }
+    if (smoothSurface && vLayerAlpha <= 0.0) {
+        // Never visible: skip the sampling and leave the clip volume.
+        gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
+        vLut = 0.0;
+        vDepth = 0.0;
+        vEdge = 0.0;
+        vBoundaryFade = 0.0;
+        vFrequency = 0.0;
+        vOverlayLayer = 0.0;
+        vSideDistance = 0.0;
+        vLight = 1.0;
+        vSheen = 0.0;
+        return;
     }
 
     // Sample texel CENTRES on both axes so Nearest filtering can't pick up the
@@ -229,7 +337,20 @@ void main()
     // baseline before both height and colour mapping so later range changes
     // cannot recolour or lift it, while leaving row/layer visibility untouched.
     float freqUnit = dssFreqUnit(u);
-    vec2 sampled = effectiveDbmAt(freqUnit, sampleAge, rows);
+    if (smoothSurface && u > 0.0 && u < 1.0) {
+        // Columns and bins drift in and out of step across the plot. Move the
+        // nearest column onto each bin, or a one-bin signal between two
+        // columns would be drawn too low.
+        vec2 phase = binPhaseAt(freqUnit, sampleAge);
+        float toBin = (phase.x < 0.5 ? -phase.x : 1.0 - phase.x) * phase.y;
+        float halfColumn = 0.505 * rowSpanFactor / max(meshCols - 1.0, 1.0);
+        if (abs(toBin) <= halfColumn) {
+            freqUnit += toBin;
+        }
+    }
+    vec2 sampled = smoothSurface
+        ? curvedDbmAt(freqUnit, sampleAge, rows)
+        : effectiveDbmAt(freqUnit, sampleAge, rows);
     float dbm = sampled.x;
     // Linear strength drives COLOUR (LUT[sLin] = dbmToRgb(floor+sLin*range),
     // matching the CPU path); the zCurve lift applies to HEIGHT only.
@@ -300,7 +421,7 @@ void main()
     // Restore the original curtain palette mapping: ridge = full amplitude
     // colour, floor = a dimmer share of that same amplitude colour.
     vLut = edge > 0.5 ? colorStrength * 0.6 : colorStrength;
-    vDepth = clamp(geometryV, 0.0, 1.0);
+    vDepth = clamp(geometryV / max(backDepth, 1.0), 0.0, 1.0);
     vEdge  = edge;
     // Frequency in viewport units, which is what the slice-shadow decals expect.
     // Now leaves [0,1] on a widened row; vSideDistance carries the silhouette.
@@ -315,4 +436,27 @@ void main()
     vBoundaryFade = clamp(validRows - sampleAge, 0.0, 1.0)
         * max(insideViewport, sampled.y);
     vOverlayLayer = overlayLayer ? 1.0 : 0.0;
+
+    // Light the crest from the upper left, slightly in front. Slopes come from
+    // the retained rows themselves, so the light travels with the surface.
+    vLight = 1.0;
+    vSheen = 0.0;
+    if (smoothSurface && edge < 0.5) {
+        float du = 2.0 / max(texCols - 1.0, 1.0);
+        float left = surfaceHeightAt(freqUnit - du, sampleAge, rows);
+        float right = surfaceHeightAt(freqUnit + du, sampleAge, rows);
+        float farther = surfaceHeightAt(freqUnit, sampleAge + 2.0, rows);
+        float center = sH * frontMaxRidgeFrac;
+        float aspect = max(plotHeightPx, 1.0) / max(plotWidthPx, 1.0);
+        // Compress the slopes: noise gets a gentle relief and the cliff beside
+        // a strong signal stays colored instead of falling into black.
+        float across = (left - right) * aspect / (2.0 * du);
+        float along = (center - farther) * 5.0;
+        vec3 normal = normalize(vec3(
+            across / (1.0 + abs(across)), 1.9, along / (1.0 + abs(along))));
+        const vec3 lightDir = vec3(-0.4650, 0.7750, 0.4280);
+        float level = 0.7750;
+        vLight = 1.0 + (dot(normal, lightDir) - level) * 1.1;
+        vSheen = pow(clamp(dot(normal, vec3(-0.5145, 0.7717, 0.3738)), 0.0, 1.0), 24.0);
+    }
 }

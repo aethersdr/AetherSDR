@@ -79,7 +79,7 @@ A value you set yourself always wins.
 - **Overlays** — grid, scales, band plan, passbands, slice markers, notches and spots are painted once into a cached texture and only repainted when something changes (retune, zoom, resize, mode change).
 - On Windows, Linux and macOS, shared QRhi windows batch repaint requests at the monitor's refresh cadence, including when QRhi uses a software graphics driver. QPainter builds (`AETHER_GPU_SPECTRUM=OFF`) and the legacy native-window path coalesce pan requests with a 16 ms timer. Radio data and meter smoothing keep their own rates. The spectrum input rate is **Display → FFT FPS** (5–60, default 25); the achieved redraw rate also depends on window size and system load.
 - On macOS, docked panadapters share their window's composition surface to reduce backing-store copying. Floating panadapters keep their own top-level window. The VFO meter skips redraws when its displayed bar pixels have not changed.
-- The **3D Stacked Trace** view (see [Panadapter Controls](./panadapter-controls.md)) also runs on the GPU.
+- The **3D Stacked Trace** view (see [Panadapter Controls](./panadapter-controls.md)) also runs on the GPU. On the **AetherSDR 2027** theme it is drawn with 4x edge smoothing where the GPU supports it.
 
 ## Troubleshooting
 

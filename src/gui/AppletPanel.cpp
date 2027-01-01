@@ -17,6 +17,7 @@
 #include "AcomApplet.h"
 #include "SpeApplet.h"
 #include "VkampApplet.h"
+#include "PassiveAmpApplet.h"
 #include "Kpa500Applet.h"
 #include "Kat500Applet.h"
 #include "Kxpa100Applet.h"
@@ -31,6 +32,7 @@
 #include "AetherClockApplet.h"
 #include "WfmApplet.h"
 #include "PureSignalApplet.h"
+#include "TxLinearityPanel.h"
 #include "TxProcApplet.h"
 #include "MiniPanApplet.h"
 #include "MiniPanSettingsDialog.h"
@@ -41,6 +43,8 @@
 #include "ClientTubeApplet.h"
 #include "ClientPuduApplet.h"
 #include "ClientReverbApplet.h"
+#include "ClientCfcApplet.h"
+#include "ClientMultibandApplet.h"
 #include "ClientRxDspApplet.h"
 #include "ClientChainApplet.h"
 #include "CatControlApplet.h"
@@ -53,8 +57,9 @@
 #include "MeterApplet.h"
 #include "ProfileSwitcherApplet.h"
 #include "HealthApplet.h"
+#include "SatelliteApplet.h"
 #include "KiwiSdrApplet.h"
-#ifdef HAVE_RADE
+#ifdef HAVE_RADE_V2
 #include "RadeApplet.h"
 #endif
 #ifdef HAVE_MQTT
@@ -63,6 +68,8 @@
 #include "models/SliceModel.h"
 #include <QComboBox>
 #include <QContextMenuEvent>
+#include <QDir>
+#include <QFileInfo>
 #include <QLabel>
 #include "core/AppSettings.h"
 #include <QPushButton>
@@ -169,7 +176,7 @@ constexpr int kStackBottomMargin = 8;
 } // namespace
 
 const QStringList AppletPanel::kDefaultOrder = {
-    "PWR", "RX", "WFM", "BAND", "TUN", "AMP", "TX", "PS", "TXP", "PHNE", "P/CW", "EQ", "WAVE", "TXDSP", "CAT", "DAX", "TCI", "IQ", "MTR", "PROF", "KSDR", "HLTH", "AG", "SS", "GHE", "CLOCK"
+    "PWR", "RX", "WFM", "BAND", "TUN", "AMP", "TX", "PS", "TXP", "LIN", "PHNE", "P/CW", "EQ", "WAVE", "TXDSP", "CAT", "DAX", "TCI", "IQ", "MTR", "PROF", "KSDR", "HLTH", "AG", "SS", "GHE", "CLOCK", "SAT"
 };
 
 // ── Drop-aware scroll area ──────────────────────────────────────────────────
@@ -776,6 +783,12 @@ AppletPanel::AppletPanel(QWidget* parent) : QWidget(parent)
     connect(m_txProcApplet, &TxProcApplet::availabilityChanged,
             this, &AppletPanel::setTxProcAvailable);
 
+    // A second view of AetherTX's Linearity tab. Off until opened: showing it
+    // is what starts the measurement.
+    m_txLinearityApplet = new TxLinearityPanel(TxLinearityPanel::Layout::Applet);
+    m_appletOrder.append(makeEntry("LIN", "Linearity", m_txLinearityApplet, false,
+                                   m_drawer, m_drawerLayout));
+
     // Tuner / Amp entries use makeEntry like everything else;
     // MainWindow toggles tray-button visibility via setTunerVisible /
     // setAmpVisible once the hardware reports its presence.  Until
@@ -843,7 +856,6 @@ AppletPanel::AppletPanel(QWidget* parent) : QWidget(parent)
     }
 
     // Demo mode noise control — shown only while the demo radio is connected
-    // (MainWindow calls setAppletVisible("DEMO", isSyntheticDemo)). RFC #4288.
     m_demoApplet = new DemoApplet;
     {
         auto entry = makeEntry("DEMO", "Demo Noise", m_demoApplet, false,
@@ -900,6 +912,18 @@ AppletPanel::AppletPanel(QWidget* parent) : QWidget(parent)
                                m_drawer, m_drawerLayout);
         m_vkampBtn = entry.btn;
         markHardwareConditional("VKAMP");
+        m_appletOrder.append(entry);
+    }
+
+    // An amplifier with no data link: shown while it is listed under
+    // Peripherals. Its output is an estimate.
+    m_passiveAmpApplet = new PassiveAmpApplet;
+    {
+        auto entry = makeEntry("PAMP", "Passive Amplifier", m_passiveAmpApplet, false,
+                               m_drawer, m_drawerLayout);
+        entry.btn->setObjectName(QStringLiteral("passiveAmpBarButton"));
+        entry.btn->setAccessibleName(tr("Passive amplifier, no data link"));
+        markHardwareConditional("PAMP");
         m_appletOrder.append(entry);
     }
 
@@ -997,6 +1021,10 @@ AppletPanel::AppletPanel(QWidget* parent) : QWidget(parent)
     {
         auto entry = makeEntry("LP100", "LP-100A Meter", m_lpMeterApplet, false,
                                m_drawer, m_drawerLayout);
+        m_lpMeterSettingsBtn = static_cast<ContainerTitleBar*>(entry.titleBar)
+                                   ->addSettingsButton(tr("Open LP-100A settings"));
+        m_lpMeterSettingsBtn->setToolTip(tr("Power reading, SWR alarm, meter screen and full scale"));
+        m_lpMeterSettingsBtn->setAccessibleDescription(m_lpMeterSettingsBtn->toolTip());
         markHardwareConditional("LP100");
         m_appletOrder.append(entry);
     }
@@ -1064,6 +1092,8 @@ AppletPanel::AppletPanel(QWidget* parent) : QWidget(parent)
     m_clientPuduApplet   = new ClientPuduApplet(ClientPuduApplet::Side::Tx);
     m_clientPuduRxApplet = new ClientPuduApplet(ClientPuduApplet::Side::Rx);
     m_clientReverbApplet = new ClientReverbApplet;
+    m_clientCfcApplet    = new ClientCfcApplet;
+    m_clientMultibandApplet = new ClientMultibandApplet;
     m_clientRxDspApplet  = new ClientRxDspApplet;
     m_clientChainApplet = new ClientChainApplet;
 
@@ -1099,6 +1129,8 @@ AppletPanel::AppletPanel(QWidget* parent) : QWidget(parent)
     makeChildContainer("pudu",    QStringLiteral("Aetherial TX Voice Processor"), m_clientPuduApplet,   -1);
     makeChildContainer("pudu-rx", QString::fromUtf8("Aetherial RX Poodoo\xe2\x84\xa2"), m_clientPuduRxApplet, -1);
     makeChildContainer("reverb",  "Aetherial FreeVerb",       m_clientReverbApplet, -1);
+    makeChildContainer("cfc",     "Aetherial CFC",            m_clientCfcApplet,    -1);
+    makeChildContainer("multiband", "Aetherial Multiband",    m_clientMultibandApplet, -1);
     makeChildContainer("dsp-rx",  "Aetherial Noise Reduction", m_clientRxDspApplet, -1);
 
     // One-shot settings migration (#1713 Phase 4b): carry over the
@@ -1166,13 +1198,20 @@ AppletPanel::AppletPanel(QWidget* parent) : QWidget(parent)
     m_appletOrder.append(makeEntry("KSDR", "KiwiSDR", m_kiwiSdrApplet, false,
                                    m_drawer, m_drawerLayout));
 
-#ifdef HAVE_RADE
+#ifdef HAVE_RADE_V2
     m_radeApplet = new RadeApplet;
     m_appletOrder.append(makeEntry("RADE", "RADE Status", m_radeApplet, false, m_drawer, m_drawerLayout));
 #endif
 
     m_healthApplet = new HealthApplet;
     m_appletOrder.append(makeEntry("HLTH", "Antenna Health", m_healthApplet, false, m_drawer, m_drawerLayout));
+
+    m_satelliteApplet = new SatelliteApplet;
+    // Fetched orbit elements and the user's own satellites.json live beside the settings.
+    m_satelliteApplet->setFolder(
+        QFileInfo(AppSettings::instance().filePath()).absoluteDir().filePath(QStringLiteral("satellites")));
+    m_appletOrder.append(makeEntry("SAT", "Satellite Passes", m_satelliteApplet, false,
+                                   m_drawer, m_drawerLayout));
 
     m_agApplet = new AntennaGeniusApplet;
     {
@@ -1364,10 +1403,18 @@ void AppletPanel::meterSourceChanged()
     }
 }
 
-void AppletPanel::setMeterPowerScale(int maxWatts, bool amplifierActive)
+void AppletPanel::setMeterPowerScale(int maxWatts, bool amplifierActive, int fittedRedStartWatts)
 {
-    m_sMeter->setPowerScale(maxWatts, amplifierActive);
+    m_sMeter->setPowerScale(maxWatts, amplifierActive, fittedRedStartWatts);
     m_crossNeedleApplet->setPowerScale(maxWatts, amplifierActive);
+}
+
+void AppletPanel::setMeterTxPowerQualifier(TxPowerQualifier qualifier)
+{
+    m_sMeter->setTxPowerQualifier(qualifier);
+    if (CrossNeedleMeterWidget* meter = crossNeedleMeterWidget()) {
+        meter->setTxPowerQualifier(qualifier);
+    }
 }
 
 void AppletPanel::persistVuMeterSettings() const
@@ -1438,6 +1485,7 @@ QList<AppletPanel::AppletCatalogEntry> AppletPanel::appletCatalog() const
         {QStringLiteral("KAT500"), QStringLiteral("Transmit")},
         {QStringLiteral("KXPA100"), QStringLiteral("Transmit")},
         {QStringLiteral("VKAMP"), QStringLiteral("Amplifiers")},
+        {QStringLiteral("PAMP"),  QStringLiteral("Amplifiers")},
         {QStringLiteral("KPA1500"), QStringLiteral("Amplifiers")},
         {QStringLiteral("RFKIT"), QStringLiteral("Amplifiers")},
         {QStringLiteral("EQ"),    QStringLiteral("Audio & DSP")},
@@ -1458,6 +1506,7 @@ QList<AppletPanel::AppletCatalogEntry> AppletPanel::appletCatalog() const
         {QStringLiteral("MQTT"),  QStringLiteral("Integration")},
         {QStringLiteral("RADE"),  QStringLiteral("Integration")},
         {QStringLiteral("CLOCK"), QStringLiteral("Station")},
+        {QStringLiteral("SAT"),   QStringLiteral("Station")},
         {QStringLiteral("PROF"),  QStringLiteral("Station")},
     };
 
@@ -1583,6 +1632,8 @@ void AppletPanel::setPooDooActiveSide(PooDooSide side)
         QStringLiteral("tube"),
         QStringLiteral("pudu"),
         QStringLiteral("reverb"),
+        QStringLiteral("cfc"),
+        QStringLiteral("multiband"),
     };
     static const QStringList kRxOnly{
         QStringLiteral("ceq-rx"),
@@ -1890,6 +1941,12 @@ void AppletPanel::setVkampVisible(bool visible)
     applyBarLayout();
 }
 
+void AppletPanel::setPassiveAmpVisible(bool visible)
+{
+    updateHardwareAvailability("PAMP", "Applet_PAMP", visible);
+    applyBarLayout();
+}
+
 void AppletPanel::setKat500Visible(bool visible)
 {
     updateHardwareAvailability("KAT500", "Applet_KAT500", visible);
@@ -2059,6 +2116,8 @@ void AppletPanel::setTxDspChainOrder(
             case AudioEngine::TxChainStage::Tube:   return "tube";
             case AudioEngine::TxChainStage::Enh:    return "pudu";
             case AudioEngine::TxChainStage::Reverb: return "reverb";
+            case AudioEngine::TxChainStage::Cfc:    return "cfc";
+            case AudioEngine::TxChainStage::Multiband: return "multiband";
             case AudioEngine::TxChainStage::None:   return {};
         }
         return {};

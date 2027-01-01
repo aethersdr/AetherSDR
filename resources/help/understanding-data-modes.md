@@ -191,9 +191,10 @@ report these Hamlib mode names.
 |---|---|
 | USB | USB |
 | LSB | LSB |
-| DIGU, FDV, FDVU | PKTUSB |
+| DIGU, FDV, FDVU, RAD2 | PKTUSB |
 | DIGL, FDVL | PKTLSB |
-| CW, CWL | CW |
+| CW | CW |
+| CWL | CWR |
 | AM | AM |
 | SAM | AMS |
 | DAM | PKTAM |
@@ -206,8 +207,8 @@ When several modes share a Hamlib name, writing that name back keeps
 the slice's current mode. For example, if the slice is in **DFM** or
 **NFM**, `M FM` keeps that mode. To switch to **FM**, use the mode selector.
 
-Use `PKTAM` for AM data (**DAM**). A receiver without **DAM** returns
-`RPRT -8`. If the receiver lacks reverse RTTY (`RTTYR`) or wide FM
+Use `PKTAM` for AM data (**DAM**) and `PKTFM` for FM data (**DFM**).
+A receiver without that mode returns `RPRT -8`. If the receiver lacks reverse RTTY (`RTTYR`) or wide FM
 (`WFM`), those requests select **RTTY** or **FM**, respectively.
 
 ---

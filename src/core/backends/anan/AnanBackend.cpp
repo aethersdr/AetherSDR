@@ -450,8 +450,10 @@ RadioCapabilities AnanBackend::capabilities() const
     c.firmwareUpdateSource = std::nullopt;
     c.voxControl = std::nullopt;
     c.speechProcessorControl = std::nullopt;
+    c.predistortionControl = std::nullopt;
     c.txMonitorControl = std::nullopt;
     c.lineoutControl = RadioCapabilities::LineoutControl{};
+    c.networkModulationRouting = std::nullopt;
     c.radioSetupControl = RadioSetupControl{{RadioSetupField::LineoutGain, RadioSetupField::LineoutMute}};
     c.txWaterfallClientFlag = std::nullopt;
     PanAmplitudeModel amplitude;
@@ -523,6 +525,7 @@ RadioCapabilities AnanBackend::capabilities() const
     c.takesTxAudioOverSeam = true;
     c.transmitDriveControl = RadioCapabilities::TransmitDriveControl{
         SliceFrequencyControl::Authority::Engine, false};
+    c.transmitDriveCeiling = std::nullopt;  // no watts-to-drive mapping
     c.hasRadioPttReadback = false;
     c.radioPttObservation = std::nullopt;
     c.txSliceControl = std::nullopt;

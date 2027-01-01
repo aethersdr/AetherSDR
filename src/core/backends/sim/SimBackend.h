@@ -1,18 +1,11 @@
 #pragma once
 
-#include <memory>
-
-#include <QByteArray>
-#include <QElapsedTimer>
-#include <QSet>
+#include <QMap>
 #include <QString>
-#include <QStringList>
-#include <QTimer>
-#include <QVector>
+#include <optional>
 
 #include "core/backends/sim/DemoRadioConstants.h"
 #include "core/backends/IRadioBackend.h"
-#include "core/backends/flex/FlexStatusIngress.h"
 #include "core/backends/sim/NoiseMixer.h"
 #include "core/backends/sim/SimSignalSource.h"
 
@@ -22,8 +15,6 @@ class QThread;
 
 namespace AetherSDR {
 
-class RadioConnection;
-class FlexLanSession;
 class PanadapterStream;
 
 // SimBackend — native in-process synthetic radio (demo mode, RFC #4288). Speaks
@@ -42,14 +33,26 @@ public:
 
     // ---- IRadioBackend ----
     RadioCapabilities capabilities() const override;
-    // Real demodulated demo audio rides the seam; the PanadapterStream this
-    // backend also vends still carries the old shim's synthetic scene.
+    // The signal source is the only speaker and spectrum producer.
     bool ownsRxAudio() const override { return true; }
     void connectRadio(const RadioConnectRequest& request) override;
     void disconnectRadio() override;
     void disconnectRadio(const RadioDisconnectRequest& request) override;
     std::optional<ConnectionSession> connectionSession() const override;
     bool hasCommandPlane() const override { return true; }
+    ReceiverTopology receiverTopology() const override
+    {
+        ReceiverTopology topology;
+        // Display identities are published, but normalized slice deltas
+        // can still initialize or reclaim the single receiver.
+        topology.panIds = ReceiverTopology::PanIds::Published;
+        return topology;
+    }
+    int publishedPanFrameIndex(const QString& id) const override
+    {
+        const int index = wirePanIndexOf(id);
+        return index >= 0 && id == wirePanIdFor(index) && m_session.pans.value(index) ? index : -1;
+    }
     ReceiveTransportResult startReceiveTransport(bool rebind = false) override;
     bool isConnected() const override;
     void setSliceFrequency(int sliceId, double hz) override;
@@ -63,9 +66,6 @@ public:
     ReceiveDispatch requestSliceDsp(int sliceId, const SliceDspRequest& request) override;
     void setPanCenter(const QString& panId, double hz,
                       PanCenterIntent intent) override;
-    // Multi-pan demo (#4887 phase 4). Create/remove run over the synthetic
-    // wire — the SAME status-line shape the connect script claims pan 0
-    // with — so there is one path that creates a demo pane, not two.
     bool createPanadapter() override;
     ReceiveDispatch requestPanLifecycle(const PanLifecycleRequest& request,
         const PanLifecycleCompletion& completion = {}, const RadioControlFence& current = {}) override;
@@ -107,46 +107,50 @@ public:
     // what let the demo run on a FlexBackend.
     static QString familyName();
 
-    // ---- Path B seam (RFC #4288): SimBackend OWNS a RadioConnection and a
-    // PanadapterStream in synthetic-demo mode, exactly as FlexBackend owns its
-    // real wire objects, and vends them here. RadioModel harvests these as
-    // non-owning pointers at the RadioModel.cpp:507 factory and drives them
-    // byte-for-byte as it drives FlexBackend's — the synthetic behaviour lives
-    // inside RadioConnection::startSyntheticDemoConnect() and
-    // PanadapterStream::tickSyntheticDemo() (both already built + verified). This
-    // lets the demo reuse AE's entire real connect + spectrum path unchanged. ----
-    RadioConnection*  connection() const { return m_connection; }
+    std::optional<ReceiveStreamDiagnostics> receiveStreamDiagnostics() const override;
+
+    // Idle compatibility stream for existing DAX consumers.
+    DaxReceive* daxReceive() const override;
     PanadapterStream* panStream()  const { return m_panStream; }
     // The synthetic RX worker, so sim_backend_test can inject a spectrum row
     // into the forward on the owner thread (#6084).
+    quint64 panRevisionForTest() const { return m_session.revision; }
     SimSignalSource*  signalSourceForTest() const { return m_signalSource; }
-    // The synthetic connection's lines reach the model through the same
-    // status ingress as a radio's (see FlexBackend::statusIngress()).
-    FlexStatusIngress* statusIngress() { return &m_statusIngress; }
 
 private:
     bool createPanadapterWithId(QString* createdId);
     friend struct SimReceiveContractTestAccess;
-    // Emit the initial synthetic snapshot a freshly-connected radio would report:
-    // the radio-global delta (model/nickname/slices) and one active slice on a
-    // sensible default frequency/mode. Phase 2 grows this into the pan + meters.
-    void emitInitialState();
+    // Only the backend owner thread mutates the session. A pan lease
+    // distinguishes two uses of the same display slot within one epoch.
+    struct Session {
+        enum class Phase { Idle, Starting, Live, Closing };
+        Phase phase{Phase::Idle};
+        quint64 epoch{0};
+        quint64 revision{0};
+        QMap<int, quint64> pans;
+        bool direct{false};
+        bool sliceLive{false};
+        bool primaryReady{false};
+        bool current(quint64 token) const { return phase == Phase::Live && token == epoch; }
+    };
+    Session m_session;
+    static constexpr quint32 kClientHandle = 0xDE30'0001u;
+    void completeConnection(quint64 epoch);
+    void publishPan(int index, bool removed);
+    bool publishSlice(const SliceDelta& values);
 
     // Fault injection (RFC #4288 #4) via invokeExtension("sim", <fault>, …). Each
     // fault drives AE down a fail-closed path; nothing here can key TX.
     //   swr <ratio>  high reflected power (SWR protection / fold-back)
     //   dropslice    remove the active slice     stallscope  stop spectrum/waterfall
-    //   disconnect   force a mid-op disconnect   malformed   garbled status line
+    //   disconnect   force a mid-op disconnect   malformed   non-finite slice frequency
     //   clear        cancel active faults
     // Returns true if the verb was a recognized fault.
     bool applyFault(const QString& fault, const QVariant& arg);
     void injectHighSwr(double ratio);   // define+report a high SWR meter reading
-    void injectDropSlice();             // push "slice 0 … removed" wire status
-    void injectMalformedStatus();       // push a deliberately garbled wire status line
+    void injectDropSlice();
+    bool injectMalformedStatus();
     void clearFaults();                 // stallscope resume; SWR back to nominal
-    // Route a synthetic wire status line through the owned RadioConnection's
-    // receive path (queued to its worker thread) so AE decodes it as radio-sent.
-    void pushFaultStatus(const QString& line);
 
     double m_lastSwr{1.0};          // last injected SWR (clearFaults resets to nominal)
     static constexpr int kSwrMeterIndex = 90;   // synthetic meter slot for the SWR fault
@@ -166,20 +170,12 @@ private:
     SimSignalSource* m_signalSource{nullptr};   // owned; lives on m_signalThread
     QThread*         m_signalThread{nullptr};
 
-    bool   m_connected{false};
-    // Live synthetic pans by WIRE id ("0x40000000"+index, lowercase), in
-    // creation order. Pan 0 is seeded when the wire script claims it at
-    // connect; the rest are minted by createPanadapter(). The set tracks
-    // pans whose wire status is injected but whose normalized geometry has
-    // not been emitted yet — geometry must land AFTER RadioModel claims the
-    // pan (see the ctor's status-ingress listener).
-    QStringList m_wirePanIds;
-    QSet<QString> m_pansAwaitingGeometry;
     static QString wirePanIdFor(int index);
     static QString wireWfIdFor(int index);
     static int wirePanIndexOf(const QString& panId);
     void pushPanIndicesToSource();
     void pushPanCenterToSource(double mhz);
+    double m_centerMhz{14.100};
     double m_sliceFreqMhz{14.100};   // default: 20 m, a lively demo band
     QString m_sliceMode{QStringLiteral("USB")};
     int    m_filterLowHz{100};
@@ -192,9 +188,6 @@ private:
     static constexpr int kSliceId = 0;
 
 public:
-    // One waterfall row per this many audio frames — the source's cadence,
-    // aliased here because RadioConnection's synthetic connect and the
-    // constants below derive from it.
     static constexpr int kSpectrumRowEveryNFrames =
         SimSignalSource::kSpectrumRowEveryNFrames;
     // Row cadence in whole ms: 9 × 128 / 24000 s = 48 ms. Not put on the wire
@@ -203,7 +196,7 @@ public:
     static constexpr int kWaterfallRowIntervalMs =
         (kSpectrumRowEveryNFrames * NoiseMixer::kFrameLen * 1000)
         / NoiseMixer::kSampleRate;
-    // The 1..100 waterfall RATE the synthetic connect declares: the top of the
+    // The 1..100 waterfall rate Demo declares: the top of the
     // control, so RadioModel's pacer leaves the stream ungated (a rate of 48 would be
     // ~700 ms/row, core/WaterfallRate.h, #4606). The renderer interpolates scroll
     // over one row interval (#4425); the top seeds 40 ms/row
@@ -213,24 +206,8 @@ public:
 
 private:
     static constexpr int kPanId = 0;
-    // Demo pan span (MHz) = 8 kHz. This, the wire "display pan …
-    // bandwidth=" field (RadioConnection) and the spectrum span kAudioSpanHz in
-    // SimSignalSource are three publications of ONE value, and they are now
-    // derived from it rather than kept in step by hand — the spectrum row is the
-    // audio scene, and AE stretches it across this pan width, so a mismatch puts
-    // the birdie at the wrong frequency / outside the passband. (RFC #4288)
     static constexpr double kDemoPanBandwidthMhz = DemoRadio::kPanBandwidthMhz;
 
-    // ---- Path B owned wire objects (synthetic-demo mode) ----
-    // Created on worker threads in the ctor (panStream first, matching
-    // FlexBackend's load-bearing #502 order), torn down in the dtor. Non-owning
-    // getters connection()/panStream() delegate to them. The demo behaviour is
-    // driven entirely through these — SimBackend's own delta emission above is
-    // the pure-Path-A skeleton kept for the unit tests, dormant on the live path.
-    FlexStatusIngress m_statusIngress;
-    std::unique_ptr<FlexLanSession> m_lanSession;
-    RadioConnection*  m_connection{nullptr};   // owned; lives on m_connThread
-    QThread*          m_connThread{nullptr};
     PanadapterStream* m_panStream{nullptr};    // owned; lives on m_networkThread
     QThread*          m_networkThread{nullptr};
 };

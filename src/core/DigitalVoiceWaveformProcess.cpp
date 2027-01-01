@@ -69,7 +69,7 @@ DigitalVoiceWaveformProcess::DigitalVoiceWaveformProcess(QObject* parent)
         if (m_state != State::Running
                 || !m_registrationVerified
                 || m_metrics.valid
-                || !DigitalVoiceModeRegistry::instance().activeClaim().has_value()) {
+                || DigitalVoiceModeRegistry::instance().activeSliceId(m_mode) < 0) {
             return;
         }
         setHealth(DigitalVoiceWaveformHealth::NoInput);
@@ -83,6 +83,7 @@ DigitalVoiceWaveformProcess::DigitalVoiceWaveformProcess(QObject* parent)
             [this](int) { updateRxStartupWatchdog(); });
 
     connect(&m_process, &QProcess::started, this, [this] {
+        if (m_state != State::Starting) { return; }
         setState(State::Starting, tr("Registering %1")
             .arg(activeModeName()));
     });
@@ -230,18 +231,20 @@ QString DigitalVoiceWaveformProcess::resolveExecutablePath(const QString& config
     return defaultExecutablePath();
 }
 
-bool DigitalVoiceWaveformProcess::startForRadio(const QHostAddress& radioAddress,
-                                                const QString& radioCallsign,
-                                                DigitalVoiceModeId mode)
+bool DigitalVoiceWaveformProcess::startForRadio(QObject* owner, const SessionCommandGuard& session,
+                                                const QHostAddress& radioAddress,
+                                                const QString& radioCallsign)
 {
-    if (isActive()) {
-        return m_mode == mode;
-    }
-    if (m_state == State::Stopping
-            || m_process.state() != QProcess::NotRunning) {
+    if (!owner || !session.current()) { return false; }
+    if (isActive()) { return currentFor(owner); }
+    if (m_state == State::Stopping || m_process.state() != QProcess::NotRunning) {
         return false;
     }
 
+    m_owner = owner;
+    m_ownerSession = session;
+    ++m_runId;
+    const auto mode = DigitalVoiceModeId::DStar;
     m_lastError.clear();
     m_helperError.clear();
     m_registrationVerified = false;
@@ -298,15 +301,17 @@ bool DigitalVoiceWaveformProcess::startForRadio(const QHostAddress& radioAddress
 #endif
 
     m_mode = mode;
-    QString ownershipError;
-    if (!DigitalVoiceModeRegistry::instance().activateMode(mode, &ownershipError)) {
-        fail(ownershipError);
-        return false;
-    }
+    DigitalVoiceModeRegistry::instance().activateMode(mode);
 
     const DigitalVoiceModeDescriptor& descriptor =
         DigitalVoiceModeRegistry::descriptor(mode);
     setState(State::Starting, tr("Starting"));
+    if (m_state != State::Starting || !currentFor(owner)) {
+        // A listener ended this session. Nothing was launched, so nothing else
+        // would ever leave Starting.
+        if (m_state == State::Starting && m_process.state() == QProcess::NotRunning) { stop(m_owner); }
+        return false;
+    }
     m_process.setProgram(executable);
     m_process.setArguments(launchArguments(radioAddress, effectiveMyCall, descriptor));
     m_process.setWorkingDirectory(exeInfo.absolutePath());
@@ -349,8 +354,9 @@ bool DigitalVoiceWaveformProcess::startForRadio(const QHostAddress& radioAddress
     return true;
 }
 
-void DigitalVoiceWaveformProcess::stop()
+void DigitalVoiceWaveformProcess::stop(QObject* owner)
 {
+    if (!ownedBy(owner)) { return; }
     if (m_state == State::Stopped || m_state == State::Stopping) {
         return;
     }
@@ -384,8 +390,9 @@ void DigitalVoiceWaveformProcess::stop()
     });
 }
 
-void DigitalVoiceWaveformProcess::stopAndWait()
+void DigitalVoiceWaveformProcess::stopAndWait(QObject* owner)
 {
+    if (!ownedBy(owner)) { return; }
     ++m_stopGeneration;
     ++m_startGeneration;
     if (m_state == State::Stopped) {
@@ -448,10 +455,11 @@ void DigitalVoiceWaveformProcess::fail(const QString& message)
 
 void DigitalVoiceWaveformProcess::deactivateModeAndRequestRestore()
 {
+    const quint64 run = m_runId;
     const std::optional<DigitalVoiceSliceClaim> claim =
         DigitalVoiceModeRegistry::instance().deactivateMode(m_mode);
     if (claim.has_value()) {
-        emit sliceRestoreRequested(claim->sliceId, claim->previousMode);
+        emit sliceRestoreRequested(*claim, run);
     }
 }
 
@@ -510,6 +518,10 @@ void DigitalVoiceWaveformProcess::processLines(const QList<QByteArray>& lines)
         }
 
         if (rawLine.startsWith("AETHER_DV_READY ")) {
+            if (m_state != State::Starting || !m_owner || !m_ownerSession.current()
+                || m_process.state() == QProcess::NotRunning) {
+                continue;
+            }
             const QByteArray expectedMode =
                 DigitalVoiceModeRegistry::descriptor(m_mode).radioMode.toLatin1();
             const QByteArray expectedWaveform = registrationName().toLatin1();
@@ -744,7 +756,7 @@ void DigitalVoiceWaveformProcess::updateRxStartupWatchdog()
     const bool shouldWatch = m_state == State::Running
         && m_registrationVerified
         && !m_metrics.valid
-        && DigitalVoiceModeRegistry::instance().activeClaim().has_value();
+        && DigitalVoiceModeRegistry::instance().activeSliceId(m_mode) >= 0;
     if (shouldWatch) {
         m_rxStartupWatchdog.start();
     } else {

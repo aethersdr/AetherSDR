@@ -3,6 +3,7 @@
 #include "ScopedChildWidget.h"
 #include "GuardedSlider.h"
 #include "ComboStyle.h"
+#include "ControlAvailabilityRegistry.h"
 #include "HGauge.h"
 #include "Theme.h"
 #include "TwoToneTuneGate.h"
@@ -13,6 +14,7 @@
 #include "models/TransmitModel.h"
 #include "models/TunerModel.h"
 
+#include <QAccessible>
 #include <QAction>
 #include <QPushButton>
 #include <QLabel>
@@ -94,6 +96,12 @@ static void setIndicatorState(QLabel* lbl, IndicatorState state,
 
 // ── Compact slider row: "Label:  [slider] value" ────────────────────────────
 
+// The sliders' base accessible descriptions; refreshDriveCeiling() appends to them.
+static const char* const kRfPowerDescription =
+    "Transmit RF power level, 0 to 100 percent of maximum";
+static const char* const kTunePowerDescription =
+    "Tune carrier power level, 0 to 100 percent of maximum";
+
 static QString percentText(int value)
 {
     return QStringLiteral("%1%").arg(value);
@@ -150,6 +158,8 @@ TxApplet::TxApplet(QWidget* parent)
     buildUI();
 
 }
+
+TxApplet::~TxApplet() = default;
 
 void TxApplet::buildUI()
 {
@@ -212,7 +222,7 @@ void TxApplet::buildUI()
         applyPrimarySliderStyle(m_rfPowerSlider);
         m_rfPowerSlider->setAccessibleName("RF power");
         markTxSetpoint(m_rfPowerSlider);
-        m_rfPowerSlider->setAccessibleDescription("Transmit RF power level, 0 to 100 percent of maximum");
+        m_rfPowerSlider->setAccessibleDescription(QString::fromLatin1(kRfPowerDescription));
         row->addWidget(m_rfPowerSlider, 1);
 
         m_rfPowerLabel = new QLabel("100%");
@@ -238,7 +248,7 @@ void TxApplet::buildUI()
         applyPrimarySliderStyle(m_tunePowerSlider);
         m_tunePowerSlider->setAccessibleName("Tune power");
         markTxSetpoint(m_tunePowerSlider);
-        m_tunePowerSlider->setAccessibleDescription("Tune carrier power level, 0 to 100 percent of maximum");
+        m_tunePowerSlider->setAccessibleDescription(QString::fromLatin1(kTunePowerDescription));
         row->addWidget(m_tunePowerSlider, 1);
 
         m_tunePowerLabel = new QLabel("10%");
@@ -345,10 +355,12 @@ void TxApplet::buildUI()
         row->setSpacing(4);
 
         m_apdBtn = new QPushButton("APD");
+        m_apdBtn->setObjectName(QStringLiteral("txApdBtn"));
         m_apdBtn->setCheckable(true);
         m_apdBtn->setFixedHeight(22);
         m_apdBtn->setAccessibleName("APD pre-distortion");
         m_apdBtn->setAccessibleDescription("Toggle adaptive pre-distortion");
+        m_apdBtn->setToolTip(tr("Toggle adaptive pre-distortion"));
         m_apdBtn->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Fixed);
         AetherSDR::ThemeManager::instance().applyStyleSheet(m_apdBtn, "QPushButton { background: {{color.background.2}}; border: 1px solid {{color.background.2}}; "
             "border-radius: 3px; color: {{color.text.primary}}; font-size: 10px; font-weight: bold; }"
@@ -356,7 +368,7 @@ void TxApplet::buildUI()
             "QPushButton:hover { background: {{color.background.1}}; }");
         row->addWidget(m_apdBtn, 2);  // 40%
 
-        // Inset container for ATU status words (styled like RIT/XIT readout)
+        // Inset container for APD diagnostic status words
         auto* inset = new QWidget;
         inset->setFixedHeight(22);
         inset->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Fixed);
@@ -400,14 +412,14 @@ void TxApplet::buildUI()
 
     // ── Slider → label + command connections ────────────────────────────────
     connect(m_rfPowerSlider, &QSlider::valueChanged, this, [this](int v) {
-        m_rfPowerLabel->setText(percentText(v));
+        m_rfPowerLabel->setText(powerReadout(v));
         if (!m_updatingFromModel && m_model)
             m_model->setRfPower(v);
     });
     connect(m_rfPowerSlider, &QSlider::sliderReleased,
             this, &TxApplet::syncFromModel);
     connect(m_tunePowerSlider, &QSlider::valueChanged, this, [this](int v) {
-        m_tunePowerLabel->setText(percentText(v));
+        m_tunePowerLabel->setText(powerReadout(v));
         if (!m_updatingFromModel && m_model)
             m_model->setTunePower(v);
     });
@@ -594,6 +606,7 @@ void TxApplet::setTransmitModel(TransmitModel* model)
 
     // Transmit state changes → update sliders, tune button
     connect(m_model, &TransmitModel::stateChanged, this, &TxApplet::syncFromModel);
+    connect(m_model, &TransmitModel::driveCeilingChanged, this, &TxApplet::syncFromModel);
 
     const auto updateTuneAvailability = [this]() {
         const bool available = m_model->tuneAvailable() || m_model->isTuning();
@@ -761,13 +774,14 @@ void TxApplet::syncFromModel()
         && m_rfPowerSlider->value() != m_model->rfPower()) {
         m_rfPowerSlider->setValue(m_model->rfPower());
     }
-    m_rfPowerLabel->setText(percentText(m_model->rfPower()));
+    m_rfPowerLabel->setText(powerReadout(m_model->rfPower()));
 
     if (!m_tunePowerSlider->isSliderDown()
         && m_tunePowerSlider->value() != m_model->tunePower()) {
         m_tunePowerSlider->setValue(m_model->tunePower());
     }
-    m_tunePowerLabel->setText(percentText(m_model->tunePower()));
+    m_tunePowerLabel->setText(powerReadout(m_model->tunePower()));
+    refreshDriveCeiling();
 
     // Active profile — update combo selection
     if (!m_model->activeProfile().isEmpty()) {
@@ -779,6 +793,39 @@ void TxApplet::syncFromModel()
     }
 
     m_updatingFromModel = false;
+}
+
+QString TxApplet::powerReadout(int setting) const
+{
+    const std::optional<int> ceiling = m_model ? m_model->driveCeilingPercent() : std::nullopt;
+    if (ceiling && *ceiling < setting) {
+        return QStringLiteral("\u2264%1%").arg(*ceiling);
+    }
+    return percentText(setting);
+}
+
+void TxApplet::refreshDriveCeiling()
+{
+    const std::optional<int> ceiling = m_model ? m_model->driveCeilingPercent() : std::nullopt;
+    QString note;
+    if (ceiling && *ceiling >= 100) {
+        note = tr("Not limited by the passive amplifier: its limit (%1 W) is at or above this "
+                  "radio's full drive.").arg(m_model->driveCeilingWatts(), 0, 'f', 2);
+    } else if (ceiling) {
+        note = tr("Drive held at or under %1% (about %2 W at the radio's rating) for the passive "
+                  "amplifier's input. That is a drive setting, not a measured output: the radio's "
+                  "real output can be above it. The setting is kept and comes back when the "
+                  "limit lifts.")
+                   .arg(*ceiling).arg(m_model->driveCeilingWatts(), 0, 'f', 2);
+    }
+    const auto apply = [&note](QWidget* slider, QLabel* label, const QString& base) {
+        slider->setAccessibleDescription(note.isEmpty() ? base : base + QStringLiteral(". ") + note);
+        slider->setToolTip(note);
+        label->setToolTip(note);
+        label->setAccessibleDescription(note);
+    };
+    apply(m_rfPowerSlider, m_rfPowerLabel, QString::fromLatin1(kRfPowerDescription));
+    apply(m_tunePowerSlider, m_tunePowerLabel, QString::fromLatin1(kTunePowerDescription));
 }
 
 void TxApplet::syncAtuState()
@@ -825,15 +872,21 @@ void TxApplet::syncAtuIndicators()
         indicatorState(m_radioHasTunerMemories && pathAvailable, m_model->usingMemory()));
 
     // APD indicators — mutually exclusive states, all off when APD disabled
-    // Progression: Cal (calibrating) → Avail (calibration ready) → Active (applied)
-    const bool apdOn  = m_model->apdEnabled();
-    const bool eqActv = m_model->apdEqualizerActive();
-    const bool config = m_model->apdConfigurable();
-    setIndicatorState(m_activeInd, indicatorState(true, apdOn && eqActv));
-    setIndicatorState(m_availInd,
-        indicatorState(true, apdOn && !eqActv && config));
-    setIndicatorState(m_calInd,
-        indicatorState(true, apdOn && !eqActv && !config));
+    // or when the connected radio reports only enable state without diagnostics.
+    if (m_predistortionHasDiagnostics) {
+        const bool apdOn  = m_model->apdEnabled();
+        const bool eqActv = m_model->apdEqualizerActive();
+        const bool config = m_model->apdConfigurable();
+        setIndicatorState(m_activeInd, indicatorState(true, apdOn && eqActv));
+        setIndicatorState(m_availInd,
+            indicatorState(true, apdOn && !eqActv && config));
+        setIndicatorState(m_calInd,
+            indicatorState(true, apdOn && !eqActv && !config));
+    } else {
+        setIndicatorState(m_activeInd, IndicatorState::Unavailable);
+        setIndicatorState(m_availInd,  IndicatorState::Unavailable);
+        setIndicatorState(m_calInd,    IndicatorState::Unavailable);
+    }
 
     // ATU / MEM buttons — active styling follows radio readback only.
     {
@@ -902,6 +955,7 @@ void TxApplet::setRadioModel(RadioModel* radio)
         disconnect(c);
     }
     m_txOutputConnections.clear();
+    m_predistortionAvailability.reset();
     m_txController.reset();
     m_radioModel = radio;
     m_forwardPowerRequiresSmoothing = !radio || !radio->isConnected()
@@ -909,6 +963,14 @@ void TxApplet::setRadioModel(RadioModel* radio)
     m_forwardPowerScaleFollowsBandRating = radio && radio->isConnected()
         && !radio->backendCapabilities().txPowerBands.isEmpty();
     if (radio) {
+        m_predistortionAvailability = std::make_unique<ControlAvailabilityRegistry>(*radio);
+        for (QLabel* indicator : {m_activeInd, m_calInd, m_availInd}) {
+            m_predistortionAvailability->registerRestriction(
+                indicator, tr("The radio does not report DPD calibration or active correction status."),
+                [](bool, const RadioCapabilities& caps) {
+                    return !caps.predistortionControl || caps.predistortionControl->hasDiagnostics;
+                });
+        }
         m_capabilitiesConnection = connect(
             radio, &RadioModel::capabilitiesChanged, this,
             [this](bool connected, const RadioCapabilities& caps) {
@@ -926,6 +988,7 @@ void TxApplet::setRadioModel(RadioModel* radio)
                     }
                 }
                 refreshTxOutputMetering(connected, caps);
+                refreshPredistortionControl(connected, caps);
             });
         m_txOutputConnections << connect(radio, &RadioModel::sliceAdded, this,
             [this](SliceModel* slice) {
@@ -939,6 +1002,41 @@ void TxApplet::setRadioModel(RadioModel* radio)
         }
     }
     refreshTxOutputMeteringFromModel();
+    refreshPredistortionControl(
+        radio && radio->isConnected(),
+        radio ? radio->backendCapabilities() : RadioCapabilities{});
+}
+
+void TxApplet::refreshPredistortionControl(bool connected, const RadioCapabilities& caps)
+{
+    const bool declared = connected && caps.predistortionControl.has_value();
+    const QString label = declared && !caps.predistortionControl->label.isEmpty()
+        ? caps.predistortionControl->label
+        : QStringLiteral("APD");
+    const QString accessibleName = declared && !caps.predistortionControl->accessibleName.isEmpty()
+        ? caps.predistortionControl->accessibleName
+        : QStringLiteral("APD pre-distortion");
+    const QString description = declared && !caps.predistortionControl->description.isEmpty()
+        ? caps.predistortionControl->description
+        : tr("Toggle adaptive pre-distortion");
+    const bool hasDiagnostics = !declared || caps.predistortionControl->hasDiagnostics;
+
+    m_predistortionDeclared = declared;
+    m_predistortionHasDiagnostics = hasDiagnostics;
+    if (m_apdBtn) {
+        const bool nameChanged = m_apdBtn->text() != label
+            || m_apdBtn->accessibleName() != accessibleName;
+        m_apdBtn->setText(label);
+        m_apdBtn->setAccessibleName(accessibleName);
+        m_apdBtn->setAccessibleDescription(description);
+        m_apdBtn->setToolTip(description);
+        if (nameChanged) {
+            QAccessibleEvent ev(m_apdBtn, QAccessible::NameChanged);
+            QAccessible::updateAccessibility(&ev);
+        }
+    }
+    updateApdVisibility();
+    syncAtuIndicators();
 }
 
 void TxApplet::watchSliceTxOutput(SliceModel* slice)
@@ -976,6 +1074,7 @@ void TxApplet::refreshTxOutputMetering(bool connected, const RadioCapabilities& 
                          kFwdGaugeLabel, kFwdGaugeName, kFwdGaugeDescription);
     presentGaugeMetering(static_cast<HGauge*>(m_swrGauge), metered, output,
                          kSwrGaugeLabel, kSwrGaugeName, kSwrGaugeDescription);
+    emit txOutputMeteringChanged(m_txOutputMetered, m_unmeteredTxOutput);
 }
 
 void TxApplet::setBandPlanManager(BandPlanManager* bandPlan)

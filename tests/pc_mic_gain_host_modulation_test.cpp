@@ -158,6 +158,8 @@ void testFamilySwap()
     check(audio.pcMicGain() == kSaved, "Flex PC mic applies the saved gain", audio.pcMicGain());
     reportMic(tx, "MIC", 50);
     check(audio.pcMicGain() == 100, "Flex hardware mic is unity", audio.pcMicGain());
+    check(pcMicGainPercent(tx, true) == kSaved,
+          "RADE applies the saved gain with a hardware mic selected", pcMicGainPercent(tx, true));
     reportMic(tx, "PC", 50);
     check(audio.pcMicGain() == kSaved, "back on PC, the saved gain again", audio.pcMicGain());
     connectEdge(radio, flex, false);

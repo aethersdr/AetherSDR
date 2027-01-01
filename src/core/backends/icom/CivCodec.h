@@ -206,6 +206,7 @@ inline constexpr std::uint8_t kBreakIn          = 0x47;   // 00 off, 01 semi, 02
 inline constexpr std::uint8_t kDialLock         = 0x50;
 inline constexpr std::uint8_t kIpPlus           = 0x65;
 inline constexpr std::uint8_t kTxInhibit        = 0x66;
+inline constexpr std::uint8_t kDpd              = 0x67;
 }  // namespace func
 
 namespace setting {
@@ -216,12 +217,32 @@ inline constexpr int kGpsTimeCorrect  = 169;
 }
 
 namespace settingSub {
+inline constexpr std::uint8_t kKeyerMemory     = 0x02;   // 1A 02 <01..08> — CW memory keyer slots M1..M8
 inline constexpr std::uint8_t kFilterWidth     = 0x03;   // the IF width, in circuit now
 inline constexpr std::uint8_t kAgcTimeConstant = 0x04;   // AGC time constant (00..13 BCD)
 inline constexpr std::uint8_t kMenu            = 0x05;   // 1A 05 <item> — the SET menu
 inline constexpr std::uint8_t kNtpAccess       = 0x07;   // terminate/initiate NTP access
 inline constexpr std::uint8_t kNtpResult       = 0x08;   // accessing / succeeded / failed
 }  // namespace settingSub
+
+inline constexpr int kKeyerMemoryMinSlot = 1;
+inline constexpr int kKeyerMemoryMaxSlot = 8;
+inline constexpr std::size_t kKeyerMemoryMaxChars = 70;
+inline constexpr std::string_view kKeyerMemoryCharacters =
+    "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz /?,.@^*";
+inline constexpr std::size_t kCwMessageMaxChars = 30;
+
+struct KeyerMemoryContent {
+    int slot = 0;  // 1-based (1 = M1 .. 8 = M8)
+    std::string text;
+    bool operator==(const KeyerMemoryContent&) const = default;
+};
+
+[[nodiscard]] std::vector<std::uint8_t> cmdReadKeyerMemory(std::uint8_t to, int slot);
+[[nodiscard]] std::optional<std::vector<std::uint8_t>> cmdWriteKeyerMemory(
+    std::uint8_t to, int slot, std::string_view ascii);
+[[nodiscard]] std::optional<KeyerMemoryContent> decodeKeyerMemory(
+    std::span<const std::uint8_t> payload);
 
 [[nodiscard]] std::vector<std::uint8_t> cmdReadSetting(std::uint8_t to, int item);
 [[nodiscard]] std::vector<std::uint8_t> cmdWriteSetting(std::uint8_t to, int item,
@@ -468,6 +489,9 @@ repeaterToneConfirmationForWrite(std::uint8_t to, const CivFrame& write);
 [[nodiscard]] std::vector<std::uint8_t> cmdReadToneSquelch(std::uint8_t to);
 [[nodiscard]] std::vector<std::uint8_t> cmdSetToneSquelch(std::uint8_t to, bool on);
 [[nodiscard]] std::optional<bool> decodeBoolFunction(std::span<const std::uint8_t> payload);
+[[nodiscard]] std::vector<std::uint8_t> cmdReadDpd(std::uint8_t to);
+[[nodiscard]] std::vector<std::uint8_t> cmdSetDpd(std::uint8_t to, bool on);
+[[nodiscard]] std::optional<bool> decodeDpd(std::span<const std::uint8_t> payload);
 
 [[nodiscard]] std::vector<std::uint8_t> cmdReadCompositeSquelch(std::uint8_t to);
 [[nodiscard]] std::optional<bool> decodeSquelchOpen(std::span<const std::uint8_t> payload);

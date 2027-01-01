@@ -138,13 +138,77 @@ struct IcomCivBackendTestAccess {
         if (knownLanOutput) { backend.m_lanOutput = 0; }
     }
     static void inject(IcomCivBackend& backend, std::vector<std::uint8_t> body,
-                       std::uint64_t generation = 7, std::uint8_t source = 0x50)
+                       std::uint64_t generation = 7, std::uint8_t source = 0x50,
+                       std::uint8_t dest = kControllerAddress)
     {
-        std::vector<std::uint8_t> wire{0xfe,0xfe,0xe0,source};
+        std::vector<std::uint8_t> wire{0xfe,0xfe,dest,source};
         wire.insert(wire.end(), body.begin(), body.end());
         wire.push_back(0xfd);
         const auto parsed = parseFrame(wire);
         if (parsed) { backend.onCivFrame(*parsed, generation); }
+    }
+    static void injectBroadcast(IcomCivBackend& backend, std::vector<std::uint8_t> body,
+                                std::uint64_t generation = 7, std::uint8_t source = 0x50)
+    {
+        inject(backend, std::move(body), generation, source, kBroadcastAddress);
+    }
+    static void flushTransceiveTrailing(IcomCivBackend& b)
+    {
+        b.m_dualTransceiveTrailingTimer->stop();
+        b.flushDualTransceiveTrailingRead();
+    }
+    static void nextSlot(IcomCivBackend& b)
+    {
+        b.pumpCiv(b.m_civScheduler.stats().lastDispatchMs + IcomCivScheduler::kSlotMs);
+    }
+    static bool trailingTimerActive(const IcomCivBackend& b)
+    {
+        return b.m_dualTransceiveTrailingTimer && b.m_dualTransceiveTrailingTimer->isActive();
+    }
+    static std::uint64_t mainFrequency(const IcomCivBackend& b) { return b.m_receivers[0].frequencyHz; }
+    static bool interactiveQuiet(const IcomCivBackend& b)
+    {
+        return b.m_civScheduler.isInteractiveQuiet(b.nowMs());
+    }
+    static std::optional<IcomCivScheduler::Priority> queuedOrInFlightPriority(
+        const IcomCivBackend& b, const std::vector<std::uint8_t>& frame)
+    {
+        for (const auto& slot : b.m_civScheduler.m_inFlight) {
+            if (slot.request.frame == frame) { return slot.request.priority; }
+        }
+        for (const auto& queued : b.m_civScheduler.m_queue) {
+            if (queued.request.frame == frame) { return queued.request.priority; }
+        }
+        return std::nullopt;
+    }
+    static void resetPollPhase(IcomCivBackend& b, int phase)
+    {
+        b.m_dualControlPollPhase = phase;
+    }
+    static void markTransceiveRecent(IcomCivBackend& b)
+    {
+        b.m_lastTransceiveAtMs = b.nowMs();
+    }
+    static void expireTransceiveLock(IcomCivBackend& b)
+    {
+        b.m_dualTransceiveLastFreqAtMs = b.nowMs() - b.kDualTransceiveLockExpiryMs - 10;
+        b.m_lastDualTransceiveFreqPollMs.reset();
+        ++b.m_dualTransceiveProbeEpoch;
+    }
+    static std::optional<int> lockedTransceiveReceiver(const IcomCivBackend& b)
+    {
+        return b.m_dualTransceiveReceiver;
+    }
+    static std::vector<std::vector<std::uint8_t>> queuedAndInFlightFrames(const IcomCivBackend& b)
+    {
+        std::vector<std::vector<std::uint8_t>> out;
+        for (const auto& slot : b.m_civScheduler.m_inFlight) {
+            out.push_back(slot.request.frame);
+        }
+        for (const auto& queued : b.m_civScheduler.m_queue) {
+            out.push_back(queued.request.frame);
+        }
+        return out;
     }
     static void events() { for (int i=0; i<4; ++i) { QThread::msleep(10); QCoreApplication::processEvents(); } }
     static bool hydrating(const IcomCivBackend& b) { return b.m_connectHydrating; }
@@ -2185,6 +2249,297 @@ int main(int argc, char** argv)
         check(!Access::restoreManyPresets(tooMany, 20, true, cappedMs)
                   && cappedMs >= 12'000 && cappedMs < 12'600 && !Access::restoring(tooMany),
               "continuing replies cannot extend restoration past its twelve-second ceiling");
+    }
+
+    // ---- Dual-receiver CI-V Transceive smoothness & steady-state poll budget (#8183) ----
+    for (std::uint8_t model : {0x98, 0xb2, 0x8e}) {
+        using Access = IcomCivBackendTestAccess;
+        IcomCivBackend backend;
+        Access::prepare(backend, model);
+        // Open SUB so both slices publish deltas.
+        check(backend.createPanadapter(), "dual transceive test opens SUB pane");
+        Access::inject(backend, {0x07, 0xc2, 1});
+        Access::inject(backend, {0x27, 0x14, 1, 3});
+
+        const auto freq25 = [](std::uint8_t rx, std::uint64_t hz) {
+            std::vector<std::uint8_t> body{0x25, rx};
+            const auto enc = encodeFreq(hz);
+            body.insert(body.end(), enc.begin(), enc.end());
+            return body;
+        };
+        const auto trx00 = [](std::uint64_t hz) {
+            std::vector<std::uint8_t> body{0x00};
+            const auto enc = encodeFreq(hz);
+            body.insert(body.end(), enc.begin(), enc.end());
+            return body;
+        };
+        const auto read25 = [](std::uint8_t rx) { return buildFrameSub(0x50, 0x25, rx); };
+        const auto read26 = [](std::uint8_t rx) { return buildFrameSub(0x50, 0x26, rx); };
+
+        // Seed MAIN = 3.573 MHz, SUB = 14.074 MHz and both modes known.
+        Access::inject(backend, freq25(0, 3'573'000));
+        Access::inject(backend, freq25(1, 14'074'000));
+        Access::inject(backend, {0x26, 0, 0x00, 0x00, 0x01});
+        Access::inject(backend, {0x26, 1, 0x01, 0x00, 0x01});
+        Access::clearCommands(backend);
+
+        std::array<std::vector<std::uint64_t>, 2> seenFreqHz{};
+        QObject::connect(&backend, &IRadioBackend::sliceChanged,
+            [&](int id, const SliceDelta& d) {
+                if ((id == 0 || id == 1) && d.frequency) {
+                    seenFreqHz[id].push_back(static_cast<std::uint64_t>(std::llround(*d.frequency * 1e6)));
+                }
+            });
+
+        // 1. Unknown receiver never moves either slice optimistically; queues 25-only at Operator.
+        Access::injectBroadcast(backend, trx00(3'573'100));
+        check(seenFreqHz[0].empty() && seenFreqHz[1].empty(),
+              "00 transceive with unknown receiver does not move either slice before 25 confirms");
+        check(Access::queuedOrInFlightPriority(backend, read25(0)) == IcomCivScheduler::Priority::Operator
+                  && Access::queuedOrInFlightPriority(backend, read25(1)) == IcomCivScheduler::Priority::Operator,
+              "00 transceive queues 25 reads at Operator priority ahead of routine Control polls");
+        check(!Access::sentOrQueued(backend, read26(0)) && !Access::sentOrQueued(backend, read26(1)),
+              "00 frequency transceive does not waste slots queueing 26 mode reads");
+        check(Access::interactiveQuiet(backend) && Access::trailingTimerActive(backend),
+              "00 transceive pauses background Control polls and arms trailing confirmation");
+
+        // Only a broadcast newer than the identifying read can catch MAIN up.
+        {
+            IcomCivBackend probe;
+            Access::prepare(probe, model);
+            Access::inject(probe, freq25(0, 3'573'000));
+            Access::clearCommands(probe);
+            Access::injectBroadcast(probe, trx00(3'573'100));
+            Access::injectBroadcast(probe, trx00(3'573'200));
+            Access::inject(probe, freq25(0, 3'573'100));
+            check(Access::mainFrequency(probe) == 3'573'200,
+                  "MAIN catches up to a broadcast received during the identifying probe");
+            Access::clearCommands(probe);
+            probe.setSliceFrequency(0, 3'573'100);
+            Access::inject(probe, {0xfb});
+            Access::nextSlot(probe);
+            check(Access::inFlight(probe, read25(0)), "an app tune dispatches its confirmation read");
+            Access::inject(probe, freq25(0, 3'573'100));
+            check(Access::mainFrequency(probe) == 3'573'100,
+                  "an app tune confirmed after the burst wins over the cached final broadcast");
+        }
+
+        // 2. Confirmed 25 locks MAIN, and subsequent 00 burst publishes each step immediately.
+        Access::inject(backend, freq25(0, 3'573'100));
+        Access::pump(backend);
+        Access::inject(backend, freq25(1, 14'074'000));
+        check(Access::lockedTransceiveReceiver(backend) == std::optional<int>{0}
+                  && seenFreqHz[0].size() == 1 && seenFreqHz[0].back() == 3'573'100
+                  && seenFreqHz[1].size() == 1 && seenFreqHz[1].back() == 14'074'000,
+              "25 readback matching 00 locks MAIN as the active knob receiver");
+
+        seenFreqHz[0].clear();
+        seenFreqHz[1].clear();
+        Access::clearCommands(backend);
+        auto shortFrame = trx00(3'573'200);
+        shortFrame.pop_back();
+        auto longFrame = trx00(3'573'300);
+        longFrame.push_back(0);
+        Access::injectBroadcast(backend, shortFrame);
+        Access::injectBroadcast(backend, longFrame);
+        check(seenFreqHz[0].empty() && seenFreqHz[1].empty() && !Access::interactiveQuiet(backend),
+              "wrong-width 00 payloads cannot move a locked receiver or suppress polling");
+
+        for (std::uint64_t hz : {3'573'200ULL, 3'573'300ULL, 3'573'400ULL, 3'573'500ULL, 3'573'600ULL}) {
+            Access::injectBroadcast(backend, trx00(hz));
+        }
+        check(seenFreqHz[0] == std::vector<std::uint64_t>{
+                  3'573'200ULL, 3'573'300ULL, 3'573'400ULL, 3'573'500ULL, 3'573'600ULL}
+                  && seenFreqHz[1].empty(),
+              "burst of 00 frames publishes every step immediately to locked MAIN without moving SUB");
+
+        // If the final reverse step was lost, the addressed read can match an older broadcast.
+        Access::flushTransceiveTrailing(backend);
+        check(Access::inFlight(backend, read25(0)), "post-burst MAIN read is on the wire");
+        seenFreqHz[0].clear();
+        Access::inject(backend, freq25(0, 3'573'500));
+        check(seenFreqHz[0] == std::vector<std::uint64_t>{3'573'500},
+              "a post-burst read matching an earlier 00 stays authoritative");
+        Access::injectBroadcast(backend, trx00(3'573'600));
+
+        // 3. A stale in-flight 25 reply does not snap the indicator backward during a burst.
+        Access::clearCommands(backend);
+        Access::flushTransceiveTrailing(backend); // dispatches 25 00 at gen=3.573600
+        Access::injectBroadcast(backend, trx00(3'573'700)); // newer 00 moves MAIN ahead
+        seenFreqHz[0].clear();
+        Access::inject(backend, freq25(0, 3'573'600)); // older 25 00 arrives late
+        check(seenFreqHz[0].empty(),
+              "stale in-flight 25 reply matching an earlier 00 step does not pull MAIN backward");
+        // Trailing confirmation dispatched after 3.573700 reconciles radio truth unconditionally.
+        Access::clearCommands(backend);
+        Access::flushTransceiveTrailing(backend);
+        Access::inject(backend, freq25(0, 3'573'750));
+        check(seenFreqHz[0].size() == 1 && seenFreqHz[0].back() == 3'573'750,
+              "trailing 25 confirmation after the burst ends applies final radio-authoritative frequency");
+
+        // 4. Same-band split safety: MAIN=14.025, SUB=14.028. Switching knob to SUB never corrupts MAIN.
+        Access::clearCommands(backend);
+        Access::expireTransceiveLock(backend);
+        Access::inject(backend, freq25(0, 14'025'000));
+        Access::inject(backend, freq25(1, 14'028'000));
+        Access::injectBroadcast(backend, trx00(14'025'100));
+        Access::inject(backend, freq25(0, 14'025'100));
+        Access::pump(backend);
+        Access::inject(backend, freq25(1, 14'028'000));
+        check(Access::lockedTransceiveReceiver(backend) == std::optional<int>{0},
+              "MAIN locks cleanly in same-band split");
+
+        seenFreqHz[0].clear();
+        seenFreqHz[1].clear();
+        Access::clearCommands(backend);
+        Access::injectBroadcast(backend, trx00(14'028'100)); // closer to SUB than MAIN
+        check(seenFreqHz[0].empty() && seenFreqHz[1].empty()
+                  && !Access::lockedTransceiveReceiver(backend).has_value(),
+              "same-band SUB transceive closer to SUB unlocks instead of corrupting MAIN");
+        Access::inject(backend, freq25(0, 14'025'100));
+        Access::pump(backend);
+        Access::inject(backend, freq25(1, 14'028'100));
+        check(Access::lockedTransceiveReceiver(backend) == std::optional<int>{1},
+              "25 01 readback locks SUB after switch");
+        seenFreqHz[0].clear();
+        seenFreqHz[1].clear();
+        Access::injectBroadcast(backend, trx00(14'028'200));
+        Access::injectBroadcast(backend, trx00(14'028'300));
+        check(seenFreqHz[0].empty()
+                  && seenFreqHz[1] == std::vector<std::uint64_t>{14'028'200ULL, 14'028'300ULL},
+              "locked SUB publishes 00 burst directly to SUB without touching MAIN");
+
+        // 5. Large frequency jump (>200 kHz) unlocks, and trailing read never drops final position.
+        seenFreqHz[0].clear();
+        seenFreqHz[1].clear();
+        Access::clearCommands(backend);
+        Access::injectBroadcast(backend, trx00(7'074'000));
+        check(seenFreqHz[0].empty() && seenFreqHz[1].empty()
+                  && !Access::lockedTransceiveReceiver(backend).has_value(),
+              "large frequency jump (>200 kHz) unlocks instead of blindly moving locked slice");
+        // The first probe is already on the wire when the last jump arrives.
+        check(Access::inFlight(backend, read25(0)), "first MAIN frequency probe is in flight");
+        Access::injectBroadcast(backend, trx00(7'374'000));
+        check(Access::trailingTimerActive(backend),
+              "throttled 00 inside the window keeps trailing confirmation armed");
+        Access::flushTransceiveTrailing(backend);
+        check(Access::trailingTimerActive(backend)
+                  && std::ranges::count(Access::queuedAndInFlightFrames(backend), read25(0)) == 1,
+              "a busy frequency probe re-arms one trailing timer without overlapping reads");
+        Access::inject(backend, freq25(0, 7'074'000));
+        Access::nextSlot(backend);
+        Access::inject(backend, freq25(1, 14'028'300));
+        Access::flushTransceiveTrailing(backend);
+        Access::nextSlot(backend);
+        check(Access::inFlight(backend, read25(0)) && Access::queuedOrInFlightPriority(backend, read25(1)),
+              "the delayed 25 probe cannot consume MAIN or SUB trailing confirmation");
+        Access::inject(backend, freq25(0, 7'374'000));
+        check(!seenFreqHz[0].empty() && seenFreqHz[0].back() == 7'374'000,
+              "a large jump during the first probe reconciles on the trailing read");
+
+        // 6. Mode transceive (01) reads only 26 at Operator (never 25).
+        Access::clearCommands(backend);
+        Access::injectBroadcast(backend, {0x01, 0x00, 0x01});
+        check(Access::queuedOrInFlightPriority(backend, read26(0)) == IcomCivScheduler::Priority::Operator
+                  && Access::queuedOrInFlightPriority(backend, read26(1)) == IcomCivScheduler::Priority::Operator
+                  && !Access::sentOrQueued(backend, read25(0))
+                  && !Access::sentOrQueued(backend, read25(1)),
+              "01 mode transceive queues only 26 mode reads at Operator priority");
+        check(Access::inFlight(backend, read26(0)), "first MAIN mode probe is in flight");
+        Access::injectBroadcast(backend, {0x01, 0x01, 0x01});
+        Access::flushTransceiveTrailing(backend);
+        check(Access::trailingTimerActive(backend)
+                  && std::ranges::count(Access::queuedAndInFlightFrames(backend), read26(0)) == 1,
+              "a busy mode probe re-arms one trailing timer without overlapping reads");
+        Access::inject(backend, {0x26, 0, 0x00, 0x00, 0x01});
+        Access::nextSlot(backend);
+        Access::inject(backend, {0x26, 1, 0x01, 0x00, 0x01});
+        Access::flushTransceiveTrailing(backend);
+        Access::nextSlot(backend);
+        check(Access::inFlight(backend, read26(0)) && Access::queuedOrInFlightPriority(backend, read26(1)),
+              "the delayed 26 probe cannot consume MAIN or SUB trailing confirmation");
+
+        // 7. 07 D2 selected band prioritizes SUB first on the next unconfirmed 00.
+        Access::clearCommands(backend);
+        Access::expireTransceiveLock(backend);
+        Access::inject(backend, {0x07, 0xd2, 1});
+        Access::injectBroadcast(backend, trx00(14'074'500));
+        check(Access::inFlight(backend, read25(1)),
+              "07 D2 = SUB dispatches 25 01 ahead of 25 00 on an unconfirmed 00");
+
+        // 8. MAIN/SUB Tracking (both receivers move in the same probe epoch) unlocks direct 00.
+        Access::clearCommands(backend);
+        Access::expireTransceiveLock(backend);
+        Access::inject(backend, {0x07, 0xd2, 0});
+        Access::inject(backend, freq25(0, 7'074'000));
+        Access::inject(backend, freq25(1, 14'074'000));
+        Access::clearCommands(backend);
+        Access::injectBroadcast(backend, trx00(7'074'100));
+        Access::inject(backend, freq25(0, 7'074'100));
+        Access::pump(backend);
+        Access::inject(backend, freq25(1, 14'074'100));
+        check(!Access::lockedTransceiveReceiver(backend).has_value(),
+              "when both MAIN and SUB move on the same 00 probe (Tracking), direct-00 lock clears");
+
+        // 9. Steady-state pollDualReceivers() retries unconfirmed mod inputs, then backs off.
+        IcomCivBackend steady;
+        Access::prepare(steady, model);
+        Access::inject(steady, freq25(0, 3'573'000));
+        Access::inject(steady, freq25(1, 14'074'000));
+        Access::inject(steady, {0x26, 0, 0x00, 0x00, 0x01});
+        Access::inject(steady, {0x26, 1, 0x01, 0x00, 0x01});
+        Access::resetPollPhase(steady, 1); // past initial startup phase
+        Access::markTransceiveRecent(steady);
+        const auto& dualProf = *profileFor(*modelForId(model)).dualReceiver;
+        const auto modProf = *modulationProfileFor(*modelForId(model));
+        const auto readSetting = [](int item) { return cmdReadSetting(0x50, item); };
+        const auto injectSetting = [&](int item, std::uint8_t value) {
+            Access::inject(steady, {0x1a, 0x05, encodeBcdByte(item / 100),
+                                    encodeBcdByte(item % 100), value});
+        };
+        // Leave DATA2 unconfirmed while confirming DATA OFF, DATA1, DATA3.
+        injectSetting(modProf.dataOffInputItem, 0x00);
+        injectSetting(dualProf.dataInputItems[0], 0x00);
+        injectSetting(dualProf.dataInputItems[2], 0x00);
+        Access::clearCommands(steady);
+        Access::pollLan(steady); // phase 2 (not a 12 s boundary)
+        const auto retryFrames = Access::queuedAndInFlightFrames(steady);
+        check(std::ranges::find(retryFrames, readSetting(dualProf.dataInputItems[1])) != retryFrames.end()
+                  && std::ranges::find(retryFrames, readSetting(modProf.dataOffInputItem)) == retryFrames.end()
+                  && std::ranges::find(retryFrames, readSetting(dualProf.dataInputItems[0])) == retryFrames.end(),
+              "steady-state pollDualReceivers retries unconfirmed DATA1-3 MOD inputs without waiting 12 s");
+
+        // Confirm DATA2 too; now all four mod inputs drop to the 12 s cadence.
+        injectSetting(dualProf.dataInputItems[1], 0x00);
+        Access::resetPollPhase(steady, 1);
+        const auto pttRead = buildFrameSub(0x50, cmd::kControl, control::kPtt);
+        const auto lanRead = readSetting(dualProf.lanOutputItem);
+        const auto dataOffRead = readSetting(modProf.dataOffInputItem);
+        const auto data2Read = readSetting(dualProf.dataInputItems[1]);
+        std::size_t totalSteadyReads = 0;
+        int freqPollTicks = 0;
+        int pttPollTicks = 0;
+        int lanPollTicks = 0;
+        int modPollTicks = 0;
+        for (int tick = 0; tick < 12; ++tick) {
+            Access::clearCommands(steady);
+            Access::pollLan(steady);
+            const auto frames = Access::queuedAndInFlightFrames(steady);
+            totalSteadyReads += frames.size();
+            if (std::ranges::find(frames, read25(0)) != frames.end()) { ++freqPollTicks; }
+            if (std::ranges::find(frames, pttRead) != frames.end()) { ++pttPollTicks; }
+            if (std::ranges::find(frames, lanRead) != frames.end()) { ++lanPollTicks; }
+            if (std::ranges::find(frames, dataOffRead) != frames.end()
+                || std::ranges::find(frames, data2Read) != frames.end()) { ++modPollTicks; }
+        }
+        check(pttPollTicks == 0,
+              "steady-state pollDualReceivers does not duplicate onMeterTick's 1C 00 PTT poll");
+        check(freqPollTicks == 1,
+              "steady-state pollDualReceivers backs off 25 frequency polls to 12 s while transceive is active");
+        check(lanPollTicks == 1 && modPollTicks == 1,
+              "steady-state pollDualReceivers polls confirmed LAN AF/IF and MOD inputs once per 12 s");
+        check(totalSteadyReads <= 12 * 10,
+              "steady-state pollDualReceivers averages <= 10 reads/sec, leaving ample headroom under 40 cmd/s");
     }
     return failures ? 1 : 0;
 }

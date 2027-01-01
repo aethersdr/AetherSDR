@@ -1192,6 +1192,11 @@ void IcomSession::sendCiv(std::span<const std::uint8_t> frame,
             m_serial->remoteSessionId(), 0, m_serialSendSeq++, frame), *command);
         return;
     }
+    // A guarded CI-V write can be revoked while waiting for this worker.
+    // Check before allocating a serial sequence, and again on any retransmit.
+    if (replayAllowed && !replayAllowed()) {
+        return;
+    }
     m_serial->sendTracked(buildSerialData(m_serial->localSessionId(),
                                           m_serial->remoteSessionId(), 0, m_serialSendSeq++,
                                           frame), std::move(replayAllowed));

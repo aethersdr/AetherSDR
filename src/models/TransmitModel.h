@@ -105,6 +105,11 @@ public:
         m_havePttMicOverride = false;
     }
     int     tunePower()     const { return m_tunePower; }
+    // The ceiling the radio holds RF and tune drive under, in its own percent
+    // (TransmitDelta::driveCeilingPercent); nullopt when none is held. The
+    // settings above stay the operator's; the radio writes the lower of the two.
+    std::optional<int> driveCeilingPercent() const { return m_driveCeilingPercent; }
+    double  driveCeilingWatts() const { return m_driveCeilingWatts; }
     bool    isTuning()      const { return m_tune; }
     // CW admission while TUNE is active (#5422; FLEX-8400 fw 4.2.20): `cw key 1`
     // during a tune carrier keys at TUNE power and on key-up the radio stays in TX
@@ -371,6 +376,21 @@ public:
     // release directly); hardware PTT wired to the radio unkeys at the radio.
     void setTxOffDelayMs(int ms);
     [[nodiscard]] int txOffDelayMs() const { return m_txOffDelayMs; }
+    // How far behind the microphone the transmit audio runs, in ms, when a stage
+    // delays it; 0 when none does. Asked at each release of the operator's own
+    // PTT with a PC mic in a voice mode; the hold grows by it, so that the last
+    // word airs, and the mic is silent for it.
+    void setVoiceTailGetter(std::function<int()> tailMs) { m_voiceTailMs = std::move(tailMs); }
+    // Ends a hold that carries a stage's tail, and unkeys, before this returns.
+    // Called ahead of a command that would move the transmitter, and before
+    // another source keys. The operator's own TX off delay, without a tail, is
+    // left to run.
+    void finishVoiceTail();
+    // What the held transmission is on (slice, mode, band, inhibit), for the
+    // changes the radio reports. A hold with a tail ends on the next turn once
+    // this reads differently; txTargetMayHaveChanged() asks.
+    void setTxTargetGetter(std::function<QString()> target) { m_txTarget = std::move(target); }
+    void txTargetMayHaveChanged();
     [[nodiscard]] bool txOffDelayPending() const { return m_txOffDelayTimer != nullptr; }
     // PC mic only: true once the audio window has passed in a longer hold.
     [[nodiscard]] bool txOffDelayMicMuted() const { return m_txOffDelayMicMuted; }
@@ -436,6 +456,8 @@ public:
     void atuClearMemories();
     void loadProfile(const QString& name);
     void setApdEnabled(bool on);
+    void setConfirmPredistortion(bool confirmed) { m_confirmPredistortion = confirmed; }
+    bool confirmsPredistortion() const { return m_confirmPredistortion; }
     void setApdSamplerPort(const QString& txAnt, const QString& port);
     void resetApdEqualizer();
 
@@ -553,7 +575,7 @@ signals:
     // Keying and tune as INTENT rather than as a Flex command string.
     //
     // All backends receive these through RadioModel's coordinator and typed
-    // seam. Keying is never duplicated through commandReady.
+    // seam.
     void moxCommandIssued(bool on);
     // Immediate teardown/cancellation, distinct from a normal tail request.
     void pttReleaseCancelled();
@@ -647,12 +669,10 @@ signals:
     // makes assign() return false — so a mirror that publishes what the radio
     // has confirmed needs this edge or it never learns.
     void powerProvenanceChanged();
+    void driveCeilingChanged();
     // Emitted when the radio reports the TX slice mode (e.g. "FDVU", "FDVL", "USB").
     // Value is empty string until the first transmit status is received.
     void txSliceModeChanged(const QString& mode);
-    // Retained for source compatibility and no-raw-command regression probes;
-    // model setters no longer emit wire text.
-    void commandReady(const QString& cmd);
     void controlRequested(const AetherSDR::TransmitControlRequest& request);
     void pttBlocked(const QString& message);
     // VOX on was refused by the VOX admission; nothing was sent.
@@ -697,6 +717,7 @@ private:
     void cancelPendingQuindarOff();
     void cancelPendingTxOffDelay();
     bool txOffDelayApplies() const;
+    int voiceTailMs() const;
     void cancelTxOffDelayMicTimer();
     void setTxOffDelayMicMuted(bool muted);
     void continuePttOff(const PttRelease& release);
@@ -718,6 +739,11 @@ private:
     QTimer*                  m_pendingMoxOffTimer{nullptr};
     bool                     m_quindarOutroInFlight{false};
     int                      m_txOffDelayMs{0};
+    std::function<int()>     m_voiceTailMs;
+    std::function<QString()> m_txTarget;
+    QString                  m_heldTxTarget;
+    // Set exactly while the held release waits for a stage's tail.
+    std::optional<PttRelease> m_tailRelease;
     // Non-null exactly while a held release is waiting; invalidatePttRelease()
     // clears it, so a re-key, reset or stop always drops the pending unkey.
     QTimer*                  m_txOffDelayTimer{nullptr};
@@ -731,6 +757,7 @@ private:
 
     // APD state
     bool m_apdEnabled{false};
+    bool m_confirmPredistortion{false};
     bool m_apdConfigurable{false};
     bool m_apdEqActive{false};
     std::optional<ApdLifecycleState> m_apdLifecycle;
@@ -747,7 +774,14 @@ private:
     bool   m_hasTuner{true};
     bool   m_hasTunerMemories{true};
     int    m_tunePower{10};
+    std::optional<int> m_driveCeilingPercent;
+    double m_driveCeilingWatts{0.0};
     bool   m_tune{false};
+    // Selecting two tones just before TUNE makes the radio report its whole
+    // transmit state, still with tune=0. That report is held until the radio
+    // answers TUNE itself; unanswered, it counts.
+    QTimer* m_tuneAnswer{nullptr};
+    bool    m_tuneOffHeld{false};
     bool   m_mox{false};
     double m_transmitFreq{0.0};   // MHz — last reported "transmit freq=..."
     bool m_transmitting{false};

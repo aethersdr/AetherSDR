@@ -6,6 +6,7 @@
 #include "TestSettingsProfile.h"
 #include "core/AppSettings.h"
 #include "core/AudioEngine.h"
+#include "core/backends/flex/FlexTxAudio.h"
 #include "core/BandStackSettings.h"
 #include "core/RttyTxRoute.h"
 #include "core/TxCoordinator.h"
@@ -912,7 +913,9 @@ void theSignalFollowsTheSettings()
         Over o;
         Access::identify(o.radio, QStringLiteral("signal-test"));
         std::vector<float> left;
-        QObject::connect(&o.audio, &AudioEngine::txPacketReady, &o.model, [&left](const QByteArray& packet) {
+        const auto output = std::make_shared<AetherSDR::FlexTxAudio>(std::make_shared<AetherSDR::ReceiveDataEpoch>(), nullptr);
+        o.audio.setTxAudioSession({output, {}});
+        QObject::connect(output.get(), &FlexTxAudio::packetReady, &o.model, [&left](const QByteArray& packet) {
             const QByteArray pcm = packet.right(128 * 2 * int(sizeof(float)));
             for (int i = 0; i + 8 <= pcm.size(); i += 8) { left.push_back(qFromBigEndian<float>(pcm.constData() + i)); }
         });
