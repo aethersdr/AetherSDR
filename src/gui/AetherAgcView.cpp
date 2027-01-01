@@ -109,7 +109,7 @@ void AetherAgcView::paintStill(QPainter& p, const Palette& c)
     drawKeys(p, c, {r.left(), 0.0, r.width(), kTopInset - 3.0},
              {{tr("From the radio"), tr("In"), c.accent, 1.4},
               {tr("After AetherAGC"), tr("Out"), c.bright, 2.4},
-              {tr("Threshold"), tr("Thr"), c.peak, 1.4}});
+              {tr("Threshold"), tr("Thr"), c.ink, 1.4}});
 }
 
 void AetherAgcView::paintLive(QPainter& p, const Palette& c)
@@ -156,7 +156,7 @@ void AetherAgcView::paintLive(QPainter& p, const Palette& c)
         body(in, withAlpha(c.accent, 0.60), withAlpha(c.accent, 0.25));
         drawTrace(p, in, c.accent, 1.2);
         drawTrace(p, out, c.bright, 1.8);
-        p.setPen(QPen(c.peak, 1.4));
+        p.setPen(QPen(c.ink, 1.4));
         p.drawPolyline(threshold);
     }
     p.restore();

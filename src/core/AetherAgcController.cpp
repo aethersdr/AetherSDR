@@ -36,8 +36,9 @@ WcpAgc::Speed speedOf(const QString& speed)
         : speed == QLatin1String("fast") ? WcpAgc::kFast : WcpAgc::kMedium;
 }
 
-// The slice volume over the one AetherAGC was set up at. FLEX and the radios
-// that are demodulated here scale the audio by it before it arrives.
+// The slice volume over the one AetherAGC was set up at. The audio arrives
+// scaled by it: in proportion on the radios demodulated here (HL2, RTL). On a
+// FLEX the same is assumed, its audio_level curve has not been measured.
 constexpr double kReferenceVolume = 50.0;
 double volumeDb(float volume)
 {

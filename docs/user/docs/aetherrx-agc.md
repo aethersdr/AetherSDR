@@ -27,7 +27,7 @@ If something is missing, the button is dimmed and the page or its tooltip says w
 
 ## Using AetherAGC
 
-<img src="/img/aetherrx/agc.png" width="720" alt="AetherRX window on the AGC page with AetherAGC, Med and Auto AGC lit. A graph of the last 12 seconds shows the level from the radio, with a weak and a strong station 30 dB apart, and above it the level after AetherAGC, where both stations peak at nearly the same height. A gold threshold line runs just over the noise. The gain reads +31 dB. Below are the Threshold knob at -72 dB and the text AetherAGC, threshold automatic." />
+<img src="/img/aetherrx/agc.png" width="720" alt="AetherRX window on the AGC page with AetherAGC, Med and Auto AGC lit. A graph of the last 12 seconds shows the level from the radio, with a weak and a strong station 30 dB apart, and above it the level after AetherAGC, where both stations peak at nearly the same height. A white threshold line runs just over the noise. The gain reads +31 dB. Below are the Threshold knob at -72 dB and the text AetherAGC, threshold automatic." />
 
 *AetherAGC with example signals: a weak and a strong station come out equally loud.*
 
@@ -37,7 +37,7 @@ If something is missing, the button is dimmed and the page or its tooltip says w
 
 To set the threshold yourself, turn the **Threshold** knob; Auto AGC then lets go. Signals over the threshold come out equally loud. Too low, and the noise between words gets as loud as the voice. Too high, and weak stations stay quiet.
 
-Click **Radio AGC** to go back. The radio's AGC returns with the speed it had.
+Click **Radio AGC** to go back. The radio's AGC returns with the speed it had. It also returns when you disconnect or close AetherSDR, and a memory or band recall doesn't switch it on in between.
 
 :::note
 
