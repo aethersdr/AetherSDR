@@ -229,6 +229,8 @@ capability is absent (#5554: no capability without a verb behind it).
 
 **No spectrum, no audio** in this slice. The panadapter carries the engine's
 center, bandwidth and RF gain, but no frames, and there is no receive audio.
+For a paired LAN or Tailnet entry the connection animation ends on the
+connected signal. Direct radios still wait for the first display frame.
 Both wait for the binary data plane: step 4 of RFC #3849, numbered step 5 in
 [`aetherd-headless-engine-design.md`](aetherd-headless-engine-design.md) §10.
 The radio list labels the entry so the operator knows.

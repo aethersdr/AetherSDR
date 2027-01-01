@@ -86,6 +86,11 @@ public:
     // A successful manual Icom login can promote or consolidate a saved path.
     // Return its stable ID so the title bar adopts the same record.
     QString setConnected(bool connected, const QString& radioSerial = {});
+    // Paired engine routes publish pan settings without spectrum or waterfall frames.
+    [[nodiscard]] bool expectsPanadapterFrames(const QString& serial) const
+    {
+        return !m_remoteEngineRows.contains(serial);
+    }
     void setStatusText(const QString& text);
     void probeRadio(const QString& ip, bool restoreSavedFamily = false);
 

@@ -49,7 +49,7 @@ connection, and the panel uses this endpoint for receive only.
 
 ### Connect through a remote engine
 
-When AetherSDR's radio engine already controls the G2, use its remote engine entry to tune from another computer. The remote engine connection mirrors tuning and receive controls. Spectrum, waterfall, receive audio and transmit are unavailable through this connection.
+When AetherSDR's radio engine already controls the G2, use its remote engine entry to tune from another computer. The remote engine connection mirrors tuning and receive controls. The **Connecting to radio…** message clears when the engine connects. The spectrum and waterfall remain blank because this connection carries no display frames. Receive audio and transmit are also unavailable.
 
 1. Join the G2's local network. On the G2's screen, open **Settings → Remote clients → Pair a device** to get the ten-digit code.
 2. On the desktop, open **File → Connect to Radio... → Nearby radios**. Under **Remote engine**, choose the advertised engine in **Address** or enter its `wss://<IP address>:<port>`.

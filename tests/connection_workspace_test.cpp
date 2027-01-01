@@ -1184,8 +1184,19 @@ int main(int argc, char** argv)
               offered.serial == tailnetSerial && offered.address == QHostAddress("100.101.102.103")
                   && offered.family == "aetherd");
 
+        check("paired LAN and tailnet connections finish without a first pan frame",
+              !panel.expectsPanadapterFrames(engineId)
+                  && !panel.expectsPanadapterFrames(offered.serial));
+        check("direct and unknown routes still wait for the first pan frame",
+              panel.expectsPanadapterFrames(QStringLiteral("direct"))
+                  && panel.expectsPanadapterFrames(QString(64, u'c'))
+                  && panel.expectsPanadapterFrames(QString()));
+
         aetherd::RemoteEngineStore::forget(engineId);
         ConnectionPanel unpaired;
+        check("a forgotten route no longer skips the first frame",
+              unpaired.expectsPanadapterFrames(engineId)
+                  && unpaired.expectsPanadapterFrames(tailnetSerial));
         QSignalSpy unavailable(&unpaired, &ConnectionPanel::startupConnectUnavailable);
         QCoreApplication::processEvents();
         check("startup reports a saved remote engine with no credential", unavailable.size() == 1);
