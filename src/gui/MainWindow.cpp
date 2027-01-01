@@ -5000,7 +5000,9 @@ void MainWindow::showAgcCalibrationDialog(int sliceId)
     // Provide the measured RF noise floor for the slice's pan (quiet-spot guard).
     AgcCalibrationDialog::NoiseFloorFn floorFn = [this](SliceModel* s) -> float {
         SpectrumWidget* sw = s ? spectrumForSlice(s) : nullptr;
-        return sw ? sw->noiseFloorDbm() : std::numeric_limits<float>::quiet_NaN();
+        // While the picture is another antenna's, so is its floor.
+        return sw && sw->shownAntenna().isEmpty() ? sw->noiseFloorDbm()
+                                                  : std::numeric_limits<float>::quiet_NaN();
     };
     // A canon dialog, so not showOrRaisePersistent(): that applies View →
     // Frameless Window, which a CanonWindow does not follow.

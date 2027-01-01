@@ -107,9 +107,10 @@ With the second antenna alone, ESC goes off, the main slice is muted and the lin
 
 - **Every time you retune** it waits until the frequency has been still for 2 seconds. Then it measures for about 3 seconds, and you can hear that. Moving the panadapter to another center frequency does the same
 - **When you change Phase, Gain, ESC or DIV yourself**, or unmute the main slice while the second antenna plays alone, Auto ESC lets go and your setting stays. Click **Auto ESC** to hand the controls back
-- **Show ANT2** puts the second antenna's spectrum and waterfall in the panadapter. Its name then stands at the top right. What you hear doesn't change
+- **Show ANT2** puts the second antenna's spectrum and waterfall in the panadapter. Its name then stands at the top right. What you hear doesn't change. The automatic squelch and the adaptive RX filter wait meanwhile
 - **On each band** it starts with what worked there last time with the same two antennas, before it measures again. With one rotator in the [GHE applet](./green-heron-everyware.md), it remembers this for each direction
 - **While you transmit** nothing changes
+- **When you save a global profile here**, Auto ESC turns itself off first, or the profile would keep its second panadapter
 - **Compare** plays the better antenna alone, so you can hear what Auto ESC gains. Click it again to go back. Retuning or transmitting also ends it
 
 Auto ESC needs two free DAX IQ channels, and one panadapter and one slice the radio isn't using. It gives them back when it is turned off. If something is missing, the page says what. It doesn't run with a [KiwiSDR](./kiwisdr-and-web-888.md) on the same panadapter.

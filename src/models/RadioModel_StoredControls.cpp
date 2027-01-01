@@ -49,6 +49,11 @@ ReceiveDispatch RadioModel::requestProfile(const ProfileRequest& request,
             : m_transmitModel.micProfileList();
         if (name.trimmed().isEmpty() || names.contains(name)) { return refuse(); }
     }
+    if (request.kind == ProfileRequest::Kind::Global
+        && (request.action == ProfileRequest::Action::Save || request.action == ProfileRequest::Action::Create)) {
+        emit globalProfileAboutToBeStored();
+        if (!alive) { return ReceiveDispatch::Unsupported; }
+    }
     const RadioControlFence current = [alive, session] {
         return alive && alive->controlSessionCurrent(session);
     };

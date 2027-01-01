@@ -5370,6 +5370,10 @@ void SpectrumWidget::updateAutoSquelchFromBins(const QVector<float>& binsDbm)
     if (!m_autoSquelchEnabled || m_transmitting || binsDbm.isEmpty()) {
         return;
     }
+    // Another antenna's picture says nothing about what is heard.
+    if (!m_shownAntenna.isEmpty()) {
+        return;
+    }
 
     if (m_kiwiSdrWaterfallActive || m_kiwiSdrSquelchLineFloorRelative) {
         // Kiwi non-NBFM squelch is server-relative:

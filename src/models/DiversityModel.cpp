@@ -13,6 +13,8 @@
 #include <QJsonObject>
 
 #include <algorithm>
+#include <atomic>
+#include <chrono>
 #include <cmath>
 #include <utility>
 
@@ -24,6 +26,8 @@ constexpr double kNeighborHz = 3400.0;  // beyond the passband, with the filter'
 constexpr qint64 kEchoMs = 3000;
 constexpr double kSame = 0.002;         // what rounding on the way may change
 constexpr qint64 kSilentMs = 5000;
+constexpr qint64 kEscEchoMs = 1000;     // a report from before our ESC on or off
+constexpr qint64 kBehindMs = 5000;      // then the computer is too slow for it
 constexpr double kSecondWidthMhz = 0.2;
 constexpr int kTickMs = 100;
 constexpr qint64 kMovingMs = 300;       // until both panadapters are where they were sent
@@ -31,6 +35,12 @@ constexpr int kLeftoversMs = 4000;      // after connecting, until the radio has
 const QString kFeature = QStringLiteral("AutoEsc");
 constexpr int kSchema = 1;
 constexpr qint64 kLearnMs = 10000;      // of steering: then it was no passing thing
+
+qint64 steadyMs()
+{
+    return std::chrono::duration_cast<std::chrono::milliseconds>(
+        std::chrono::steady_clock::now().time_since_epoch()).count();
+}
 } // namespace
 
 // The part that needs the CPU, on its own thread. Calls and answers carry the
@@ -41,6 +51,7 @@ public:
     void start(int run)
     {
         m_run = run;
+        m_behindMs = 0;
         m_pair.reset();
         m_pilot.reset();
         m_said.reset();
@@ -72,8 +83,11 @@ public:
     {
         if (run == m_run && m_pilot) { m_pilot->level(db); }
     }
-    void feed(int run, int antenna, qint64 timeNs, int rate, const QVector<float>& iq)
+    // How long ago what it works on was sent here. From any thread.
+    [[nodiscard]] qint64 behindMs() const { return m_behindMs; }
+    void feed(int run, qint64 sentMs, int antenna, qint64 timeNs, int rate, const QVector<float>& iq)
     {
+        if (run == m_run) { m_behindMs = steadyMs() - sentMs; }
         if (run != m_run || !m_pilot || rate != static_cast<int>(m_spot.sampleRate)) { return; }
         m_pair.feed(antenna, timeNs, rate, iq.constData(), static_cast<std::size_t>(iq.size() / 2));
         const DiversityIqPair::Block block = m_pair.take();
@@ -119,6 +133,7 @@ private:
     }
 
     int m_run{0};
+    std::atomic<qint64> m_behindMs{0};
     DiversityIqPair m_pair;
     std::optional<EscAutopilot> m_pilot;
     EscAutopilot::Spot m_spot;
@@ -167,6 +182,8 @@ DiversityModel::DiversityModel(RadioModel& radio, QObject* parent)
     });
     // While the radio can still be told.
     connect(&m_radio, &RadioModel::aboutToDisconnect, this, [this] { setOn(false); });
+    // It would keep the second antenna's panadapter.
+    connect(&m_radio, &RadioModel::globalProfileAboutToBeStored, this, [this] { letGo(tr("A profile was saved.")); });
     connect(&m_radio, &RadioModel::panBandAboutToDispatch, this, [this](const QString& panId) {
         // The radio keeps the mute with the band it leaves.
         if (!m_secondAlone || !m_pan || m_pan->panId() != panId) { return; }
@@ -250,7 +267,8 @@ QList<int> DiversityModel::freeChannels() const
 
 double DiversityModel::offsetHz() const
 {
-    return m_slice && m_pan ? (m_slice->frequency() - m_pan->centerMhz()) * 1.0e6 : 0.0;
+    if (!m_slice || !m_pan) { return 0.0; }
+    return (m_slice->frequency() - m_pan->centerMhz()) * 1.0e6 + (m_slice->ritOn() ? m_slice->ritFreq() : 0);
 }
 
 double DiversityModel::widestHz() const
@@ -400,6 +418,7 @@ void DiversityModel::start(SliceModel* slice)
     connect(slice, &SliceModel::escGainChanged, m_links, [this](float value) { escSeen(value, m_gainWrites); });
     connect(slice, &SliceModel::frequencyChanged, m_links, [this] { spotChanged(); });
     connect(slice, &SliceModel::filterChanged, m_links, [this] { spotChanged(); });
+    connect(slice, &SliceModel::ritChanged, m_links, [this] { spotChanged(); });
     connect(m_pan, &PanadapterModel::infoChanged, m_links, [this] {
         // Zooming changes nothing here.
         if (m_pan && m_pan->centerMhz() != m_centerMhz) { spotChanged(); }
@@ -450,8 +469,8 @@ void DiversityModel::start(SliceModel* slice)
                 [this, i](const QVector<float>& iq, int rate, qint64 timeNs) {
             m_heardMs[i] = m_clock.elapsed();
             if (m_held || m_heardMs[i] < m_feedFromMs) { return; }
-            QMetaObject::invokeMethod(m_worker, [worker = m_worker, run = m_run, i, timeNs, rate, iq] {
-                worker->feed(run, i, timeNs, rate, iq);
+            QMetaObject::invokeMethod(m_worker, [worker = m_worker, run = m_run, sentMs = steadyMs(), i, timeNs, rate, iq] {
+                worker->feed(run, sentMs, i, timeNs, rate, iq);
             });
         });
         connect(m_leases[i].get(), &DaxIqChannelLease::lost, m_links,
@@ -494,7 +513,7 @@ void DiversityModel::secondReady(const QString& sourceId)
     }
     if (m_slice && !m_slice->escEnabled()) {
         m_writing = true;
-        m_slice->setEscEnabled(true);
+        setEsc(*m_slice, true);
         m_writing = false;
     }
     // Moved meanwhile.
@@ -566,7 +585,7 @@ void DiversityModel::tick()
         letGo(tr("A KiwiSDR plays on this panadapter."));
         return;
     }
-    if (m_secondHeld && m_slice->escEnabled() == m_secondAlone) {
+    if (m_secondHeld && escByOthers()) {
         letGo(m_secondAlone ? tr("ESC was turned on by hand.") : tr("ESC was turned off."));
         return;
     }
@@ -592,6 +611,10 @@ void DiversityModel::tick()
             return;
         }
     }
+    if (m_worker->behindMs() > kBehindMs) {
+        letGo(tr("This computer can't keep up with it."));
+        return;
+    }
     if (m_secondAlone) {
         keepSound();
         if (!m_on) { return; }
@@ -601,7 +624,7 @@ void DiversityModel::tick()
 
 void DiversityModel::apply(const EscAutopilot::Setting& setting, bool test)
 {
-    if (!m_slice || m_slice->escEnabled() == m_secondAlone) { return; }
+    if (!m_slice || escByOthers()) { return; }
     if (m_radio.profileLoadRadioStateWritesHeld() || m_radio.isRadioTransmitting()) {
         m_stale = true;  // starts over once that is done
         return;
@@ -668,13 +691,13 @@ void DiversityModel::playSecond(bool on)
         m_secondAlone = true;
         noteBorrowed();  // a crash would leave the main slice muted
         main->setAudioMute(true);
-        if (main) { main->setEscEnabled(false); }
+        if (main) { setEsc(*main, false); }
     } else {
         m_secondAlone = false;
         // With a KiwiSDR ESC stays off, and its sound is not ours to mute.
         const bool external = externalReceiverOn(main->panId());
         if (second && !second->externalReceiveReplacementActive()) { second->setAudioMute(true); }
-        if (main && second && main->isDiversityParent() && !external) { main->setEscEnabled(true); }
+        if (main && second && main->isDiversityParent() && !external) { setEsc(*main, true); }
         if (main) { main->setAudioMute(m_soundMuted); }
         if (main) { correctOnce(main); }
         noteBorrowed();
@@ -683,6 +706,17 @@ void DiversityModel::playSecond(bool on)
     m_soundUntilMs = m_clock.elapsed() + kEchoMs;
     keepSound();
     emit changed();
+}
+
+void DiversityModel::setEsc(SliceModel& main, bool on)
+{
+    m_escUntilMs = m_clock.elapsed() + kEscEchoMs;
+    main.setEscEnabled(on);
+}
+
+bool DiversityModel::escByOthers() const
+{
+    return m_slice->escEnabled() == m_secondAlone && m_clock.elapsed() >= m_escUntilMs;
 }
 
 void DiversityModel::correctOnce(SliceModel* main)
@@ -781,6 +815,7 @@ void DiversityModel::stop()
     m_fresh.reset();
     m_secondAlone = false;
     m_soundUntilMs = 0;
+    m_escUntilMs = 0;
     m_secondHeld = false;
     m_secondShown = false;  // the picture went with the IQ
     m_testing = false;

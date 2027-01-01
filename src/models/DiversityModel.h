@@ -101,7 +101,7 @@ private:
     [[nodiscard]] QString reasonFor(const SliceModel* slice) const;
     [[nodiscard]] QList<int> freeChannels() const;
     [[nodiscard]] int rateFor(double offsetHz) const;  // 0: too far away
-    [[nodiscard]] double offsetHz() const;
+    [[nodiscard]] double offsetHz() const;  // where it listens, so with RIT
     [[nodiscard]] double widestHz() const;
 
     void start(SliceModel* slice);
@@ -129,6 +129,8 @@ private:
     void playSecond(bool on);
     void keepSound();
     void correctOnce(SliceModel* main);
+    void setEsc(SliceModel& main, bool on);
+    [[nodiscard]] bool escByOthers() const;
     void escSeen(double value, QList<Write>& writes);
 
     RadioModel& m_radio;
@@ -158,6 +160,7 @@ private:
     int m_soundPan{50};       // of the main slice, before
     bool m_soundMuted{false};
     qint64 m_soundUntilMs{0}; // while the radio may still move it
+    qint64 m_escUntilMs{0};   // while it may still report what ESC was before
     int m_rate{0};
     int m_run{0};
     double m_centerMhz{0.0};

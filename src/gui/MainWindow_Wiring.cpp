@@ -9337,6 +9337,8 @@ void MainWindow::onSpectrumReadyForAdaptiveFilter(quint32 streamId,
         if (!pan || pan->panStreamId() != streamId) continue;
 
         SpectrumWidget* sw = m_panStack->spectrum(pan->panId());
+        // Another antenna's picture is not what the slices hear: hold as above.
+        if (sw && !sw->shownAntenna().isEmpty()) break;
         const float noiseFloor = sw ? sw->noiseFloorDbm() : -1000.0f;
 
         for (auto* slice : m_radioModel.slices()) {
