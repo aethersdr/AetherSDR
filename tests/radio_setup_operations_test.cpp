@@ -445,9 +445,9 @@ private slots:
             power->selectAll();
             QTest::keyClicks(power, typed);
             other->setFocus();
-            const QString sent = QStringLiteral("max_power=") + QString(typed).replace(QLatin1Char(','), QLatin1Char('.'));
-            QVERIFY2(backend->commands.size() == 1 && backend->commands.first().contains(sent),
-                     qPrintable(typed + QStringLiteral(" sent: ") + backend->commands.join(QLatin1Char('|'))));
+            const double dBm = QString(typed).replace(QLatin1Char(','), QLatin1Char('.')).toDouble();
+            QCOMPARE(backend->commands,
+                     QStringList{QStringLiteral("xvtr set 2 max_power=") + QString::number(dBm, 'f', 2)});
         }
     }
 
