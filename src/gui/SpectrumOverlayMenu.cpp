@@ -2602,11 +2602,7 @@ void SpectrumOverlayMenu::buildDisplayPanel()
     if (m_dssRowSpanSlider) {
         m_dssRowSpanSlider->setObjectName("dssRowSpanSlider");
         m_dssRowSpanSlider->setAccessibleName(tr("3D Span"));
-        m_dssRowSpanSlider->setAccessibleDescription(
-            tr("How far the nearest 3D traces overhang the plot edges, using "
-               "spectrum from outside the panadapter. 0 keeps the classic "
-               "narrowing trapezoid."));
-        // Tooltip text lives in setDssRowSpanSupported() so the enabled and
+        // Tooltip and description live in setDssRowSpanSupported() so the enabled and
         // unavailable wordings cannot drift apart.
     }
     connect(m_dssRowSpanSlider, &QSlider::valueChanged, this, [this](int v) {
@@ -2638,9 +2634,6 @@ void SpectrumOverlayMenu::buildDisplayPanel()
     m_dssHistorySlider->setSingleStep(25);
     m_dssHistorySlider->setPageStep(100);
     m_dssHistorySlider->setAccessibleName(tr("3D History"));
-    m_dssHistorySlider->setAccessibleDescription(
-        tr("How far back in time the 3D view reaches, in percent of the "
-           "shortest view. More history uses more of the graphics card."));
     connect(m_dssHistorySlider, &QSlider::valueChanged, this, [this](int v) {
         const int step = (v + 12) / 25 * 25;
         if (step != v) {
@@ -2651,7 +2644,7 @@ void SpectrumOverlayMenu::buildDisplayPanel()
         emit dssHistoryChanged(v);
     });
     m_dssRowSpanSupported = false;
-    setDssRowSpanSupported(true);  // sets the tooltips of both rows
+    setDssRowSpanSupported(true);  // sets the tooltips and descriptions of both rows
 
     makeHeader("SYSTEM");
 
@@ -3023,6 +3016,11 @@ void SpectrumOverlayMenu::setDssRowSpanSupported(bool supported)
                  "the graphics card.")
             : tr("Unavailable: the 3D view is drawn without the graphics card, "
                  "which\nis too slow for more history."));
+        m_dssHistorySlider->setAccessibleDescription(supported
+            ? tr("How far back in time the 3D view reaches, in percent of the "
+                 "shortest view. More history uses more of the graphics card.")
+            : tr("Unavailable: the 3D view is drawn without the graphics card, "
+                 "which is too slow for more history."));
     }
     m_dssRowSpanSlider->setToolTip(supported
         ? QStringLiteral(
@@ -3036,6 +3034,12 @@ void SpectrumOverlayMenu::setDssRowSpanSupported(bool supported)
               "draws\nthe narrowing trapezoid. The GPU mesh path this control "
               "drives\nneeds float (RGBA16F) textures, which this system's "
               "graphics\ndriver does not report."));
+    m_dssRowSpanSlider->setAccessibleDescription(supported
+        ? tr("How far the nearest 3D traces overhang the plot edges, using "
+             "spectrum from outside the panadapter. 0 keeps the classic "
+             "narrowing trapezoid.")
+        : tr("Unavailable: the 3D view is drawn without the graphics card, "
+             "which always draws the narrowing trapezoid."));
 }
 
 void SpectrumOverlayMenu::setKiwiWaterfallControlMode(bool kiwiMode)
