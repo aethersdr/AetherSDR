@@ -41,7 +41,7 @@ A live table of every AetherSDR thread with **Thread**, **TID**, **State**, **CP
 
 Windows does not report per-thread state, so the State column shows a dash there.
 
-<img src="/img/screens/runtime-monitor-threads.png" width="900" alt="Runtime Monitor window on the Threads tab. A summary line gives the thread count and the busiest thread. The table lists threads with columns Thread, TID, State, CPU %, Peak 60 s, Total CPU (s) and a sparkline, led by AetherSDR, SystemInfoCollector, AudioEngine, PanadapterStream and several data-loop threads." />
+<img src="/img/screens/runtime-monitor-threads.png" width="900" alt="Runtime Monitor window on the Threads tab. A summary line gives the thread count and the busiest thread. The table lists threads with columns Thread, TID, State, CPU %, Peak 60 s, Total CPU (s) and a sparkline, led by AetherSDR-GUI, AudioEngine, SimSignalSource and several pooled threads." />
 
 *The Runtime Monitor's Threads tab: every thread with its CPU use.*
 
