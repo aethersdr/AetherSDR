@@ -139,6 +139,12 @@ FramelessWindowTitleBar::FramelessWindowTitleBar(const QString& title, QWidget* 
     refreshTheme();
 }
 
+void FramelessWindowTitleBar::setCloseOnly(bool on)
+{
+    m_minBtn->setVisible(!on);
+    m_maxBtn->setVisible(!on);
+}
+
 void FramelessWindowTitleBar::setGlass(bool on)
 {
     if (m_glass == on) {
@@ -317,7 +323,9 @@ void FramelessWindowTitleBar::mouseReleaseEvent(QMouseEvent* event)
 void FramelessWindowTitleBar::mouseDoubleClickEvent(QMouseEvent* event)
 {
     if (event->button() == Qt::LeftButton) {
-        FramelessMoveHelper::toggleMaximized(this);
+        if (!m_maxBtn->isHidden()) {
+            FramelessMoveHelper::toggleMaximized(this);
+        }
         event->accept();
         return;
     }

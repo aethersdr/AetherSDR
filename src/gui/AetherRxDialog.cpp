@@ -93,6 +93,9 @@ AetherRxDialog::AetherRxDialog(AudioEngine* audio, QWidget* parent)
     : CanonWindow(QStringLiteral("AetherRX"), parent, Kind::Workspace)
     , m_audio(audio)
 {
+    if (m_audio) {
+        m_audio->watchRxPictures();
+    }
     theme::setContainer(this, QStringLiteral("canon/aetherRx"));
     // A workspace tool on the style guide's CanonWindow, like Network
     // Diagnostics: it keeps its position under the key it used as a
@@ -425,6 +428,13 @@ void AetherRxDialog::addStage(Stage stage, const QString& label, QWidget* page)
     const int index = m_stack->addWidget(page);
     Q_ASSERT(index == stage);   // ids double as stack indices
     Q_UNUSED(index);
+}
+
+AetherRxDialog::~AetherRxDialog()
+{
+    if (m_audio) {
+        m_audio->unwatchRxPictures();
+    }
 }
 
 void AetherRxDialog::showEvent(QShowEvent* event)

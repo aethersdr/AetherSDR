@@ -45,6 +45,7 @@ public:
     enum Stage { Nr = 0, Gate, Eq, Comp, Tube, Voice, Output, Agc, StageCount };
 
     explicit AetherRxDialog(AudioEngine* audio, QWidget* parent = nullptr);
+    ~AetherRxDialog() override;
 
     // Sync UI from current AudioEngine state.
     void setFilterEdges(int lowHz, int highHz);  // of the receive filter, audio Hz

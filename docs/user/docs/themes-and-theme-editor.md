@@ -14,12 +14,12 @@ Every color, font and size in AetherSDR comes from the active **theme**. You can
 
 *The main window in the Default Light theme.*
 
-- **AetherSDR 2027**: the default for new installs — Canon Light title bar and footer lighting, Frosted Obsidian applet and pop-out window headers, a smooth lit 3D view without lines between the traces, Canon light meter faces, glass VFO flags, and Clear Obsidian glass on menus, windows, AetherTX and the panadapter's button strip and panels.
+- **AetherSDR 2027**: the default for new installs — Canon Light title bar and footer lighting, Frosted Obsidian applet and pop-out window headers, a smooth lit 3D view without lines between the traces, Canon light meter faces, glass VFO flags, and Clear Obsidian glass on menus, windows, pop-up messages, AetherRX, AetherTX and the panadapter's button strip and panels.
 - **AetherSDR 2026**: the classic flat dark look. Existing installs that used Default Dark stay on AetherSDR 2026 automatically.
-- **Default Light**: a light theme for bright rooms. AetherTX has light glass panes and keys here.
+- **Default Light**: a light theme for bright rooms. AetherRX and AetherTX have light glass panes and keys here.
 - Any themes you have created or imported.
 
-The change applies immediately across the whole application. The panadapter background isn't part of the theme: every theme uses the same default until you choose your own (see [Panadapter Controls](./panadapter-controls.md)).
+Colors and button icons change immediately. An open pop-up keeps its current frame until you close it. Reopen it to use the new theme’s frame. On glass, the title bar has only a **Close** button. You can still drag the edges of resizable pop-ups. The panadapter background isn't part of the theme: every theme uses the same default until you choose your own (see [Panadapter Controls](./panadapter-controls.md)).
 
 In the built-in themes, checked green toggles such as **Enable** in the CAT applet use a text contrast ratio of at least 4.5:1. If you customize a theme, check the label against the checked background as well as the unchecked one.
 

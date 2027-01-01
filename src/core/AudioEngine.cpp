@@ -6374,7 +6374,12 @@ bool AudioEngine::auxiliaryOwnsDisplay(const RxClientEffects* source)
 void AudioEngine::updateAuxiliaryClientEffectMeters(RxClientEffects& source)
 {
     // Only the readings: UI parameter writes still go to the main stages.
-    m_clientEqRx->copyLiveFrom(source.eq());
+    if (m_rxPictureWatchers.load(std::memory_order_relaxed) > 0) {
+        m_clientEqRx->copyLiveFrom(source.eq());
+        m_clientCompRx->copyLiveFrom(source.comp());
+        m_clientTubeRx->copyLiveFrom(source.tube());
+        m_clientPuduRx->copyLiveFrom(source.pudu());
+    }
     m_clientGateRx->copyMeteringFrom(source.gate());
     m_clientCompRx->copyMeteringFrom(source.comp());
     m_clientTubeRx->copyMeteringFrom(source.tube());

@@ -6,6 +6,7 @@
 #include "TestSettingsProfile.h"
 #include "core/AppSettings.h"
 #include "core/AudioEngine.h"
+#include "core/ClientEq.h"
 #include "core/ClientGate.h"
 #include "core/backends/IRadioBackend.h"
 #include "core/backends/SliceDelta.h"
@@ -27,6 +28,7 @@
 #include <QApplication>
 #include <QBuffer>
 #include <QLabel>
+#include <QDeadlineTimer>
 #include <QLineEdit>
 #include <QPushButton>
 #include <QRandomGenerator>
@@ -49,6 +51,16 @@ public:
     {
         engine.processMixedRxAudioData(audio, AudioEngine::RxDspSource::Main, nullptr);
     }
+    static bool presents(AudioEngine& engine, const QString& id, const QByteArray& pcm, bool keepAudio)
+    {
+        auto* source = engine.externalKiwiSource(id, true);
+        source->txResumeDeadline = QDeadlineTimer(QDeadlineTimer::Forever);
+        source->keepAudioDuringTx = keepAudio;
+        engine.processMixedRxAudioData(pcm, AudioEngine::RxDspSource::KiwiSdr, source);
+        return engine.m_shownAuxiliary == source->clientEffects.get();
+    }
+    static void expireOwner(AudioEngine& engine) { engine.m_shownAuxiliaryMs -= 301; }
+    static void prepareRate(AudioEngine& engine, int rate) { engine.resetMainPcmState(rate); }
     static void openOutput(AudioEngine& engine) { engine.m_lineOutCaptureEnabled = true; }
     static void setOutput(AudioEngine& engine, QIODevice* device)
     {
@@ -82,6 +94,7 @@ bool switchOn(AudioEngine& audio, NrMethod method)
 {
     switch (method) {
     case NrMethod::None: return true;
+    case NrMethod::Mnr: audio.setMnrEnabled(true); return audio.mnrEnabled();
     case NrMethod::Nr2: audio.setNr2Enabled(true); return audio.nr2Enabled();
     case NrMethod::Nr4: audio.setNr4Enabled(true); return audio.nr4Enabled();
     case NrMethod::Rn2: audio.setRn2Enabled(true); return audio.rn2Enabled();
@@ -300,11 +313,20 @@ private slots:
 void RxShowcaseUiTest::beforeAndAfterAreTheSameMoment_data()
 {
     QTest::addColumn<int>("method");
-    QTest::newRow("NR2") << static_cast<int>(NrMethod::Nr2);
-    QTest::newRow("NR4") << static_cast<int>(NrMethod::Nr4);
-    QTest::newRow("RN2") << static_cast<int>(NrMethod::Rn2);
-    QTest::newRow("DFNR") << static_cast<int>(NrMethod::Dfnr);
-    QTest::newRow("NNR") << static_cast<int>(NrMethod::Nnr);
+    QTest::addColumn<int>("rate");
+    for (int rate : {24000, 48000}) {
+        const auto add = [rate](const char* name, NrMethod method) {
+            QTest::addRow("%s-%d", name, rate) << static_cast<int>(method) << rate;
+        };
+        add("NR2", NrMethod::Nr2);
+        add("NR4", NrMethod::Nr4);
+        add("RN2", NrMethod::Rn2);
+        add("DFNR", NrMethod::Dfnr);
+        add("NNR", NrMethod::Nnr);
+#ifdef Q_OS_MACOS
+        add("MNR", NrMethod::Mnr);
+#endif
+    }
 }
 
 // The real filters: a voice in noise goes in, and its waveform must stand at
@@ -312,26 +334,29 @@ void RxShowcaseUiTest::beforeAndAfterAreTheSameMoment_data()
 void RxShowcaseUiTest::beforeAndAfterAreTheSameMoment()
 {
     QFETCH(int, method);
+    QFETCH(int, rate);
+    const int blockFrames = rate / 100;
     AudioEngine audio;
+    AudioEngineRatesTestAccess::prepareRate(audio, rate);
     AudioEngineRatesTestAccess::openOutput(audio);
     if (!switchOn(audio, static_cast<NrMethod>(method))) {
         QSKIP("this build cannot run it");
     }
     audio.nrTap().watch();
     QRandomGenerator random(7);
-    constexpr int kReach = 40 * kRate / 1000;  // 40 ms either way
+    constexpr int kReach = 960;  // 40 ms at 24 kHz, 20 ms at 48 kHz
     std::vector<double> alike(2 * kReach + 1);
     int pictures = 0;
     std::uint32_t seen = 0;
     auto live = std::make_unique<NrLive>();
     double phase = 0.0;
     for (int block = 0; block < 700; ++block) {
-        QByteArray bytes(kBlock * 2 * static_cast<int>(sizeof(float)), 0);
+        QByteArray bytes(blockFrames * 2 * static_cast<int>(sizeof(float)), 0);
         auto* out = reinterpret_cast<float*>(bytes.data());
-        for (int i = 0; i < kBlock; ++i) {
-            const double t = (block * kBlock + i) / static_cast<double>(kRate);
+        for (int i = 0; i < blockFrames; ++i) {
+            const double t = (block * blockFrames + i) / static_cast<double>(rate);
             const double syllable = std::pow(std::max(0.0, std::sin(2.0 * std::numbers::pi * 2.7 * t)), 0.6);
-            phase += 2.0 * std::numbers::pi * (125.0 + 20.0 * std::sin(4.4 * t)) / kRate;
+            phase += 2.0 * std::numbers::pi * (125.0 + 20.0 * std::sin(4.4 * t)) / rate;
             double voice = 0.0;
             for (int h = 2; h < 20; ++h) {
                 voice += std::exp(-std::pow((h * 125.0 - 600.0) / 400.0, 2.0)) * std::sin(h * phase + h * h);
@@ -343,7 +368,7 @@ void RxShowcaseUiTest::beforeAndAfterAreTheSameMoment()
         if (block > 250 && audio.nrTap().read(*live) && live->blocks != seen) {
             seen = live->blocks;
             QCOMPARE(static_cast<int>(live->method), method);
-            QCOMPARE(static_cast<int>(live->rate), kRate);
+            QCOMPARE(static_cast<int>(live->rate), rate);
             ++pictures;
             for (int lag = -kReach; lag <= kReach; ++lag) {
                 for (int i = kReach; i < NrLive::kSamples - kReach; ++i) {
@@ -357,8 +382,11 @@ void RxShowcaseUiTest::beforeAndAfterAreTheSameMoment()
     audio.nrTap().unwatch();
     QVERIFY(pictures > 50);
     const auto best = std::max_element(alike.begin(), alike.end()) - alike.begin() - kReach;
-    QVERIFY2(std::abs(best) * 1000 / kRate <= 15,
-             qPrintable(QStringLiteral("%1 ms apart").arg(best * 1000 / kRate)));
+    if (method == static_cast<int>(NrMethod::Mnr)) {
+        QCOMPARE(best, 0);
+    }
+    QVERIFY2(std::abs(best) * 1000 / rate <= 15,
+             qPrintable(QStringLiteral("%1 ms apart").arg(best * 1000 / rate)));
 }
 
 void RxShowcaseUiTest::watchingChangesNoSample_data()
@@ -395,8 +423,8 @@ void RxShowcaseUiTest::watchingChangesNoSample()
             all += AudioEngineRatesTestAccess::takeOutput(audio);
         }
         if (watched) {
-            NrLive live;
-            runs = runs && audio.nrTap().read(live) && static_cast<int>(live.method) == method;
+            auto live = std::make_unique<NrLive>();
+            runs = runs && audio.nrTap().read(*live) && live->blocks > 0 && static_cast<int>(live->method) == method;
             audio.nrTap().unwatch();
         }
         AudioEngineRatesTestAccess::setOutput(audio, nullptr);
@@ -406,6 +434,7 @@ void RxShowcaseUiTest::watchingChangesNoSample()
     const QByteArray watched = heard(true);
     QVERIFY(runs);
     QVERIFY(alone.size() > kRate * static_cast<int>(sizeof(float)));
+    QVERIFY(alone != QByteArray(alone.size(), 0));
     QVERIFY(alone == watched);
 }
 
@@ -430,6 +459,20 @@ void RxShowcaseUiTest::aSecondStreamWaitsItsTurn()
     QVERIFY(tap.read(live));
     QCOMPARE(live.method, NrMethod::None);
     QVERIFY(*std::max_element(live.before.begin(), live.before.end()) < 0.11f);
+
+    // The engine chooses the source for the other stage pictures separately.
+    // A muted receiver cannot take the display from one that is still audible.
+    using Access = AudioEngineRatesTestAccess;
+    AudioEngine audio;
+    Access::openOutput(audio);
+    const QByteArray pcm(reinterpret_cast<const char*>(loud.data()), kBlock * 2 * sizeof(float));
+    const QString a = QStringLiteral("first");
+    const QString b = QStringLiteral("second");
+    QVERIFY(!Access::presents(audio, a, pcm, false));
+    QVERIFY(Access::presents(audio, b, pcm, true));
+    QVERIFY(!Access::presents(audio, a, pcm, true));
+    Access::expireOwner(audio);
+    QVERIFY(Access::presents(audio, a, pcm, true));
 }
 
 void RxShowcaseUiTest::nothingIsKeptWhileNobodyWatches()
@@ -440,6 +483,27 @@ void RxShowcaseUiTest::nothingIsKeptWhileNobodyWatches()
     QVERIFY(!s.feed.tap.isWatched());
     s.view.show();
     QVERIFY(s.feed.tap.isWatched());
+
+    using Access = AudioEngineRatesTestAccess;
+    AudioEngine audio;
+    Access::openOutput(audio);
+    audio.clientEqRx()->setActiveBandCount(1);
+    audio.clientEqRx()->setBand(0, {180.0f, 0.0f, 0.8f, ClientEq::FilterType::HighPass, true, 24});
+    audio.clientEqRx()->setEnabled(true);
+    const QByteArray pcm(kBlock * 2 * sizeof(float), 0);
+    const QString source = QStringLiteral("receiver");
+    EqLive picture;
+    QVERIFY(Access::presents(audio, source, pcm, true));
+    QVERIFY(!audio.clientEqRx()->readLive(picture));
+    audio.watchRxPictures();
+    QVERIFY(Access::presents(audio, source, pcm, true));
+    QVERIFY(audio.clientEqRx()->readLive(picture));
+    const auto frames = picture.frames;
+    QVERIFY(frames > 0);
+    audio.unwatchRxPictures();
+    QVERIFY(Access::presents(audio, source, pcm, true));
+    QVERIFY(audio.clientEqRx()->readLive(picture));
+    QCOMPARE(picture.frames, frames);
 }
 
 void RxShowcaseUiTest::bothSpectraAreMeasured()

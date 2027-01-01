@@ -180,8 +180,16 @@ void PanLayoutDialog::buildUI(int maxPans, const QString& currentLayout)
             .arg(layout.panCount)
             .arg(layout.panCount > 1 ? "s" : ""));
         label->setAlignment(Qt::AlignCenter);
-        label->setStyleSheet(QString("QLabel { color: %1; font-size: 10px; }")
-            .arg(enabled ? "#8aa8c0" : "#404050"));
+        const auto styleCaption = [this, label, enabled] {
+            const bool glass = GlassGround::active(this);
+            const QString ink = glass
+                ? (enabled ? QStringLiteral("{{color.canon.muted}}") : QStringLiteral("{{color.control.unavailable}}"))
+                : (enabled ? QStringLiteral("#8aa8c0") : QStringLiteral("#404050"));
+            label->setStyleSheet(ThemeManager::instance().resolveFor(this,
+                QStringLiteral("QLabel { color: %1; font-size: 10px; }").arg(ink)));
+        };
+        styleCaption();
+        connect(&ThemeManager::instance(), &ThemeManager::themeChanged, label, styleCaption);
         btnLayout->addWidget(label);
 
         btn->setEnabled(enabled);

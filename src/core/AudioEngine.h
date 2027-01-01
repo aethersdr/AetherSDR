@@ -412,6 +412,9 @@ public:
     double aetherAgcThresholdDb() const;
     std::optional<double> aetherAgcAutoThresholdDb() const;
     bool readAetherAgc(AetherAgcLive& live) const { return m_aetherAgc.readLive(live); }
+    // The docked meters stay live without the much larger AetherRX pictures.
+    void watchRxPictures() { m_rxPictureWatchers.fetch_add(1, std::memory_order_relaxed); }
+    void unwatchRxPictures() { m_rxPictureWatchers.fetch_sub(1, std::memory_order_relaxed); }
     QJsonObject opusTxPacingDiagnostics() const;
     // Tell the engine the main RX source is (or is not) the demo, so the main NR2
     // filter uses the original 256/2 geometry the demo's tiny frames need. Rebuilds
@@ -1674,6 +1677,7 @@ private:
     std::atomic<bool>  m_nrGainActive{false};
     NrTap              m_nrTap;
     AetherAgcStage     m_aetherAgc;  // under m_dspMutex
+    std::atomic<int>   m_rxPictureWatchers{0};
     // Last values actually emitted, so a block that reports the same reading
     // costs nothing. Audio thread only.
     float              m_lastPublishedNrGain{-1.0f};

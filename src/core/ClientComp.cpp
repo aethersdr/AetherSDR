@@ -194,6 +194,10 @@ void ClientComp::copyMeteringFrom(const ClientComp& source) noexcept
     m_meters.gainReductionDb.store(source.gainReductionDb(), std::memory_order_relaxed);
     m_meters.limiterGrDb.store(source.limiterGrDb(), std::memory_order_relaxed);
     m_meters.limiterActive.store(source.limiterActive(), std::memory_order_relaxed);
+}
+
+void ClientComp::copyLiveFrom(const ClientComp& source) noexcept
+{
     CompLive live;
     if (source.readLive(live)) {
         m_live.publish(live);
