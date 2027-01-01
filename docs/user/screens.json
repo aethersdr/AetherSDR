@@ -908,7 +908,7 @@
           0,
           0,
           0,
-          345
+          361
         ]
       },
       "cleanup": [
@@ -930,7 +930,7 @@
         }
       ],
       "caption": "The docked Aetherial Audio applet (button VUDU) on the TX side: the chain strip, with the first stage tile below it.",
-      "alt": "Aetherial Audio applet. The top row has TX (selected), RX, a record button, a play button and BYPASS. Below, the transmit chain is drawn as connected boxes: an unlabelled green input stage, GATE, EQ, DESS, COMP, TUBE, EVO, VERB and TX, with the hint Click to bypass, Double click to edit, Drag to reorder. Under the strip is the Aetherial TX Gate tile with its transfer curve and knobs for Thresh, Ratio, Return, Release and Floor."
+      "alt": "Aetherial Audio applet. The top row has TX (selected), RX, a record button, a play button and BYPASS. Below, the transmit chain is drawn as connected boxes: an unlabeled green input stage, TUBE, EQ, MB, CFC, COMP, EVO, VERB, VOICE and TX, with the hint Click to bypass, Double click to edit, Drag to reorder. Under the strip is the Aetherial Mic-PreAmp tile with its curve and knobs for Drive, Tone, Bias, Output and Mix."
     },
     {
       "id": "cat-applet",
