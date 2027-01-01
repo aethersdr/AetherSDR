@@ -1451,7 +1451,8 @@ slice holds it, `mode-map` marks those modes `skipped` and does not select them.
 - `mode-contract-audit` checks filter polarity, memory storage and the rigctl,
   SmartCAT and TCI mode names. `rigctlEcho` and `tciEcho` show the modes the
   normal receive commands would select if a client sent the reported names
-  back. The audit flags lossy conversions without sending any command.
+  back. The audit uses the receiver's mode list and filter reference to flag
+  lossy conversions without sending any command.
 - `tuning` and `control-plane`: verify VFO frequency tracking across bands and initial dial setup.
 
 ### `radiocert tx`: the rf stimulus and the SWR gate
@@ -3429,8 +3430,9 @@ probe finds a radio, the panel emits its normal `connectRequested` signal and
 
 The optional radio type selects which wire protocol to probe, matching the
 dialog's **Radio type** dropdown: `flex` opens the TCP/4992 command plane, `hl2`
-sends a directed HPSDR Protocol 1 discovery datagram to UDP/1024, `anan` does
-the same with Protocol 2, and `icom` uses the CI-V backend. `rtl` connects to an
+sends a directed HPSDR Protocol 1 discovery datagram to the UDP port saved with
+that address, or UDP/1024 when none is saved, `anan` sends a directed Protocol 2
+discovery datagram to UDP/1024, and `icom` uses the CI-V backend. `rtl` connects to an
 `rtl_tcp` server at the port and sample rate last used with that address, or port
 1234 at 1 MS/s; it is refused by a build without the RTL-SDR backend. They are disjoint — a Hermes-Lite 2 never answers the
 Flex probe and vice versa — so an address is only reached with the right type.

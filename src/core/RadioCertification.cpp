@@ -2887,11 +2887,10 @@ void RadioCertification::stageSquelchModeConsistency(const Options& o)
     // Mirrors ModeFilters::squelchAvailableInMode() without crossing into gui/.
     auto uiPolicyDisables = [&](const QString& mode) {
         if (modeUnavailableInCapability(mode)) { return true; }
-        if (caps.hasModeIndependentSquelch) { return false; }
+        if (caps.hasModeIndependentSquelch
+            || (caps.squelchLevelScale && caps.squelchLevelScale->modesExclusive)) { return false; }
         const QString u = mode.toUpper();
-        return u == QLatin1String("DIGU") || u == QLatin1String("DIGL")
-            || u == QLatin1String("NT") || u == QLatin1String("RTTY")
-            || isCwMode(u);
+        return isDecoderDataMode(u) || isCwMode(u);
     };
 
     QJsonObject policyByMode;
@@ -2901,8 +2900,7 @@ void RadioCertification::stageSquelchModeConsistency(const Options& o)
         const QString u = mode.toUpper();
         const bool capDisabled = modeUnavailableInCapability(u);
         const bool uiDisabled = uiPolicyDisables(u);
-        const bool isDataLike = u == QLatin1String("DIGU") || u == QLatin1String("DIGL")
-            || u == QLatin1String("RTTY") || u == QLatin1String("NT");
+        const bool isDataLike = isDecoderDataMode(u);
         const bool capExplicitlyListsData = caps.squelchLevelScale
             && !caps.squelchLevelScale->controlUnavailableModes.isEmpty();
         bool consistent = true;
@@ -3048,8 +3046,9 @@ void RadioCertification::stageModeContractAudit()
         const int rigProbeWidth = (m == QLatin1String("WFM") || m == QLatin1String("WBFM"))
             ? 200000 : 6000;
         const QString hamlib = RigctlProtocol::smartsdrToHamlib(m);
-        const QString rigctlEcho = RigctlProtocol::hamlibToSmartSDR(hamlib, m);
-        const auto [rigLo, rigHi] = RigctlProtocol::passbandEdges(m, rigProbeWidth);
+        const QString rigctlEcho = RigctlProtocol::hamlibToSmartSDR(hamlib, m, modes);
+        const auto [rigLo, rigHi] = RigctlProtocol::passbandEdges(
+            m, rigProbeWidth, slice->rttyShift(), slice->rttyCarrierLowCutHz());
         const certmath::PassbandGeometry rigGeom =
             certmath::classifyPassbandGeometry(m.toStdString(), rigLo, rigHi);
         const QString kenwood = SmartCatProtocol::modeToKenwood(m);
@@ -4224,8 +4223,7 @@ QJsonObject RadioCertification::run(const Options& o)
     if (const SliceModel* slice = diagnosticSlice(); doTune && slice && slice->hardwareDataMode()) {
         const int level = *slice->hardwareDataMode();
         const QString mode = slice->receiveObservation().mode.value_or(QString());
-        const bool data = mode == QLatin1String("DIGU") || mode == QLatin1String("DIGL")
-            || mode == QLatin1String("DFM") || mode == QLatin1String("DAM");
+        const bool data = isNativeDataFlagMode(mode);
         if (mode.isEmpty() || mode != slice->mode() || level != (data ? 1 : 0)) {
             unsafeStart = QStringLiteral("Cannot restore the starting %1 hardware DATA level %2 with a mode request.")
                               .arg(mode).arg(level);

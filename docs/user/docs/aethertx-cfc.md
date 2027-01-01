@@ -18,12 +18,12 @@ A second curve, the **post-EQ**, corrects the tone afterwards. Compression makes
 
 ## Use it
 
-<picture><source srcset="/img/aethertx/cfc-on.png" media="(prefers-reduced-motion: reduce)" /><img src="/img/aethertx/cfc-on.webp" width="720" alt="The pointer opens CFC and ticks it. The voice appears in cyan and mint under a dashed line. Turning Pre-comp up from 28 to 31 dB lowers the line, and gold patches show where the voice is held back." /></picture>
+<picture><source srcset="/img/aethertx/cfc-on.png" media="(prefers-reduced-motion: reduce)" /><img src="/img/aethertx/cfc-on.webp" width="720" alt="The pointer opens CFC and ticks it. The voice appears in blue and light blue under a dashed line. Turning Pre-comp up from 28 to 31 dB lowers the line, and gold patches show where the voice is held back." /></picture>
 
 *Tick it, then adjust Pre-comp.*
 
 1. Tick **CFC** and talk.
-2. Look at the upper picture. **Cyan** is your voice going in, **mint** is what comes out. What rises over the dashed line is held back, in **gold**.
+2. Look at the upper picture. **Blue** is your voice going in, **light blue** is what comes out. What rises over the dashed line is held back, in **gold**.
 3. **Pre-comp** is the main control. Higher brings the line down, and more of your voice is held back. The line of text on top says how much. A few dB on the loudest sounds is plenty.
 4. If you get louder, turn **Post** down by as much as you turned **Pre-comp** up.
 
@@ -37,7 +37,7 @@ It starts from settings tuned on speech, so you hear a sensible result at once.
 
 - The arrows beside **Band** pick a point on the curve. Its knobs are **Frequency**, **Compression** and **Post-EQ**. You can also drag the points in the lower picture.
 - **+** adds a band and **−** removes one.
-- The **white** curve is compression: the higher it is at a pitch, the more is held back there. The **mint** curve is the post-EQ.
+- The **white** curve is compression: the higher it is at a pitch, the more is held back there. The **light blue** curve is the post-EQ.
 - The **Post-EQ** button switches the second curve off, so that you can hear what it does.
 
 **FFT** sets how finely CFC sees your voice. Finer costs more delay, which the page shows. Leave it at 2048 unless you shape very low, narrow ranges.

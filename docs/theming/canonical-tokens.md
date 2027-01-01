@@ -344,7 +344,8 @@ theme defines these tokens so custom themes derived from any base stay complete.
 
 ### VFO flag (`color.vfoFlag.*`)
 
-The glass flag, drawn when a theme sets `style.chrome` to `2027`. Other themes
+The glass flag, drawn when a theme sets `style.chrome` to `2027`. The panadapter's
+button strip and its panels use the same tokens (`PanMenuGlass.cpp`). Other themes
 carry the tokens so a derived theme can use them, but paint the flat flag.
 
 | Token | Role |

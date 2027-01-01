@@ -236,7 +236,7 @@ VfoWidget::FlagDir singleVfoFlagDirectionForOverlay(
     int markerX,
     int spectrumWidth)
 {
-    if (drawsRttyToneCues(overlay.mode)) {
+    if (drawsRttyToneCues(overlay.mode, overlay.rttyMarkRelative)) {
         return VfoWidget::ForceRight;
     }
 
@@ -393,7 +393,7 @@ void assignModeForcedDirections(const QVector<SpectrumWidget::SliceOverlay>& ove
                                 QMap<int, VfoWidget::FlagDir>& dirMap)
 {
     for (const SpectrumWidget::SliceOverlay& overlay : overlays) {
-        if (drawsRttyToneCues(overlay.mode)) {
+        if (drawsRttyToneCues(overlay.mode, overlay.rttyMarkRelative)) {
             // Runs after the diversity and split passes: a pair lock wins (#7215).
             const auto locked = dirMap.constFind(overlay.sliceId);
             const bool isLocked = locked != dirMap.constEnd();
@@ -2836,7 +2836,7 @@ bool SpectrumWidget::vfoFlagOnLeftForSlice(
         if (VfoWidget* widget = m_vfoWidgets.value(overlay.sliceId, nullptr)) {
             const double markerMhz = overlay.sliceId == sliceId ? freqMhz : overlay.freqMhz;
             int x = mhzToX(markerMhz);
-            if (drawsRttyToneCues(overlay.mode)) {
+            if (drawsRttyToneCues(overlay.mode, overlay.rttyMarkRelative)) {
                 const double hiMhz = markerMhz + overlay.filterHighHz / 1.0e6;
                 x = mhzToX(hiMhz) + VfoWidget::kRttyFlagEdgeGapPx;
             }
@@ -9316,7 +9316,7 @@ void SpectrumWidget::setSliceOverlay(int sliceId, double freq, int fLow, int fHi
                                      bool ritOn, int ritFreq,
                                      bool xitOn, int xitFreq,
                                      bool diversity, bool diversityParent,
-                                     bool diversityChild, int diversityIndex)
+                                     bool diversityChild, int diversityIndex, bool rttyMarkRelative)
 {
     int idx = overlayIndex(sliceId);
     if (idx < 0) {
@@ -9329,6 +9329,7 @@ void SpectrumWidget::setSliceOverlay(int sliceId, double freq, int fLow, int fHi
         o.diversityChild = diversityChild;
         o.diversityIndex = diversityIndex;
         o.mode = mode; o.rttyMark = rttyMark; o.rttyShift = rttyShift;
+        o.rttyMarkRelative = rttyMarkRelative;
         o.ritOn = ritOn; o.ritFreq = ritFreq;
         o.xitOn = xitOn; o.xitFreq = xitFreq;
         m_sliceOverlays.append(o);
@@ -9339,7 +9340,7 @@ void SpectrumWidget::setSliceOverlay(int sliceId, double freq, int fLow, int fHi
         const bool otherFieldsChanged =
             o.filterLowHz != fLow || o.filterHighHz != fHigh ||
             o.isTxSlice != tx || o.isActive != active || o.mode != mode ||
-            o.rttyMark != rttyMark || o.rttyShift != rttyShift ||
+            o.rttyMark != rttyMark || o.rttyShift != rttyShift || o.rttyMarkRelative != rttyMarkRelative ||
             o.ritOn != ritOn || o.ritFreq != ritFreq ||
             o.xitOn != xitOn || o.xitFreq != xitFreq ||
             o.diversity != diversity || o.diversityParent != diversityParent ||
@@ -9355,6 +9356,7 @@ void SpectrumWidget::setSliceOverlay(int sliceId, double freq, int fLow, int fHi
         o.diversityChild = diversityChild;
         o.diversityIndex = diversityIndex;
         o.mode = mode; o.rttyMark = rttyMark; o.rttyShift = rttyShift;
+        o.rttyMarkRelative = rttyMarkRelative;
         o.ritOn = ritOn; o.ritFreq = ritFreq;
         o.xitOn = xitOn; o.xitFreq = xitFreq;
         if (repaint == OverlayRepaint::FrequencyLayer) {
@@ -17305,7 +17307,7 @@ void SpectrumWidget::renderGpuFrame(QRhiCommandBuffer* cb,
                 // would spend a third descriptor against kDssMeshShadowSlices
                 // for no visible gain. DIGL now falls through to the carrier
                 // cue instead of being treated as RTTY (#5097).
-                if (drawsRttyToneCues(so.mode)) {
+                if (drawsRttyToneCues(so.mode, so.rttyMarkRelative)) {
                     // RTTY: RF_frequency IS the mark (radio applies IF shift).
                     const double markMhz = so.freqMhz;
                     const double spaceMhz = markMhz - so.rttyShift / 1.0e6;
@@ -18293,7 +18295,7 @@ void SpectrumWidget::placeVfoFlags(const QRect& specRect)
     for (const SliceOverlay& so : m_sliceOverlays) {
         if (VfoWidget* flag = m_vfoWidgets.value(so.sliceId, nullptr)) {
             int x = mhzToX(so.freqMhz);
-            if (drawsRttyToneCues(so.mode)) {
+            if (drawsRttyToneCues(so.mode, so.rttyMarkRelative)) {
                 const double hiMhz =
                     so.freqMhz + so.filterHighHz / 1.0e6;
                 x = mhzToX(hiMhz) + VfoWidget::kRttyFlagEdgeGapPx;
@@ -18316,7 +18318,7 @@ void SpectrumWidget::placeVfoFlags(const QRect& specRect)
     // side the flag is drawn: the high edge for a right-side flag, the low
     // edge for one locked left (#7215). Every other mode keeps its x.
     const auto anchorX = [this](const VfoPos& vfo, VfoWidget::FlagDir direction) {
-        if (!vfo.overlay || !drawsRttyToneCues(vfo.overlay->mode)) {
+        if (!vfo.overlay || !drawsRttyToneCues(vfo.overlay->mode, vfo.overlay->rttyMarkRelative)) {
             return vfo.x;
         }
         const SliceOverlay& so = *vfo.overlay;
@@ -20286,7 +20288,7 @@ SpectrumWidget::buildDssDepthGeometry(const QRect& specRect,
         // RTTY keeps its exclusive mark/space pair: the RF frequency IS the
         // mark, so a carrier cue would land at the identical x. DIGL now falls
         // through to the carrier cue instead of being treated as RTTY (#5097).
-        if (drawsRttyToneCues(so.mode)) {
+        if (drawsRttyToneCues(so.mode, so.rttyMarkRelative)) {
             // RTTY: RF_frequency IS the mark (radio applies the IF shift).
             const double markMhz = so.freqMhz;
             const double spaceMhz = markMhz - so.rttyShift / 1.0e6;
@@ -20498,7 +20500,7 @@ void SpectrumWidget::drawSliceMarkers(QPainter& p, const QRect& specRect, const 
         // DIGL used to be routed here too, which cost it the carrier marker
         // and gave it two meaningless FSK cues; it now falls through to the
         // standard centre line below. See drawsRttyToneCues() (#5097).
-        if (drawsRttyToneCues(so.mode)) {
+        if (drawsRttyToneCues(so.mode, so.rttyMarkRelative)) {
             // In RTTY mode, RF_frequency IS the mark (radio applies IF shift).
             const double markMhz  = so.freqMhz;
             const double spaceMhz = so.freqMhz - so.rttyShift / 1.0e6;

@@ -538,6 +538,7 @@ public:
         RadioCapabilities caps;
         caps.maxSlices = 8;
         caps.hasDaxStreams = dax;
+        if (carrierRelative) { caps.rxFilterControl.rttyCarrierLowCutHz = 150; }
         return caps;
     }
     bool ownsRxAudio() const override { return true; }
@@ -554,6 +555,7 @@ public:
     void invokeExtension(const QString&, const QString&, quint64, const QVariant&) override {}
     bool live = false;
     bool dax = false;
+    bool carrierRelative = false;
     std::unique_ptr<PanadapterStream> stream;
 };
 
@@ -565,11 +567,12 @@ struct ModelFixture {
     Noise noise{1494};
     double phase = 0.0;
 
-    explicit ModelFixture(bool withDax = false, bool transportAvailable = true)
+    explicit ModelFixture(bool withDax = false, bool transportAvailable = true, bool carrierRelative = false)
     {
         auto backend = std::make_unique<Source>();
         source = backend.get();
         source->dax = withDax;
+        source->carrierRelative = carrierRelative;
         if (withDax && transportAvailable) {
             source->stream = std::make_unique<PanadapterStream>();
         }
@@ -947,6 +950,25 @@ void testWideFilterModel()
 // RTTY (#1494): two tones against the slice's Mark and Shift, named by RF.
 void testRttyModel()
 {
+    ModelFixture native(false, true, true);
+    SliceDelta carrier;
+    carrier.mode = QStringLiteral("RTTY");
+    carrier.filterLow = -2550;
+    carrier.filterHigh = -150;
+    native.apply(carrier);
+    TuningIndicatorModel indicator(native.radio);
+    indicator.setSlice(native.slice);
+    check(native.slice && !native.slice->rttyMarkRelative() && indicator.reading().state == State::Hidden,
+          "a carrier-referenced FSK receiver supplies no mark or shift for the two-tone indicator");
+    native.source->carrierRelative = false;
+    emit native.radio.capabilitiesChanged(true, native.source->capabilities());
+    check(indicator.reading().rtty && indicator.reading().state == State::NoSignal,
+          "a mark-relative capability restores the indicator without another slice report");
+    native.source->carrierRelative = true;
+    emit native.radio.capabilitiesChanged(true, native.source->capabilities());
+    check(indicator.reading().state == State::Hidden,
+          "a late carrier-relative capability immediately hides the two-tone indicator");
+
     ModelFixture f;
     if (!f.slice) {
         check(false, "the injected backend creates a CW slice");

@@ -164,6 +164,8 @@ aether_add_test_desktop_object(aether_test_phone_cw_applet src/gui/PhoneCwApplet
 aether_add_test_desktop_object(aether_test_kiwi_public_receiver_picker src/gui/KiwiPublicReceiverPicker.cpp)
 aether_add_test_desktop_object(aether_test_tx_applet src/gui/TxApplet.cpp)
 aether_add_test_desktop_object(aether_test_memory_browse_panel src/gui/MemoryBrowsePanel.cpp)
+# The glass both this panel and the overlay menu draw; tests take the two together.
+target_sources(aether_test_memory_browse_panel PRIVATE src/gui/PanMenuGlass.cpp src/gui/VfoFlagGlass.cpp)
 aether_add_test_desktop_object(aether_test_atu_pre_tune_dialog src/gui/AtuPreTuneDialog.cpp)
 aether_add_test_desktop_object(aether_test_adaptive_filter_controls src/gui/AdaptiveFilterControls.cpp)
 aether_add_test_desktop_object(aether_test_smart_mtr_widget src/gui/SmartMtrWidget.cpp)
@@ -12370,6 +12372,25 @@ target_link_libraries(connection_panel_source_pick_test PRIVATE
 set_target_properties(connection_panel_source_pick_test PROPERTIES AUTOMOC ON)
 add_test(NAME connection_panel_source_pick_test COMMAND connection_panel_source_pick_test)
 set_tests_properties(connection_panel_source_pick_test PROPERTIES
+    ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+
+# The Hermes-Lite 2 UDP port for a relay or port forward: its row, the saved
+# port and the default for older saved addresses. Socket-free.
+add_executable(connection_panel_hl2_port_test
+    tests/connection_panel_hl2_port_test.cpp
+    $<TARGET_OBJECTS:aether_test_connection_panel>
+    $<TARGET_OBJECTS:aether_test_canon_window>
+    $<TARGET_OBJECTS:aether_test_persistent_dialog>
+    $<TARGET_OBJECTS:aether_test_frameless_resizer>
+    $<TARGET_OBJECTS:aether_test_frameless_title_bar>
+)
+target_include_directories(connection_panel_hl2_port_test PRIVATE src tests)
+target_link_libraries(connection_panel_hl2_port_test PRIVATE
+    aethercore Qt6::Core Qt6::Network Qt6::Widgets
+)
+set_target_properties(connection_panel_hl2_port_test PROPERTIES AUTOMOC ON)
+add_test(NAME connection_panel_hl2_port_test COMMAND connection_panel_hl2_port_test)
+set_tests_properties(connection_panel_hl2_port_test PROPERTIES
     ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 
 # The rtl_tcp server choice: its port row, endpoint identity and saved port.

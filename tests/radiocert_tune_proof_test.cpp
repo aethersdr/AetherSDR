@@ -550,11 +550,11 @@ void testFaultInjectionDetection()
         RadioCertificationTestAccess::stageModeContractAudit(cert);
         const QJsonObject audit = findStage(cert, QStringLiteral("mode-contract-audit"));
         const QJsonObject dfm = audit["measured"].toObject()["DFM"].toObject();
-        check(dfm["rigctlEcho"] == "FM" && dfm["tciEcho"] == "FM"
-                  && audit["concern"].toString().contains("DFM -> FM -> FM")
+        check(dfm["rigctlEcho"] == "DFM" && dfm["tciEcho"] == "FM"
+                  && !audit["concern"].toString().contains("DFM -> FM -> FM")
                   && audit["concern"].toString().contains("DFM -> fm -> FM")
                   && raw->modeWrites == before,
-              "protocol audit detects DFM loss on both return paths without writing a mode");
+              "protocol audit distinguishes rigctl preservation from TCI data loss without writing a mode");
     }
 
     // An unsupported restore must stop the whole tune run, including control-plane.
@@ -739,16 +739,17 @@ void testFaultInjectionDetection()
               "fault injection: stageSquelchModeConsistency catches DIGU->USB squelch activation");
     }
 
-    // Fault 5: Current main downstream gaps on DFM and WFM caught by stageModeContractAudit.
+    // The Icom vocabulary round-trips over rigctl. TCI has fewer mode names.
     {
         RadioModel radio;
-        const QStringList ic705Like{
+        const QStringList ic705Full{
             QStringLiteral("USB"), QStringLiteral("LSB"), QStringLiteral("CW"),
-            QStringLiteral("CWL"), QStringLiteral("AM"),  QStringLiteral("FM"),
-            QStringLiteral("DFM"), QStringLiteral("WFM"),
+            QStringLiteral("CWL"), QStringLiteral("AM"),  QStringLiteral("DAM"),
+            QStringLiteral("FM"),  QStringLiteral("DFM"), QStringLiteral("WFM"),
             QStringLiteral("DIGU"), QStringLiteral("DIGL"),
+            QStringLiteral("RTTY"), QStringLiteral("RTTYR"),
         };
-        auto backend = std::make_unique<TuneProofBackend>(ic705Like);
+        auto backend = std::make_unique<TuneProofBackend>(ic705Full);
         TuneProofBackend* raw = backend.get();
         radio.setBackendForTest(std::move(backend), QStringLiteral("sim"));
         raw->emitInitialSlice(0, QStringLiteral("USB"), 0);
@@ -756,20 +757,20 @@ void testFaultInjectionDetection()
         RadioCertification cert(&radio, nullptr);
         RadioCertificationTestAccess::setFastSettle(cert);
         RadioCertificationTestAccess::stageModeContractAudit(cert);
-        const QJsonObject rows = findStage(cert, QStringLiteral("mode-contract-audit"))["measured"].toObject();
-        const auto hasProblem = [&](const QString& mode, const QString& fragment) {
-            const QJsonArray problems = rows[mode].toObject()["problems"].toArray();
-            return std::ranges::any_of(problems, [&](const QJsonValue& value) {
-                return value.toString().contains(fragment);
-            });
+        const auto audit = findStage(cert, QStringLiteral("mode-contract-audit"));
+        const QMap<QString, QString> tciAliases{
+            {"DAM", "AM"}, {"DFM", "FM"}, {"WFM", "FM"}, {"RTTYR", "RTTY"},
         };
-        check(hasProblem("CWL", "CWL -> CW -> CW"), "rigctl readback loses the reverse CW sideband");
-        check(hasProblem("DFM", "SliceModel::filterCarrierStraddlingFamily"),
-              "DFM is missing from SliceModel carrier-straddling");
-        check(hasProblem("DFM", "SmartCatProtocol::modeToKenwood"), "DFM falls back to USB in SmartCAT");
-        check(hasProblem("WFM", "RigctlProtocol::smartsdrToHamlib")
-                  && hasProblem("WFM", "TciProtocol::smartsdrToTci"),
-              "WFM falls back to USB in rigctl and TCI");
+        for (const QString& m : ic705Full) {
+            const QJsonObject row = audit["measured"].toObject()[m].toObject();
+            check(row["rigctlEcho"] == m, "rigctl preserves every advertised Icom mode on its return path");
+            const QString tciMode = tciAliases.value(m, m);
+            const QJsonArray problems = row["problems"].toArray();
+            check(row["tciEcho"] == tciMode
+                      && (tciMode == m ? problems.isEmpty()
+                                       : problems.size() == 1 && problems.first().toString().startsWith("TCI mode echo")),
+                  "the Icom mode audit flags only the four documented lossy TCI aliases");
+        }
     }
 }
 
@@ -928,59 +929,68 @@ void testAllIcomModelsWireAudit()
                 if (d.hardwareDataMode) { lastPublishedHwData = *d.hardwareDataMode; }
             });
 
-            // 1. Existing clean DATA pairs (USB/DIGU, LSB/DIGL, FM/DFM) must preserve DATA.
+            // 1. All four DATA-capable base modes (USB/DIGU, LSB/DIGL, FM/DFM,
+            //    AM/DAM) must publish distinct spellings with hardwareDataMode
+            //    and preserve exact mode + DATA (including D2 on dual-RX) on rewrite.
             const std::uint8_t dataLevel = isDual ? 2 : 1;  // D2 on dual-RX, ON on single-RX
-            for (const icom::CivMode base : {icom::CivMode::Usb, icom::CivMode::Lsb, icom::CivMode::Fm}) {
+            for (const icom::CivMode base : {icom::CivMode::Usb, icom::CivMode::Lsb,
+                                             icom::CivMode::Fm, icom::CivMode::Am}) {
                 lastPublishedMode.clear();
                 lastPublishedHwData.reset();
                 icom::IcomCivBackendTestAccess::clearTrace(backend);
                 icom::IcomCivBackendTestAccess::injectVfoMode(
                     backend, model.civAddress, rx, base, dataLevel, 1);
-                check(!lastPublishedMode.isEmpty() && lastPublishedHwData == static_cast<int>(dataLevel),
-                      "Icom VfoMode publishes mode and hardwareDataMode for USB-D/LSB-D/FM-D");
+                const QString expectedDataName = base == icom::CivMode::Usb ? QStringLiteral("DIGU")
+                    : base == icom::CivMode::Lsb ? QStringLiteral("DIGL")
+                    : base == icom::CivMode::Fm  ? QStringLiteral("DFM")
+                                                 : QStringLiteral("DAM");
+                check(lastPublishedMode == expectedDataName
+                          && lastPublishedHwData == static_cast<int>(dataLevel),
+                      "Icom VfoMode publishes distinct data mode and hardwareDataMode (USB-D/LSB-D/FM-D/AM-D)");
                 icom::IcomCivBackendTestAccess::clearTrace(backend);
                 backend.setSliceMode(rx, lastPublishedMode);
                 const auto written = icom::IcomCivBackendTestAccess::lastVfoModeWrite(backend, rx);
                 check(written.size() == 3 && written[0] == static_cast<std::uint8_t>(base)
                           && written[1] == dataLevel,
-                      "Icom VfoMode rewrite preserves mode and DATA (including D2 on dual-RX)");
+                      "Icom VfoMode rewrite preserves mode and DATA (including AM-D and D2 on dual-RX)");
             }
 
-            // 2. Option A baseline proof of #7449 (AM-D): injecting AM + DATA publishes "AM"
-            //    with hardwareDataMode > 0, and rewriting "AM" clears wire DATA to 00.
+            // 2. Plain AM (DATA=0) stays distinct from DAM and keeps DATA=0 on rewrite.
             {
                 lastPublishedMode.clear();
                 lastPublishedHwData.reset();
                 icom::IcomCivBackendTestAccess::clearTrace(backend);
                 icom::IcomCivBackendTestAccess::injectVfoMode(
-                    backend, model.civAddress, rx, icom::CivMode::Am, dataLevel, 1);
-                check(lastPublishedMode == QLatin1String("AM")
-                          && lastPublishedHwData == static_cast<int>(dataLevel),
-                      "baseline #7449: AM-D publishes plain AM while radio hardware DATA is on");
+                    backend, model.civAddress, rx, icom::CivMode::Am, 0, 1);
+                check(lastPublishedMode == QLatin1String("AM") && lastPublishedHwData == 0,
+                      "plain AM publishes AM with hardwareDataMode == 0");
                 icom::IcomCivBackendTestAccess::clearTrace(backend);
                 backend.setSliceMode(rx, lastPublishedMode);
                 const auto written = icom::IcomCivBackendTestAccess::lastVfoModeWrite(backend, rx);
                 check(written.size() == 3 && written[0] == static_cast<std::uint8_t>(icom::CivMode::Am)
                           && written[1] == 0,
-                      "baseline #7449: rewriting published AM clears wire DATA to 00");
+                      "rewriting plain AM keeps wire DATA == 0");
             }
 
-            for (const auto native : {icom::CivMode::Rtty, icom::CivMode::RttyR}) {
-                const bool lower = native == icom::CivMode::Rtty;
-                const auto alias = lower ? icom::CivMode::Lsb : icom::CivMode::Usb;
+            // 3. Native FSK RTTY (0x04) and RTTY-R (0x08) round-trip cleanly with DATA=0.
+            for (const auto [wireMode, expectedName] :
+                 std::array<std::pair<icom::CivMode, const char*>, 2>{{
+                     {icom::CivMode::Rtty, "RTTY"},
+                     {icom::CivMode::RttyR, "RTTYR"},
+                 }}) {
                 lastPublishedMode.clear();
                 lastPublishedHwData.reset();
                 icom::IcomCivBackendTestAccess::clearTrace(backend);
-                icom::IcomCivBackendTestAccess::injectVfoMode(backend, model.civAddress, rx, native, 0, 1);
-                check(lastPublishedMode == (lower ? QStringLiteral("DIGL") : QStringLiteral("DIGU"))
-                          && lastPublishedHwData == 0,
-                      "baseline native RTTY and RTTY-R read as DIGL and DIGU with DATA off");
+                icom::IcomCivBackendTestAccess::injectVfoMode(
+                    backend, model.civAddress, rx, wireMode, 0, 1);
+                check(lastPublishedMode == QLatin1String(expectedName) && lastPublishedHwData == 0,
+                      "native FSK RTTY / RTTY-R publishes its own neutral mode with hardwareDataMode == 0");
                 icom::IcomCivBackendTestAccess::clearTrace(backend);
                 backend.setSliceMode(rx, lastPublishedMode);
                 const auto written = icom::IcomCivBackendTestAccess::lastVfoModeWrite(backend, rx);
-                check(written.size() == 3 && written[0] == static_cast<std::uint8_t>(alias)
-                          && written[1] >= 1,
-                      "baseline rewrite switches native RTTY and RTTY-R to sideband DATA");
+                check(written.size() == 3 && written[0] == static_cast<std::uint8_t>(wireMode)
+                          && written[1] == 0,
+                      "rewriting RTTY / RTTYR preserves native FSK wire mode and DATA == 0");
             }
 
             icom::IcomCivBackendTestAccess::teardown(backend);

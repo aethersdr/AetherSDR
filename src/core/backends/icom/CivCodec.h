@@ -362,6 +362,8 @@ struct FilterPresetState {
 [[nodiscard]] std::vector<FilterPresetState> filterPresetsForMode(
     const std::string& mode, int selectedPresetId = 0, int selectedWidthHz = 0);
 
+inline constexpr int kDataPassbandLowCutHz = 150;
+
 [[nodiscard]] std::pair<int, int> passbandForModeAndFilter(const std::string& mode,
                                                           int filter);
 

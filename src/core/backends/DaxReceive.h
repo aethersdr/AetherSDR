@@ -50,13 +50,28 @@ class DaxReceive {
 public:
     using PcmSink = std::function<void(int, const PcmFrame&)>;
     using IqSink = std::function<void(const DaxIqFrame&)>;
+    struct ControlConnections {
+        QMetaObject::Connection create;
+        QMetaObject::Connection remove;
+        QMetaObject::Connection retired;
+
+        void disconnect()
+        {
+            QObject::disconnect(create);
+            QObject::disconnect(remove);
+            QObject::disconnect(retired);
+            *this = {};
+        }
+    };
+
     virtual ~DaxReceive() = default;
     virtual QMetaObject::Connection subscribePcm(QObject* context, PcmSink sink) = 0;
     virtual QMetaObject::Connection bindPcmQueue(QObject* context, PcmSink enqueue) = 0;
     virtual QMetaObject::Connection subscribeIq(QObject* context, IqSink sink) = 0;
-    virtual void bindControl(QObject* context, std::function<void(int, quint64)> create,
-                             std::function<void(quint32, int, quint64)> remove,
-                             std::function<void(int, quint32)> retired) = 0;
+    [[nodiscard]] virtual ControlConnections bindControl(
+        QObject* context, std::function<void(int, quint64)> create,
+        std::function<void(quint32, int, quint64)> remove,
+        std::function<void(int, quint32)> retired) = 0;
     virtual quint32 acquireDaxChannel(int channel, DaxConsumer who, const QObject* subscriber = nullptr) = 0;
     virtual void releaseDaxChannel(int channel, DaxConsumer who, const QObject* subscriber = nullptr) = 0;
     virtual void releaseAllDaxChannels(DaxConsumer who, const QObject* subscriber = nullptr) = 0;

@@ -318,6 +318,7 @@ Notes:
 - Malformed arguments (for example to `volume:` or `modulation:`) are rejected, never applied to slice 0.
 - A command that changes a setting is announced to every client, including the one that sent it. For most settings this is sent before the radio has accepted the change, so read the setting back if you need to be sure.
 - A `vfo:` confirmation reports the frequency the radio actually reached.
+- **Mode limits.** `modulation` reports **DAM** as `am`, **DFM** and wide FM as `fm`, and **RTTYR** as `rtty`. A client that writes these replies back selects AM, FM or normal RTTY. To keep the data setting or RTTY direction, select the exact mode in AetherSDR and turn off automatic mode writes in the client.
 - `tx_enable:<trx>,true;` means that receiver may request PTT. It is not the
   current TX-slice assignment: AetherSDR routes a PTT request when it arrives,
   and the radio still enforces its own frequency and safety interlocks.

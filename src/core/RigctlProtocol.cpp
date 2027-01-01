@@ -2,7 +2,9 @@
 #include "CwxLocalKeyer.h"
 #include <utility>
 #include "LogManager.h"
+#include "backends/RadioCapabilities.h"
 #include "models/HostCwTextKeyer.h"
+#include "models/ModeVocabulary.h"
 #include "models/PanadapterModel.h"
 #include "models/RadioModel.h"
 #include "models/ReceiveDspActionPolicy.h"
@@ -22,6 +24,41 @@
 namespace AetherSDR {
 
 namespace {
+
+static bool sliceOffersMode(const SliceModel* slice, const QString& mode)
+{
+    return slice->mode() == mode || slice->modeList().contains(mode, Qt::CaseInsensitive);
+}
+
+// An explicit AM or FM data selection has no equivalent on a receiver without
+// that mode. Reject it before changing the slice, its filter or split state.
+static bool packetModeUnavailable(const SliceModel* slice, const QString& token)
+{
+    const QString wire = token.toUpper();
+    return slice
+        && ((wire == QLatin1String("PKTAM") && !sliceOffersMode(slice, QStringLiteral("DAM")))
+            || (wire == QLatin1String("PKTFM") && !sliceOffersMode(slice, QStringLiteral("DFM"))));
+}
+
+// Keep the base vocabulary available before connection. Only advertise
+// additional native modes where the addressed receiver can select them.
+static QStringList hamlibModes(const SliceModel* slice, const RadioCapabilities* txCaps = nullptr)
+{
+    static const QStringList base{"USB", "LSB", "CW", "CWR", "AM", "AMS", "FM", "PKTUSB", "PKTLSB", "RTTY"};
+    if (!slice || (txCaps && !txCaps->canTransmit)) {
+        return base;
+    }
+    const auto available = [slice, txCaps](const QString& mode) {
+        return sliceOffersMode(slice, mode) && (!txCaps || !modeIsReceiveOnly(*txCaps, mode));
+    };
+    QStringList modes = base;
+    if (available(QStringLiteral("WFM")) || available(QStringLiteral("WBFM"))) {
+        modes.append(QStringLiteral("WFM"));
+    }
+    if (available(QStringLiteral("RTTYR"))) { modes.append(QStringLiteral("RTTYR")); }
+    if (available(QStringLiteral("DAM"))) { modes.append(QStringLiteral("PKTAM")); }
+    return modes;
+}
 
 static bool isVfoName(const QString& s)
 {
@@ -356,28 +393,29 @@ QString RigctlProtocol::smartsdrToHamlib(const QString& mode)
 {
     // Mapping verified against SmartSDR v4.1.5 / fw v1.4.0.0 mode list.
     // FlexRadio has a single CW slice mode ("CW"); CW sideband is a global radio
-    // preference, not a per-slice mode — there is no "CWL"/"CWR" slice mode. The
-    // defensive CWL entry therefore reports plain CW rather than inventing CWR.
+    // preference there. A radio with a separate CWL mode reports it as CWR,
+    // Hamlib's name for reverse CW.
     static const QMap<QString, QString> map = {
         {"USB",  "USB"},   {"LSB",  "LSB"},
-        {"CW",   "CW"},   {"CWL",  "CW"},
-        {"AM",   "AM"},   {"SAM",  "AMS"},
-        {"FM",   "FM"},   {"NFM",  "FM"},
+        {"CW",   "CW"},   {"CWL",  "CWR"},
+        {"AM",   "AM"},   {"SAM",  "AMS"},  {"DAM",  "PKTAM"},
+        {"FM",   "FM"},   {"NFM",  "FM"},   {"WFM",  "WFM"},  {"WBFM", "WFM"},
         {"DFM",  "FM"},   {"FDM",  "FM"},
         {"DIGU", "PKTUSB"}, {"DIGL", "PKTLSB"},
         {"FDV",  "PKTUSB"}, {"FDVU", "PKTUSB"}, {"FDVL", "PKTLSB"},
         {"RAD2", "PKTUSB"},
-        {"RTTY", "RTTY"},
+        {"RTTY", "RTTY"}, {"RTTYR", "RTTYR"},
     };
     return map.value(mode.toUpper(), "USB");
 }
 
 std::pair<int, int> RigctlProtocol::passbandEdges(const QString& m, int passband,
-                                                  int rttyShift)
+                                                  int rttyShift, std::optional<int> rttyCarrierLowCutHz)
 {
     if (m == "CW" || m == "CWL"
-        || m == "AM" || m == "SAM" || m == "DSB"
-        || m == "FM" || m == "NFM" || m == "DFM") {
+        || m == "AM" || m == "SAM" || m == "DAM" || m == "DSB"
+        || m == "FM" || m == "NFM" || m == "DFM"
+        || m == "WFM" || m == "WBFM") {
         // Symmetric around 0 — CW BFO offset and AM/FM carrier are at audio DC.
         return {-passband / 2, passband / 2};
     }
@@ -396,36 +434,49 @@ std::pair<int, int> RigctlProtocol::passbandEdges(const QString& m, int passband
         const int low = std::max(0, 1500 - width / 2);
         return {low, low + width};
     }
-    if (m == "RTTY") {
-        // Mark at 0, space at -shift: centre on the midpoint, as the GUI
-        // presets do (ModeFilterPresets.cpp), so both tones are inside.
-        const int mid = -rttyShift / 2;
-        return {mid - passband / 2, mid + passband / 2};
+    if (isRttyMode(m)) {
+        return rttyPassbandEdges(m, passband, rttyShift, rttyCarrierLowCutHz);
     }
     // USB, DIGU, FDV, FDVU, etc. — high-side from 95 Hz
     return {95, passband};
 }
 
-QString RigctlProtocol::hamlibToSmartSDR(const QString& mode, const QString& current)
+QString RigctlProtocol::hamlibToSmartSDR(const QString& token, const QString& current,
+                                         const QStringList& advertised)
 {
-    // FreeDV and RAD2 share packet-mode tokens. An echo must keep the waveform.
-    if ((current.startsWith(QLatin1String("FDV")) || current == QLatin1String("RAD2"))
-        && smartsdrToHamlib(current) == mode) {
+    const QString wire = token.toUpper();
+    // Several modes share a Hamlib spelling (FreeDV, FM data, narrow FM).
+    // USB is also the fallback for unknown modes, so never infer an alias from it.
+    if (wire != QLatin1String("USB") && smartsdrToHamlib(current) == wire) {
         return current;
     }
-    // Hamlib CWR (CW-reverse) maps to Flex "CW": Flex has no per-slice CW-reverse
-    // mode (sideband is global), so CWR→CW is lossy on read-back but valid — far
-    // better than mapping to the non-existent "CWL", which the radio silently
-    // coerced (e.g. to PKTUSB). RTTYR→RTTY and WFM→FM are likewise valid Flex modes.
+    if (wire == QLatin1String("CWR") && advertised.contains("CWL", Qt::CaseInsensitive)) {
+        return QStringLiteral("CWL");
+    }
+    if (wire == QLatin1String("RTTYR") || wire == QLatin1String("WFM")) {
+        if (advertised.contains(wire, Qt::CaseInsensitive)) { return wire; }
+        if (wire == QLatin1String("WFM") && advertised.contains("WBFM", Qt::CaseInsensitive)) {
+            return QStringLiteral("WBFM");
+        }
+    }
+    // Receivers with only one CW, RTTY or FM spelling keep their existing aliases.
     static const QMap<QString, QString> map = {
         {"USB",    "USB"},   {"LSB",    "LSB"},
         {"CW",     "CW"},   {"CWR",    "CW"},
-        {"AM",     "AM"},   {"AMS",    "SAM"},
+        {"AM",     "AM"},   {"AMS",    "SAM"},  {"PKTAM", "DAM"},
         {"FM",     "FM"},   {"WFM",    "FM"},
-        {"PKTUSB", "DIGU"}, {"PKTLSB", "DIGL"},
+        {"PKTUSB", "DIGU"}, {"PKTLSB", "DIGL"}, {"PKTFM", "DFM"},
         {"RTTY",   "RTTY"}, {"RTTYR",  "RTTY"},
     };
-    return map.value(mode.toUpper(), "USB");
+    return map.value(wire, "USB");
+}
+
+QStringList RigctlProtocol::transmitModes() const
+{
+    const SliceModel* slice = clientSplitActive() ? currentTxSlice() : currentSlice();
+    if (!slice) { return hamlibModes(nullptr); }
+    const RadioCapabilities caps = m_model->backendCapabilities();
+    return hamlibModes(slice, &caps);
 }
 
 // Hamlib mode flag values (from hamlib/rig.h RIG_MODE_*)
@@ -438,7 +489,7 @@ int RigctlProtocol::hamlibModeFlag(const QString& mode)
         {"WFM",    0x40},   {"CWR",    0x80},
         {"RTTYR",  0x100},  {"AMS",    0x200},
         {"PKTLSB", 0x400},  {"PKTUSB", 0x800},
-        {"PKTFM",  0x1000},
+        {"PKTFM",  0x1000}, {"PKTAM",  0x400000},
     };
     return map.value(mode, 0x4);
 }
@@ -703,11 +754,13 @@ QString RigctlProtocol::processCommand(const QString& cmd)
             return vfoList + '\n';
         }
         if (name == "get_modes") {
-            static const QString kModes =
-                QStringLiteral("USB LSB CW CWR AM AMS FM PKTUSB PKTLSB RTTY");
-            if (m_extended)
-                return QStringLiteral("get_modes:\nModes: %1\n").arg(kModes) + rprt(0);
-            return kModes + "\n";
+            QStringList modes = hamlibModes(currentSlice());
+            modes.append(transmitModes());
+            modes.removeDuplicates();
+            if (m_extended) {
+                return QStringLiteral("get_modes:\nModes: %1\n").arg(modes.join(' ')) + rprt(0);
+            }
+            return modes.join(' ') + '\n';
         }
 
         // FM / repeater commands
@@ -955,29 +1008,29 @@ QString RigctlProtocol::cmdSetMode(const QString& args)
     QString hamlibMode = parts[0].toUpper();
 
     if (hamlibMode == "?") {
-        static const QString kModes =
-            QStringLiteral("USB LSB CW CWR AM AMS FM PKTUSB PKTLSB RTTY");
-        if (m_extended)
-            return QStringLiteral("set_mode:\nModes: %1\nPassbands: 0\n").arg(kModes) + rprt(0);
+        const QString modes = (wantsTxVfo ? transmitModes() : hamlibModes(slice)).join(' ');
+        if (m_extended) {
+            return QStringLiteral("set_mode:\nModes: %1\nPassbands: 0\n").arg(modes) + rprt(0);
+        }
         // Hamlib's rigctld ends the bare mode list with RPRT 0 too. Clients
         // that read the list until RPRT (WaveLogGate's QSY path) otherwise
         // wait out their own timeout on every call.
-        return kModes + "\n" + rprt(0);
+        return modes + "\n" + rprt(0);
     }
 
     // VFOB/SUB addresses the split TX slice (see cmdSetFreq) — enable split on
     // demand and route to the split-mode path. WSJT-X sets the TX mode via
     // "set_mode VFOB <mode>" without a preceding set_split_vfo.
     if (wantsTxVfo) {
+        const SliceModel* target = currentTxSlice();
+        if (packetModeUnavailable(target ? target : currentSlice(), hamlibMode)) { return rprt(-8); }
         ensureSplitTxSlice();
         return cmdSetSplitMode(parts.join(' '));
     }
-    if (!slice) return rprt(-8);
+    if (!slice || packetModeUnavailable(slice, hamlibMode)) { return rprt(-8); }
 
-    const QString sdrMode = hamlibToSmartSDR(hamlibMode, slice->mode());
-
-    QMetaObject::invokeMethod(slice, [slice, sdrMode]() {
-        slice->setMode(sdrMode);
+    QMetaObject::invokeMethod(slice, [slice, hamlibMode]() {
+        slice->setMode(hamlibToSmartSDR(hamlibMode, slice->mode(), slice->modeList()));
     }, Qt::QueuedConnection);
 
     // Set passband if provided and > 0. Hamlib's passband is the filter
@@ -990,7 +1043,7 @@ QString RigctlProtocol::cmdSetMode(const QString& args)
         if (ok && passband > 0) {
             QMetaObject::invokeMethod(slice, [slice, passband]() {
                 const auto [lo, hi] = passbandEdges(slice->mode(), passband,
-                                                    slice->rttyShift());
+                                                    slice->rttyShift(), slice->rttyCarrierLowCutHz());
                 slice->setFilterWidth(lo, hi);
             }, Qt::QueuedConnection);
         }
@@ -1179,7 +1232,9 @@ void RigctlProtocol::tryPromoteTxSlice()
                 target = model->resolveCreatedSlice(pending->created);
                 if (target && mhz > 0.0) { model->tuneSliceForCat(target, mhz); }
                 target = model->resolveCreatedSlice(pending->created);
-                if (target && !mode.isEmpty()) { target->setMode(mode); }
+                if (target && !mode.isEmpty() && !packetModeUnavailable(target, mode)) {
+                    target->setMode(hamlibToSmartSDR(mode, target->mode(), target->modeList()));
+                }
             }, Qt::QueuedConnection);
             return;
         }
@@ -1438,14 +1493,15 @@ QString RigctlProtocol::cmdSetSplitMode(const QString& args)
     QStringList parts = args.split(' ', Qt::SkipEmptyParts);
     dropVfoPrefix(parts);   // "set_split_mode VFOB <mode>" in chk_vfo=1 mode
     if (parts.isEmpty()) return rprt(-1);
-    // Canonical reverse table (same as cmdSetMode); the inline subset passed
-    // CWR/RTTYR/WFM through unmapped, sending the radio an invalid mode (#7).
-    const QString mode = hamlibToSmartSDR(parts[0]);
+    const QString mode = parts.first();
+    const SliceModel* target = currentTxSlice();
+    if (packetModeUnavailable(target ? target : currentSlice(), mode)) { return rprt(-8); }
     return applySplitParam(
         [this, mode]{ m_pendingSplitMode = mode; },
         [mode](SliceModel* tx) {
-            QMetaObject::invokeMethod(tx, [tx, mode]{ tx->setMode(mode); },
-                                      Qt::QueuedConnection);
+            QMetaObject::invokeMethod(tx, [tx, mode] {
+                tx->setMode(hamlibToSmartSDR(mode, tx->mode(), tx->modeList()));
+            }, Qt::QueuedConnection);
         });
 }
 
@@ -1806,10 +1862,14 @@ QString RigctlProtocol::cmdDumpState()
 {
     // Mimic rigctld --model=2 (NET rigctl) output.
     // WSJT-X and fldigi parse this to discover rig capabilities.
-    // Frequency range and mode set match FLEX-8600 fw v1.4.0.0 (30 kHz – 54 MHz).
-    // Mode flags: AM=0x1, CW=0x2, USB=0x4, LSB=0x8, RTTY=0x10, FM=0x20,
-    //             CWR=0x80, AMS=0x200, PKTLSB=0x400, PKTUSB=0x800
-    // Combined: 0x4|0x8|0x2|0x80|0x1|0x20|0x10|0x200|0x800|0x400 = 0xEBF
+    // The frequency range follows FLEX-8600 fw v1.4.0.0 (30 kHz – 54 MHz).
+    const auto modeMask = [](const QStringList& modes) {
+        int mask = 0;
+        for (const QString& mode : modes) { mask |= hamlibModeFlag(mode); }
+        return mask;
+    };
+    const int rx = modeMask(hamlibModes(currentSlice()));
+    const int tx = modeMask(transmitModes());
 
     // Protocol v1 dump_state matching Hamlib 4.6.5 netrigctl_open().
     // Every field must be present or WSJT-X times out waiting for data.
@@ -1818,16 +1878,15 @@ QString RigctlProtocol::cmdDumpState()
     dump += "2\n";                       // rig model = NET rigctl
     dump += "0\n";                       // ITU region
     // RX range
-    dump += "30000.000000 54000000.000000 0xebf -1 -1 0x40000003 0x3\n";
+    dump += QStringLiteral("30000.000000 54000000.000000 0x%1 -1 -1 0x40000003 0x3\n").arg(rx, 0, 16);
     dump += "0 0 0 0 0 0 0\n";          // end RX range
     // TX range
-    dump += "30000.000000 54000000.000000 0xebf 1 100000 0x40000003 0x3\n";
+    dump += QStringLiteral("30000.000000 54000000.000000 0x%1 1 100000 0x40000003 0x3\n").arg(tx, 0, 16);
     dump += "0 0 0 0 0 0 0\n";          // end TX range
     // Tuning steps
-    dump += "0xebf 1\n";
-    dump += "0xebf 10\n";
-    dump += "0xebf 100\n";
-    dump += "0xebf 1000\n";
+    for (const int step : {1, 10, 100, 1000}) {
+        dump += QStringLiteral("0x%1 %2\n").arg(rx | tx, 0, 16).arg(step);
+    }
     dump += "0 0\n";                     // end tuning steps
     // Filters
     dump += "0x2 500\n";

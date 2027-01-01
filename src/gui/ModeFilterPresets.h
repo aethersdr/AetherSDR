@@ -2,6 +2,7 @@
 
 #include <QString>
 #include <QVector>
+#include <optional>
 
 namespace AetherSDR { struct ReceiveFilterControl; struct SquelchLevelScale; }
 
@@ -10,7 +11,7 @@ namespace AetherSDR::ModeFilters {
 // Per-mode filter ladders and the width → passband-edges rule, shared by the
 // VFO filter grid and AetherRX's width row. The rule differs per mode (SSB pins
 // the low cut, CW centres on the carrier, DIGU/DIGL on a stored offset, RTTY
-// straddles mark and space); each clause matches a specific radio behaviour.
+// follows the receiver's mark or carrier reference).
 
 // What the slice contributes to the edge calculation. Everything else the rule
 // needs is the mode and the width.
@@ -18,6 +19,7 @@ struct SliceContext {
     int diguOffset = 1500;
     int diglOffset = 1500;
     int rttyShift = 170;
+    std::optional<int> rttyCarrierLowCutHz = std::nullopt;
 };
 
 struct Edges {
@@ -42,6 +44,8 @@ bool isFmMode(const QString& mode);
 
 // The passband a labelled width means in this mode.
 Edges edgesForWidth(const QString& mode, int widthHz, const SliceContext& ctx);
+// Convert a positive RX EQ audio range to signed slice offsets.
+Edges edgesForAudioCutoffs(const QString& mode, int low, int high, bool rttyMarkRelative);
 bool acceptsFmEdges(const QString& mode, const ReceiveFilterControl* control, Edges edges);
 
 // Whether an FM-family passband is operator-adjustable: a declared row for the

@@ -33,6 +33,7 @@
 #include "core/backends/flex/FlexReceiveData.h"
 #include "core/SpeakerFrameQueue.h"
 #include "core/backends/MemoryWireCodec.h"
+#include "core/backends/StreamStatusDelta.h"
 #include "core/backends/flex/FlexKvCarry.h"
 #include "models/ModelCapabilities.h"
 
@@ -115,7 +116,14 @@ FlexBackend::FlexBackend(QObject* parent)
             this, &FlexBackend::tuneOutputAvailabilityChanged);
     connect(&m_statusIngress, &FlexStatusIngress::fileUpdateReported, this, &FlexBackend::fileUpdateReported);
     connect(&m_statusIngress, &FlexStatusIngress::txBandChanged, this, &FlexBackend::txBandChanged);
-    connect(&m_statusIngress, &FlexStatusIngress::streamStatusObserved, this, &FlexBackend::streamStatusObserved);
+    connect(&m_statusIngress, &FlexStatusIngress::streamStatusObserved, this,
+            [this](const StreamStatusDelta& delta) {
+        // A listener can start a replacement with the same ID during delivery.
+        if (delta.object == StreamStatusDelta::Object::Stream && delta.streamId != 0 && delta.removed) {
+            m_panStream->restartStreamSequence(delta.streamId);
+        }
+        emit streamStatusObserved(delta);
+    });
     connect(&m_statusIngress, &FlexStatusIngress::spotStatusObserved, this, &FlexBackend::spotStatusObserved);
     connect(&m_statusIngress, &FlexStatusIngress::cwxStatusObserved, this, &FlexBackend::cwxStatusObserved);
     connect(&m_statusIngress, &FlexStatusIngress::graphicEqStatusObserved, this, &FlexBackend::graphicEqStatusObserved);

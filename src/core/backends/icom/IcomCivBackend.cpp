@@ -23,6 +23,7 @@
 #include <functional>
 #include <limits>
 #include <memory>
+#include <numeric>
 #include <optional>
 #include <utility>
 #include <span>
@@ -629,6 +630,7 @@ RadioCapabilities IcomCivBackend::capabilities() const
     if (m_model->hasScope || m_model->isKnown()) {
         const auto makeControl = [](const std::string& mode, int slot, int width) {
             RxFilterControl control;
+            control.rttyCarrierLowCutHz = kDataPassbandLowCutHz;
             const auto limits = filterWidthLimitsFor(mode);
             control.minimumWidthHz = limits.minHz;
             control.maximumWidthHz = limits.maxHz;
@@ -643,6 +645,7 @@ RadioCapabilities IcomCivBackend::capabilities() const
             for (int receiver = 0; receiver < 2; ++receiver) {
                 const ReceiverState& state = m_receivers[receiver];
                 RxFilterControl control;
+                control.rttyCarrierLowCutHz = kDataPassbandLowCutHz;
                 if (state.modeKnown) {
                     control = makeControl(filterMode(state.mode, state.data != 0), state.filter, state.widthHz);
                     for (RxFilterPreset& preset : control.presets) {
@@ -6455,6 +6458,7 @@ void IcomCivBackend::setSliceMode(int receiver, const QString& mode)
     // Track pending mode intent without mutating confirmed m_mode or publishing
     // optimistically; sendUserCommand's confirmation read updates radio truth.
     m_pendingMode = *civ;
+    m_pendingModeData = data;
     const std::uint8_t addr = m_session ? m_session->civAddress() : 0xA4;
     if (profileFor(*m_model).supports(IcomFeature::VfoMode)) {
         sendUserCommand(cmdSetVfoMode(addr, *civ, data, m_filter));
@@ -6485,9 +6489,13 @@ void IcomCivBackend::setSliceFilter(int receiver, int lowHz, int highHz)
         return;
     }
     const std::uint8_t addr = m_session ? m_session->civAddress() : 0xA4;
+    // A width sent right after a mode is for that mode, confirmed or not.
+    const CivMode targetMode = m_pendingMode.value_or(m_mode);
+    const bool targetData = m_pendingMode ? m_pendingModeData : m_dataMode;
     const std::string ladder = dual ? filterMode(m_receivers[receiver].mode, m_receivers[receiver].data != 0)
-                                    : currentLadderMode().toStdString();
-    const int width = std::abs(highHz - lowHz);
+                                    : filterMode(targetMode, targetData);
+    const int width = static_cast<int>(std::min<qint64>(std::abs(qint64(highHz) - lowHz),
+                                                        std::numeric_limits<int>::max()));
 
     const FilterWidthLimits limits = filterWidthLimitsFor(ladder);
 
@@ -6503,8 +6511,10 @@ void IcomCivBackend::setSliceFilter(int receiver, int lowHz, int highHz)
     if (!appliedWidth)
         return;
 
-    const int requestedCentre = (lowHz + highHz) / 2;
-    const int shift = requestedCentre - passbandCentreHz(ladder, *appliedWidth);
+    const int requestedCentre = std::midpoint(lowHz, highHz);
+    // The RTTY centre follows the width. Quantizing the width must preserve
+    // the requested offset from that centre, including a neutral Twin PBT.
+    const int shift = requestedCentre - passbandCentreHz(ladder, width);
     const int pbtCode = pbtCodeForShiftHz(shift, *appliedWidth);
 
     const auto send = [&](const std::vector<std::uint8_t>& command) {
@@ -6516,8 +6526,8 @@ void IcomCivBackend::setSliceFilter(int receiver, int lowHz, int highHz)
     if (dual) { return; }
 
     m_ifWidthHz = *appliedWidth;
-    m_ifWidthMode = m_mode;
-    m_ifWidthData = m_dataMode;
+    m_ifWidthMode = targetMode;
+    m_ifWidthData = targetData;
     m_ifWidthSlot = m_filter;
     m_pbtInner = pbtCode;
     m_pbtOuter = pbtCode;
@@ -7603,7 +7613,7 @@ bool IcomCivBackend::applyMemoryRecallDetails(const MemoryRecallDetails& details
         if (!details.mode.isEmpty()) {
             bool data = false;
             mode = modeFromNeutral(details.mode.toStdString(), data);
-            // Native RTTY and reverse RTTY are published as DIGL/DIGU
+            // Legacy memories encode native RTTY and RTTY-R as DIGL/DIGU
             // with DATA off. Keep those distinct from LSB-D and USB-D.
             if (data && details.dataMode == 0) {
                 if (mode == CivMode::Lsb) { mode = CivMode::Rtty; }

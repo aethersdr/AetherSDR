@@ -1,8 +1,10 @@
 #include "SliceModel.h"
+#include "models/ModeVocabulary.h"
 #include <QScopeGuard>
 #include "core/DigitalVoiceModeRegistry.h"
 #include "core/DtcsCodes.h"
 #include "core/KiwiSdrProtocol.h"
+#include "core/backends/RadioCapabilities.h"
 #include <QDebug>
 #include <QThread>
 #include <QPointer>
@@ -83,9 +85,7 @@ bool SliceModel::filterPolarityLsbFamily(const QString& mode)
 // problem.
 bool SliceModel::filterCarrierStraddlingFamily(const QString& mode)
 {
-    return mode == "AM" || mode == "SAM" || mode == "DSB" || mode == "DRM"
-        || mode == "FM" || mode == "NFM" || mode == "FMN"
-        || mode == "WFM" || mode == "WBFM";
+    return isCarrierStraddlingMode(mode);
 }
 
 bool SliceModel::normalizeFilterPolarity()
@@ -320,18 +320,26 @@ void SliceModel::setFilterWidth(int low, int high)
 // send no command (cf. setQsk). The engine drives the actual passband via
 // applyAdaptiveFilter(); the filter edges themselves remain radio-authoritative.
 
-void SliceModel::setAdaptiveFilterAvailable(bool available)
+void SliceModel::setRxFilterControl(const RxFilterControl& control)
 {
-    if (m_adaptiveFilterAvailable == available) {
+    const bool passbandChanged = m_rttyCarrierLowCutHz != control.rttyCarrierLowCutHz;
+    const bool available = control.presets.isEmpty();
+    if (!passbandChanged && m_adaptiveFilterAvailable == available) {
         return;
     }
-    m_adaptiveFilterAvailable = available;
+    m_rttyCarrierLowCutHz = control.rttyCarrierLowCutHz;
     const QPointer<SliceModel> alive(this);
-    if (!available) {
-        setAdaptiveFilterEnabled(false);
-    }
-    if (alive) {
+    if (m_adaptiveFilterAvailable != available) {
+        m_adaptiveFilterAvailable = available;
+        if (!available) {
+            setAdaptiveFilterEnabled(false);
+            if (!alive) { return; }
+        }
         emit adaptiveFilterAvailabilityChanged();
+    }
+    // A capability change does not confirm a mode, filter or tone value.
+    if (alive && passbandChanged && m_rttyCarrierLowCutHz == control.rttyCarrierLowCutHz) {
+        emit rttyPassbandChanged();
     }
 }
 
@@ -2774,6 +2782,7 @@ void SliceModel::invalidateFrequencyObservation()
     m_hardwareDataMode.reset();
     m_receiveReportCounts.lowReportedForMode = false;
     m_receiveReportCounts.highReportedForMode = false;
+    m_rttyCarrierLowCutHz.reset();
     m_receiveReportCounts.squelchOnForMode.reset();
     m_dspParameters.clear();
     m_dspParameterRevisions.clear();

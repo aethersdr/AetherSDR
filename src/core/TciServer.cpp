@@ -24,6 +24,7 @@
 #include "models/PanadapterModel.h"
 #include "models/DaxIqModel.h"
 #include "models/MeterModel.h"
+#include "models/ModeVocabulary.h"
 #include "models/TransmitModel.h"
 #include "models/SpotModel.h"
 
@@ -3100,7 +3101,7 @@ bool TciServer::trxWantsAudio(TciClient* client, const TciProtocol::TrxRequest& 
     // audio, so its trx is a plain key. A trx that names its own audio as the
     // source is refused instead (see handleTrxRequest()).
     return mode == QStringLiteral("DIGU") || mode == QStringLiteral("DIGL")
-        || mode == QStringLiteral("RTTY") || mode == QStringLiteral("FDV")
+        || isRttyMode(mode) || mode == QStringLiteral("DAM") || mode == QStringLiteral("FDV")
         || mode == QStringLiteral("FDVU") || mode == QStringLiteral("FDVL");
 }
 

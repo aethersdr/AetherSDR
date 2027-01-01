@@ -16,12 +16,12 @@ An ordinary compressor follows your loudness, but it hears the voice as one lump
 
 ## Use it
 
-<picture><source srcset="/img/aethertx/multiband-amount.png" media="(prefers-reduced-motion: reduce)" /><img src="/img/aethertx/multiband-amount.webp" width="720" alt="The pointer opens Multiband and ticks it. Four columns show the parts of the voice in cyan, with gold coming down from the top where a part is held back. Then the pointer drags the Amount knob from 50 to 70 percent." /></picture>
+<picture><source srcset="/img/aethertx/multiband-amount.png" media="(prefers-reduced-motion: reduce)" /><img src="/img/aethertx/multiband-amount.webp" width="720" alt="The pointer opens Multiband and ticks it. Four columns show the parts of the voice in blue, with gold coming down from the top where a part is held back. Then the pointer drags the Amount knob from 50 to 70 percent." /></picture>
 
 *Tick it, and turn one knob: Amount.*
 
 1. Tick **Multiband** and talk.
-2. Watch the picture. **Cyan** is how strong that part of your voice is. **Gold** is how far it is being held back. The dashed line is where holding back begins.
+2. Watch the picture. **Blue** is how strong that part of your voice is. **Gold** is how far it is being held back. The dashed line is where holding back begins.
 3. Turn **Amount**. At 0 % nothing changes, 50 % is gentle, and at 100 % the bands work at their full settings.
 
 For most people that is all. The starting values are made for ordinary speech, and they keep your loudness about the same.

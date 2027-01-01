@@ -14,6 +14,14 @@
 namespace AetherSDR::hl2 {
 
 inline constexpr std::uint16_t kMetisPort = 1024;
+
+// The UDP port a connect request names, or the radio's own when it names none.
+// A relay (hl2_relay) or a port forward listens elsewhere; every packet of the
+// session, discovery included, goes to the same port.
+constexpr std::uint16_t metisPortOrDefault(std::uint16_t requested) noexcept
+{
+    return requested != 0 ? requested : kMetisPort;
+}
 inline constexpr int kFullScale = (1 << 23) - 1;
 
 inline constexpr double kHl2CarrierAmplitude = 1.0;

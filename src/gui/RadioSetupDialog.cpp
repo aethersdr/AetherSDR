@@ -137,6 +137,7 @@
 #include <functional>
 #include <memory>
 #include <optional>
+#include <tuple>
 #include <utility>
 #include "core/ThemeManager.h"
 #include "RadioSetupDialogCommon.h"
@@ -3136,20 +3137,49 @@ QWidget* RadioSetupDialog::buildTxTab()
         auto* rcaLbl = new QLabel("RCA:");
         applyLabelStyle(rcaLbl);
         grid->addWidget(rcaLbl, 0, 0);
-        auto* rcaCmb = new QComboBox;
+        auto* rcaCmb = new GuardedComboBox;  // scroll-wrapped page; a change writes a TX interlock
         rcaCmb->addItems({"Active Low", "Active High"});
-        rcaCmb->setCurrentIndex(tx.rcaTxReqPolarity());
+        rcaCmb->setAccessibleName(tr("RCA TX REQ polarity"));
         AetherSDR::applyComboStyle(rcaCmb);
         grid->addWidget(rcaCmb, 0, 1);
 
         auto* accLbl = new QLabel("Accessory:");
         applyLabelStyle(accLbl);
         grid->addWidget(accLbl, 0, 2);
-        auto* accCmb = new QComboBox;
+        auto* accCmb = new GuardedComboBox;  // scroll-wrapped page; a change writes a TX interlock
         accCmb->addItems({"Active Low", "Active High"});
-        accCmb->setCurrentIndex(tx.accTxReqPolarity());
+        accCmb->setAccessibleName(tr("Accessory TX REQ polarity"));
         AetherSDR::applyComboStyle(accCmb);
         grid->addWidget(accCmb, 0, 3);
+
+        // The combos show the model's value. A choice is only a request: the
+        // model moves when the radio reports or accepts it, else they revert.
+        const auto syncPolarity = [this, rcaCmb, accCmb]() {
+            const auto control = m_model->backendCapabilities().radioSetupControl;
+            const std::array combos{
+                std::tuple{rcaCmb, SetupField::RcaTxReqPolarity, m_model->transmitModel().rcaTxReqPolarity()},
+                std::tuple{accCmb, SetupField::AccTxReqPolarity, m_model->transmitModel().accTxReqPolarity()}};
+            for (const auto& [combo, field, polarity] : combos) {
+                const bool available = control && control->supports(field);
+                combo->setCurrentIndex(polarity);
+                combo->setEnabled(available);
+                const QString why = available ? QString()
+                    : tr("Unavailable: this radio does not accept TX REQ polarity from here.");
+                combo->setToolTip(why);
+                combo->setAccessibleDescription(why);
+            }
+        };
+        syncPolarity();
+        for (const auto& [combo, field] : {std::pair{rcaCmb, SetupField::RcaTxReqPolarity},
+                                           std::pair{accCmb, SetupField::AccTxReqPolarity}}) {
+            connect(combo, &QComboBox::activated, this, [this, combo, field, syncPolarity](int index) {
+                m_model->requestRadioSetup({field, index == 1}, combo,
+                    [syncPolarity](const RadioSetupReply&) { syncPolarity(); });
+            });
+        }
+        connect(&tx, &TransmitModel::txReqPolarityChanged, group, syncPolarity);
+        connect(m_model, &RadioModel::connectionStateChanged, group, syncPolarity);
+        connect(m_model, &RadioModel::backendRebuilt, group, syncPolarity);
 
         // PTT Mic Override (SmartSDR v4.3, SMART-9340): from 4.3 a hardware
         // PTT transmits the selected TX source, DAX and remote audio included;

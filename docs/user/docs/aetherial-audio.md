@@ -46,12 +46,13 @@ compact view of both chains (see [Using the docked applet](#using-the-docked-app
 >   sounds as before; an old profile does the same when you load it. The ratio
 >   and makeup it had saved are written to the log.
 
-<img src="/img/screens/aethertx.png" width="720" alt="AetherTX window. The left column lists the transmit chain: Tube, EQ, Multiband, CFC, Compressor, Exciter, Reverb, AetherVoice (selected and switched on) and Final Output, with the MIC and TX lamps, REC, PLAY, ON AIR, a settings gear and BYPASS below. The right side shows AetherVoice: the Contest, DX and Rag Chew switch above a dial from Natural to Pile-up, set to 75 percent." />
+<img src="/img/screens/aethertx.png" width="720" alt="AetherTX window. The left column lists the transmit chain: Tube, EQ, Multiband, CFC, Compressor, Exciter, Reverb, AetherVoice (selected and switched on), Final Output and Linearity, with the MIC and TX lamps, REC, PLAY, ON AIR, a settings gear and BYPASS below. The right side shows AetherVoice: the Contest, DX and Rag Chew switch above a dial from Natural to Pile-up, set to 75 percent." />
 
 *The AetherTX window: the transmit processing chain on the left, the selected stage's controls on the right.*
 
 New to AetherTX? The [AetherTX Guide](./aethertx-guide.md) explains each stage in
 plain words, with moving pictures. This page is the reference.
+Colors named here are those of the AetherSDR 2027 theme.
 
 ## Requirements
 
@@ -299,7 +300,7 @@ them with **Settings → Settings Browser...** (see [Settings and Backups](./set
 The **Aetherial Audio** applet in the applet panel (button **VUDU**) is the
 compact companion to the two windows:
 
-<img src="/img/screens/txdsp-docked-applet.png" width="248" alt="Aetherial Audio applet. The top row has TX (selected), RX, a record button, a play button and BYPASS. Below, the transmit chain is drawn as connected boxes: an unlabeled green input stage, GATE, EQ, DESS, COMP, TUBE, EVO, VERB and TX, with the hint Click to bypass, Double click to edit, Drag to reorder. Under the strip is the Aetherial TX Gate tile with its transfer curve and knobs for Thresh, Ratio, Return, Release and Floor." />
+<img src="/img/screens/txdsp-docked-applet.png" width="248" alt="Aetherial Audio applet. The top row has TX (selected), RX, a record button, a play button and BYPASS. Below, the transmit chain is drawn as connected boxes: an unlabeled green input stage, TUBE, EQ, MB, CFC, COMP, EVO, VERB, VOICE and TX, with the hint Click to bypass, Double click to edit, Drag to reorder. Under the strip is the Aetherial Mic-PreAmp tile with its curve and knobs for Drive, Tone, Bias, Output and Mix." />
 
 *The docked Aetherial Audio applet (button VUDU) on the TX side: the chain strip, with the first stage tile below it.*
 
@@ -417,7 +418,7 @@ make you easier to copy in noise: tests of multiband compression on speech found
 no reliable gain. If you use [AetherVoice](#aethervoice-aethertx), which is built
 for copy, keep Multiband gentle or off.
 
-The picture shows your voice in its four parts, low to high. Cyan is how strong
+The picture shows your voice in its four parts, low to high. Blue is how strong
 that part is right now. When it rises past the dashed **threshold** line, the
 band holds it back: gold comes down from the top, and the number says by how many
 dB. Drag a line between two parts to move the crossover, or click its frequency
@@ -484,17 +485,17 @@ runs, never both (see [who runs each function](./hermes-lite-2.md)).
 The upper picture shows the result, low pitches left and high ones right, from
 20 Hz to 20 kHz as on the EQ page:
 
-- **Cyan** is your voice going in, **mint** what comes out, on the same scale.
+- **Blue** is your voice going in, **light blue** what comes out, on the same scale.
 - The **dashed line** is where holding back starts. What rises over it is held
-  back, in **gold**. Under it your voice is only moved up or down, so mint runs
-  beside cyan.
+  back, in **gold**. Under it your voice is only moved up or down, so light blue runs
+  beside blue.
 - The line on top says the same in numbers: the most being held back right now at
   any pitch, and how far quiet sound between 300 Hz and 3 kHz is moved. With the
   starting settings and a voice that peaks around −9 dB, expect 0 to 4 dB held back.
 
 The two curves below set that. White is **compression** (filled points, 0 to
 20 dB): the higher it is at a pitch, the lower the dashed line above, and the more
-is held back there. **Pre-comp** brings the whole line down. Mint is **post-EQ**
+is held back there. **Pre-comp** brings the whole line down. Light blue is **post-EQ**
 (hollow points, −20 to +20 dB, gray and dashed while Post-EQ is off): it turns what
 comes out up or down at each pitch, and **Post** does so at every pitch.
 
@@ -678,9 +679,9 @@ received audio:
   glowing points on it are your voice's own samples. Tone is a filter, so it
   moves them off the line.
 - **Added harmonics:** what the curve adds to a tone at your voice's level, from the
-  2nd harmonic to the 8th. Even ones are mint, odd ones cyan.
-- **Voice in** and **Voice out:** the waveform going in, in cyan, and coming
-  out, in mint, before **Output**.
+  2nd harmonic to the 8th. Even ones are light blue, odd ones blue.
+- **Voice in** and **Voice out:** the waveform going in, in blue, and coming
+  out, in light blue, before **Output**.
 - **The number** is the drive in force. **Envelope** moves it with your voice.
   It moves it up to 20 dB, or to where **Drive** stands if that is higher.
 
@@ -849,7 +850,7 @@ the newest at the right:
 
 - **Ceiling** is the line no peak passes. Drag it, or the handle on the meter
   beside it, from −12 to 0 dB (default −0.5 dB).
-- **Voice out**, in mint, is what leaves for the radio. The closer it stands to
+- **Voice out**, in light blue, is what leaves for the radio. The closer it stands to
   the line, the more of the ceiling you use.
 - **Held back**, in gold above the line, is what came in too loud and was turned
   down. A little on the loudest words is normal; gold on every word means the

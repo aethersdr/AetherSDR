@@ -646,6 +646,7 @@ private:
     };
     std::deque<DualTransceiveSample> m_dualRecentTransceiveFreqs;
     std::optional<CivMode> m_pendingMode;
+    bool m_pendingModeData = false;
     int m_dualControlPollPhase = 0;
     int m_nrEnableSent = -1;
     int m_nbEnableSent = -1;
