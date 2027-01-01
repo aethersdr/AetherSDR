@@ -2946,7 +2946,9 @@ void ConnectionPanel::applySavedSourceSelection(const QString& ip, bool restoreF
     }
     if (restoreFamily && familyFromProfile(profile) == QLatin1String(kFamilyHl2)
         && m_manualHl2PortSpin) {
-        m_manualHl2PortSpin->setValue(hl2PortFromProfile(profile));
+        // The address alone was chosen, so it is the port last used there.
+        const QJsonObject last = loadRoutedProfiles().value(normalizeManualIp(trimmedIp)).toObject();
+        m_manualHl2PortSpin->setValue(hl2PortFromProfile(last.contains("hl2") ? last : profile));
     }
     if (restoreFamily && familyFromProfile(profile) == QLatin1String(kFamilyRtl)) {
         // The address alone was chosen, so it is the server last used there.
