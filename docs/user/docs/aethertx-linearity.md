@@ -44,13 +44,13 @@ Never connect a transmitter or an amplifier directly to a receive port. Read [Se
 
 ## Watch yourself talk
 
-<picture><source srcset="/img/aethertx/lin-live.png" media="(prefers-reduced-motion: reduce)" /><img src="/img/aethertx/lin-live.webp" width="720" alt="The picture shows a transmission. A mint block between two walls is the voice. White slopes outside the walls are the spill, with minus 41 dB on the left and minus 53 dB on the right. The power bar below reads 10 watts." /></picture>
+<picture><source srcset="/img/aethertx/lin-live.png" media="(prefers-reduced-motion: reduce)" /><img src="/img/aethertx/lin-live.webp" width="720" alt="The picture shows a transmission. A light blue block between two walls is the voice. White slopes outside the walls are the spill, with minus 42 dB on the left and minus 54 dB on the right. The power bar below reads 10 watts." /></picture>
 
-*Mint is you. White is what your neighbors hear of you. (Test signal.)*
+*Light blue is you. White is what your neighbors hear of you. (Test signal.)*
 
 Transmit and talk. This view never keys the radio by itself.
 
-- **Mint**, between the walls, is your signal.
+- **Light blue**, between the walls, is your signal.
 - **White**, outside them, is spill. The lower the better.
 - The two numbers at the top are the strongest spill on each side, compared with your signal. −50 is better than −40.
 - The **blue lines** are the ARRL limits for the two-tone test. Spill above them turns **red**. With a voice, take that as a hint.
@@ -95,13 +95,13 @@ The button keys the radio at once, for up to 10 seconds, at its **Tune** power. 
 
 :::
 
-<picture><source srcset="/img/aethertx/lin-twotone.png" media="(prefers-reduced-motion: reduce)" /><img src="/img/aethertx/lin-twotone.webp" width="720" alt="The pointer clicks Two-tone test. A large red Stop button appears and the time counts down. Two tall mint bars are the tones, with shorter white bars beside them for IMD3 at minus 41.5 and IMD5 at minus 73.6 dB. The pointer clicks Stop, and the line above reads Within the ARRL limits." /></picture>
+<picture><source srcset="/img/aethertx/lin-twotone.png" media="(prefers-reduced-motion: reduce)" /><img src="/img/aethertx/lin-twotone.webp" width="720" alt="The pointer clicks Two-tone test. A large red Stop button appears and the time counts down. Two tall light blue bars are the tones, with shorter white bars beside them for IMD3 at minus 41.5 and IMD5 at minus 73.6 dB. The pointer clicks Stop, and the line above reads Within the ARRL limits." /></picture>
 
 *One click starts it, Stop ends it. (Test signal; no radio was keyed.)*
 
 1. Connect a dummy load that can take the power, and set the radio's **Tune** power low.
 2. Click **Two-tone test**. Click **Stop** when you have seen enough.
-3. Read the verdict above the picture. The small cyan marks are the ARRL limits: −36, −42 and −48 dB for IMD3, IMD5 and IMD7.
+3. Read the verdict above the picture. The small blue marks are the ARRL limits: −36, −42 and −48 dB for IMD3, IMD5 and IMD7.
 
 The radio makes the tones itself. They don't pass through AetherTX, so this tests your station and not your audio settings.
 
