@@ -409,6 +409,10 @@ public:
     void setAetherAgcThresholdDb(double dbfs);  // Auto AGC lets go
     void setAetherAgcVolumeDb(double db);  // the slice volume the audio comes with
     void setAetherAgcAuto(bool on, std::optional<double> startDb = std::nullopt);
+    // Before or after the noise reduction, for each method; nothing: as we place it.
+    void setAetherAgcPlace(NrMethod method, std::optional<AetherAgcStage::Place> place);
+    AetherAgcStage::Place aetherAgcPlace(NrMethod method) const;
+    NrMethod nrMethodInUse() const;
     double aetherAgcThresholdDb() const;
     std::optional<double> aetherAgcAutoThresholdDb() const;
     bool readAetherAgc(AetherAgcLive& live) const { return m_aetherAgc.readLive(live); }

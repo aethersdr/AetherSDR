@@ -125,6 +125,19 @@ StripAgcPanel::StripAgcPanel(AudioEngine* audio, QWidget* parent)
         }
     });
     toolbar->addWidget(m_find);
+    m_beforeNr = new QPushButton(tr("Before NR"));
+    m_beforeNr->setObjectName(QStringLiteral("aetherAgcBeforeNr"));
+    m_beforeNr->setAccessibleName(tr("AetherAGC before the noise reduction"));
+    m_beforeNr->setCheckable(true);
+    m_beforeNr->hide();
+    stagelight::styleToggle(m_beforeNr);
+    connect(m_beforeNr, &QPushButton::clicked, this, [this](bool on) {
+        if (m_controller) {
+            m_controller->setBeforeNoiseReduction(on);
+        }
+        refresh();
+    });
+    toolbar->addWidget(m_beforeNr);
     m_auto = new QPushButton;
     nameChoices();
     m_auto->setObjectName(QStringLiteral("aetherAgcAuto"));
@@ -521,6 +534,7 @@ void StripAgcPanel::refresh()
     m_useAether->setAccessibleDescription(aetherHint);
     m_find->setVisible(!aether);
     m_auto->setVisible(aether);
+    m_beforeNr->setVisible(aether);
     m_threshold->setVisible(!aether);
     m_aetherThreshold->setVisible(aether);
     m_pictures->setCurrentWidget(aether ? static_cast<QWidget*>(m_levels) : m_view);
@@ -596,6 +610,13 @@ void StripAgcPanel::refreshAetherAgc()
         button->setToolTip(hint);
         button->setAccessibleDescription(hint);
     }
+    const QString method = m_controller->noiseReduction();
+    m_beforeNr->setEnabled(!method.isEmpty());
+    m_beforeNr->setChecked(m_controller->isBeforeNoiseReduction());
+    const QString where = method.isEmpty() ? tr("Turn on a noise reduction on AetherNR first.")
+        : tr("Levels the audio before %1 instead of after it. Remembered for each method.").arg(method);
+    m_beforeNr->setToolTip(where);
+    m_beforeNr->setAccessibleDescription(where);
     const bool automatic = m_controller->isAuto();
     m_auto->setChecked(automatic);
     const QString does = tr("Keeps the threshold just over the noise. Moving the threshold "

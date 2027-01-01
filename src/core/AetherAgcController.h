@@ -53,6 +53,11 @@ public:
     void setAuto(bool on);
     [[nodiscard]] double thresholdDb() const;
     void setThresholdDb(double dbfs);  // Auto AGC lets go
+    // The noise reduction in use, as AetherNR calls it; empty: none.
+    [[nodiscard]] QString noiseReduction() const;
+    // Whether AetherAGC works ahead of it. Kept for each method.
+    [[nodiscard]] bool isBeforeNoiseReduction() const;
+    void setBeforeNoiseReduction(bool before);
 
     // On quitting, while there still is a radio to talk to.
     void shutDown();
@@ -95,6 +100,7 @@ private:
     QString m_speed{QStringLiteral("med")};
     bool m_auto{false};
     double m_thresholdDb{-60.0};
+    QJsonObject m_places;  // method -> "before" or "after", where it isn't ours
     QString m_note;
     int m_resumeTicks{0};
     int m_sliceId{-1};  // it was on last

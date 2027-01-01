@@ -6342,6 +6342,24 @@ void AudioEngine::setAetherAgcAuto(bool on, std::optional<double> startDb)
     m_aetherAgc.setAuto(on, startDb);
 }
 
+void AudioEngine::setAetherAgcPlace(NrMethod method, std::optional<AetherAgcStage::Place> place)
+{
+    std::lock_guard<std::recursive_mutex> lock(m_dspMutex);
+    m_aetherAgc.setPlace(method, place);
+}
+
+AetherAgcStage::Place AudioEngine::aetherAgcPlace(NrMethod method) const
+{
+    std::lock_guard<std::recursive_mutex> lock(m_dspMutex);
+    return m_aetherAgc.place(method);
+}
+
+NrMethod AudioEngine::nrMethodInUse() const
+{
+    std::lock_guard<std::recursive_mutex> lock(m_dspMutex);
+    return activeNrMethod();
+}
+
 double AudioEngine::aetherAgcThresholdDb() const
 {
     std::lock_guard<std::recursive_mutex> lock(m_dspMutex);

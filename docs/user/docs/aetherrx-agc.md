@@ -47,6 +47,7 @@ While AetherAGC is on, the radio's own AGC is off. Its speaker and headphones, a
 
 - **With the radio's AGC off, its AGC-T knob sets a fixed gain** in front of AetherAGC. Leave it alone, or turn on **Auto AGC**, which follows it slowly
 - **AetherAGC is off when AetherSDR starts.** Its speed, its threshold and **Auto AGC** are remembered
+- **Before NR** puts AetherAGC ahead of the noise reduction in use instead of behind it. AetherSDR starts with what suits each method: behind NR2, ahead of the others. Your choice is remembered for each method
 - **On a band change** it stays on. Auto AGC remembers its threshold for each band and antenna
 - **While you transmit** it learns nothing
 - **It goes off by itself** when something it needs is missing, for example when you unmute a second slice, or when somebody turns the radio's AGC on. The page says why
@@ -78,6 +79,7 @@ On a FlexRadio with the radio's own **Auto AGC-T** on, **Find knee** is dimmed, 
 | **AGC-T** | Radio AGC | 0 to 100, set in the radio |
 | **Find knee** | Radio AGC | Sweeps AGC-T once and sets it to the knee |
 | **Threshold** | AetherAGC | −120 to −10 dB; starts at −60 dB |
+| **Before NR** | AetherAGC | Works ahead of the noise reduction in use, not behind it |
 | **Auto AGC** | AetherAGC | Keeps the threshold 8 dB over the noise |
 
 ## Troubleshooting

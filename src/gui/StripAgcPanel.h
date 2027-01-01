@@ -97,6 +97,7 @@ private:
     QPushButton* m_useAether{nullptr};
     std::vector<QPushButton*> m_speeds;        // the radio's
     std::vector<QPushButton*> m_aetherSpeeds;  // AetherAGC's
+    QPushButton* m_beforeNr{nullptr};
     QPushButton* m_auto{nullptr};
     QPushButton* m_find{nullptr};
     QStackedWidget* m_pictures{nullptr};

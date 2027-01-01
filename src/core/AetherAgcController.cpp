@@ -36,6 +36,16 @@ WcpAgc::Speed speedOf(const QString& speed)
         : speed == QLatin1String("fast") ? WcpAgc::kFast : WcpAgc::kMedium;
 }
 
+struct Method {
+    NrMethod method;
+    const char* name;
+};
+constexpr Method kMethods[] = {
+    {NrMethod::Nr2, "NR2"},   {NrMethod::Nr4, "NR4"}, {NrMethod::Mnr, "MNR"},
+    {NrMethod::Dfnr, "DFNR"}, {NrMethod::Rn2, "RN2"}, {NrMethod::Bnr, "BNR"},
+    {NrMethod::Nnr, "NNR"},
+};
+
 // The slice volume over the one AetherAGC was set up at. The audio arrives
 // scaled by it, by the radio's own curve.
 constexpr double kReferenceVolume = 50.0;
@@ -65,6 +75,15 @@ AetherAgcController::AetherAgcController(AudioEngine* audio, RadioModel* radio, 
     }
     m_auto = o["auto"].toBool(false);
     m_thresholdDb = std::clamp(o["thresholdDb"].toDouble(m_thresholdDb), AetherAgcStage::kLowestDb, AetherAgcStage::kHighestDb);
+
+    m_places = o["places"].toObject();
+    for (const Method& m : kMethods) {
+        const QString place = m_places.value(QLatin1String(m.name)).toString();
+        if (m_audio && (place == QLatin1String("before") || place == QLatin1String("after"))) {
+            m_audio->setAetherAgcPlace(m.method, place == QLatin1String("before")
+                ? AetherAgcStage::Place::BeforeNr : AetherAgcStage::Place::AfterNr);
+        }
+    }
 
     connect(&m_handoff, &AetherAgcHandoff::engineWanted, this, [this](bool on) {
         if (m_audio) {
@@ -333,6 +352,41 @@ void AetherAgcController::putBackMarked()
     }
 }
 
+// ── Around the noise reduction ──────────────────────────────────────────
+
+QString AetherAgcController::noiseReduction() const
+{
+    const NrMethod method = m_audio ? m_audio->nrMethodInUse() : NrMethod::None;
+    const auto* found = std::ranges::find(kMethods, method, &Method::method);
+    return found != std::end(kMethods) ? QString::fromLatin1(found->name) : QString();
+}
+
+bool AetherAgcController::isBeforeNoiseReduction() const
+{
+    const NrMethod method = m_audio ? m_audio->nrMethodInUse() : NrMethod::None;
+    return method != NrMethod::None
+        && m_audio->aetherAgcPlace(method) == AetherAgcStage::Place::BeforeNr;
+}
+
+void AetherAgcController::setBeforeNoiseReduction(bool before)
+{
+    const QString name = noiseReduction();
+    if (name.isEmpty() || before == isBeforeNoiseReduction()) {
+        return;
+    }
+    const NrMethod method = m_audio->nrMethodInUse();
+    const auto place = before ? AetherAgcStage::Place::BeforeNr : AetherAgcStage::Place::AfterNr;
+    if (place == AetherAgcStage::defaultPlace(method)) {
+        m_audio->setAetherAgcPlace(method, std::nullopt);
+        m_places.remove(name);
+    } else {
+        m_audio->setAetherAgcPlace(method, place);
+        m_places[name] = before ? QStringLiteral("before") : QStringLiteral("after");
+    }
+    saveSettings();
+    emit changed();
+}
+
 // ── Settings ────────────────────────────────────────────────────────────
 
 void AetherAgcController::setSpeed(const QString& speed)
@@ -479,6 +533,7 @@ void AetherAgcController::saveSettings() const
     auto& settings = AppSettings::instance();
     settings.setValue(kFeature, QString::fromUtf8(QJsonDocument(QJsonObject{
         {"speed", m_speed}, {"auto", m_auto}, {"thresholdDb", m_thresholdDb},
+        {"places", m_places},
     }).toJson(QJsonDocument::Compact)));
     settings.save();
 }
