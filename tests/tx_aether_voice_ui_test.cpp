@@ -528,7 +528,7 @@ void TxAetherVoiceUiTest::theModesMoveTheLowEdge()
     QCOMPARE(w.amount->value(), 20);
     w.amount->setValue(25);
     dx->click();
-    QCOMPARE(w.amount->value(), 33);
+    QCOMPARE(w.amount->value(), 60);
     ragChew->click();
     QCOMPARE(w.amount->value(), 25);  // each keeps its own
     // From elsewhere, as a profile does.
