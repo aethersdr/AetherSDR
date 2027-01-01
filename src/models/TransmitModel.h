@@ -205,6 +205,10 @@ public:
     int     interlockTimeout() const { return m_interlockTimeout; }
     int     accTxReqPolarity() const { return m_accTxReqPolarity; }
     int     rcaTxReqPolarity() const { return m_rcaTxReqPolarity; }
+    // Counts radio reports of either polarity (and session ends).
+    quint64 txReqPolarityRevision() const { return m_txReqPolarityRevision; }
+    // A polarity write the radio accepted; not a radio report.
+    void acceptTxReqPolarity(bool accessory, bool activeHigh);
     // Hardware PTT (RCA/ACC/mic jack) forces the analog mic even while DAX or
     // remote audio is the TX source. Radio-wide; firmware v4.3+ only, so
     // havePttMicOverride() says whether this radio has reported it (#6442).
@@ -562,6 +566,7 @@ public:
 
 signals:
     void txOffDelayMicMuteChanged(bool muted);
+    void txReqPolarityChanged();
     void stateChanged();
     // The answer to requestVoxEnable(): which request, what it asked for, and
     // whether the radio applied it. current is false when a VOX change was
@@ -850,6 +855,7 @@ private:
     int     m_interlockTimeout{0};
     int     m_accTxReqPolarity{0};
     int     m_rcaTxReqPolarity{0};
+    quint64 m_txReqPolarityRevision{0};
     bool    m_pttMicOverride{false};      // v4.3 firmware default
     bool    m_havePttMicOverride{false};
     int     m_maxPowerLevel{100};

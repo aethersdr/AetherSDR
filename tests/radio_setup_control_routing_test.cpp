@@ -47,6 +47,8 @@ void radioEncoding()
         {{Field::Tx2DelayMs, 13}, {"interlock tx2_delay=13"}},
         {{Field::Tx3DelayMs, 14}, {"interlock tx3_delay=14"}},
         {{Field::TimeoutMs, 45000}, {"interlock timeout=45000"}},
+        {{Field::RcaTxReqPolarity, true}, {"interlock rca_txreq_polarity=1"}},
+        {{Field::AccTxReqPolarity, false}, {"interlock acc_txreq_polarity=0"}},
         {{Field::MaximumPowerPercent, 80}, {"transmit set max_power_level=80"}},
         {{Field::ShowTxInWaterfall, true}, {"transmit set show_tx_in_waterfall=1"}},
         {{Field::MeterDuringReceive, true}, {"transmit set met_in_rx=1"}},
@@ -592,6 +594,30 @@ void invalidCallsignPreservesIdentity()
     check(AppSettings::instance().readAppRowFromDisk(QStringLiteral("StationCallsign"), persisted)
         && persisted == QLatin1String("KI4TTZ/P"), "valid identity changes still persist");
 }
+void txReqPolarityFollowsTheRadio()
+{
+    using Field = RadioSetupRequest::Field;
+    RadioModel radio;
+    RadioSetupTestBackend* backend = installRadioSetupBackend(radio);
+    const TransmitModel& tx = radio.transmitModel();
+    const auto choose = [&](bool activeHigh) {
+        radio.requestRadioSetup({Field::RcaTxReqPolarity, activeHigh}, &radio,
+                                [](const RadioSetupReply&) {});
+    };
+    choose(true);
+    check(tx.rcaTxReqPolarity() == 0, "an unanswered polarity write is not shown as set");
+    backend->replyLast({RadioSetupReply::Kind::Failed, 1, {}});
+    check(tx.rcaTxReqPolarity() == 0, "a refused polarity write is not shown as set");
+    choose(true);
+    backend->replyLast({RadioSetupReply::Kind::Accepted, 0, {}});
+    check(tx.rcaTxReqPolarity() == 1 && tx.accTxReqPolarity() == 0,
+          "an accepted polarity write applies to that connector only");
+    choose(true);
+    RadioSetupControlTestAccess::status(radio, QStringLiteral("interlock"),
+        {{QStringLiteral("rca_txreq_polarity"), QStringLiteral("0")}});
+    backend->replyLast({RadioSetupReply::Kind::Accepted, 0, {}});
+    check(tx.rcaTxReqPolarity() == 0, "a newer radio report wins over a late acceptance");
+}
 } // namespace
 
 int main(int argc, char** argv)
@@ -609,5 +635,6 @@ int main(int argc, char** argv)
     calibrationAcknowledgements();
     productionSinkAndLocalReceipts();
     usbRetirementCompletesBeforePublication();
+    txReqPolarityFollowsTheRadio();
     return failures ? 1 : 0;
 }
