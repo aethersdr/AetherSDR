@@ -14,6 +14,7 @@
 
 #include <QCoreApplication>
 #include <QJsonArray>
+#include <algorithm>
 #include <cstdio>
 
 using namespace AetherSDR;
@@ -231,6 +232,62 @@ void telemetryLifetime()
     const auto count = batches.size();
     event(103, meter, 103, reading(0));
     check(!backend.isConnected() && batches.size() == count, "disconnect during definition suppresses delivery");
+}
+
+void slowVitals()
+{
+    using Peer = RemoteEngineTestPeer;
+    qint64 now = 0;
+    RemoteEngineBackend::Options options;
+    options.clockMs = [&] { return now; };
+    RemoteEngineBackend backend(options, nullptr);
+    int delivered = 0;
+    int withdrawn = 0;
+    QObject::connect(&backend, &IRadioBackend::receiveMetersReady,
+                     [&](const ReceiveMeterBatch&) { ++delivered; });
+    QObject::connect(&backend, &IRadioBackend::meterRemoved, [&](int) { ++withdrawn; });
+    Peer::begin(backend);
+    Peer::subscribe(backend);
+    Peer::respond(backend, {{"sequence", 0}, {"resources", QJsonArray{QJsonObject{
+        {"resource", QJsonObject{{"type", "radioSession"}, {"id", "radio-1"}}},
+        {"revision", 1}, {"value", QJsonObject{{"id", "radio-1"}, {"connected", true}}}}}}});
+    int sequence = 1;
+    const auto observe = [&](int id, int observation, int age) {
+        auto resource = reading(id, id == 4 ? 13.5 : 34.0, age, observation);
+        resource["definition"] = QJsonObject{{"name", id == 4 ? "+13.8A" : "PATEMP"},
+            {"unit", id == 4 ? "Volts" : "degC"}, {"source", id == 4 ? "RAD" : "TX-"},
+            {"sourceIndex", 4}, {"minimum", 0}, {"maximum", 120}, {"description", "Vital"}};
+        if (age == 2001) {
+            resource["sample"] = QJsonObject{{"known", true}, {"fresh", false}, {"valid", false},
+                {"observation", observation}, {"value", QJsonValue::Null}, {"ageMs", age}};
+        }
+        ++sequence;
+        backend.receiveTextForTest(QString::fromUtf8(QJsonDocument(QJsonObject{
+            {"v", 1}, {"sessionId", "test"}, {"event", "resource.changed"},
+            {"sequence", sequence}, {"revision", sequence}, {"value", resource},
+            {"resource", QJsonObject{{"type", "meter"}, {"radioSession", "radio-1"},
+                                     {"id", QString::number(id)}}}}).toJson(QJsonDocument::Compact)));
+    };
+    observe(4, 1, 0);
+    observe(9, 2, 0);
+    for (now = 100; now <= 2100; now += 100) {
+        Peer::tick(backend);
+        observe(4, 1, std::min(2001, int(now)));
+        observe(9, 2, std::min(2001, int(now)));
+    }
+    check(delivered == 2 && withdrawn == 0,
+          "slow vitals remain displayed for the normal reporting gap without replaying stale values");
+    observe(4, 3, 0);
+    observe(9, 4, 0);
+    check(delivered == 4 && withdrawn == 0, "identical fresh vitals arrive without display churn");
+    now = 3200;
+    Peer::tick(backend);
+    now = 4200;
+    Peer::tick(backend);
+    observe(9, 4, 2001);
+    now = 5200;
+    Peer::tick(backend);
+    check(withdrawn == 2 && delivered == 4, "both stopped vitals clear after a bounded display hold");
 }
 
 void overflowRecovery()
@@ -519,6 +576,7 @@ int main(int argc, char** argv)
 #ifdef HAVE_WEBSOCKETS
     telemetryLifetime();
     subscriptionCompatibility();
+    slowVitals();
     overflowRecovery();
 #endif
     bucketSize();

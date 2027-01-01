@@ -29,6 +29,9 @@ namespace {
 
 const QString kRadioSession = QStringLiteral("radio-1");
 constexpr qint64 kFreshMs = 1500; // MeterModel::kVitalsFreshMs
+// Hardware vitals can arrive 2.4 s apart. Preserve the last display only,
+// never a new receipt or an extension of the model's qualified freshness.
+constexpr qint64 kVitalDisplayMs = 3000;
 constexpr qsizetype kRecentMethodLimit = 512;
 
 QList<RemoteEngineBackend::InterfaceAddress> upNetworkInterfaces()
@@ -769,8 +772,18 @@ void RemoteEngineBackend::updateMeter(int id, quint64 revision, const QJsonObjec
     receipt.utcMs -= meter->ageMs;
     Observation next{*meter, revision, sampledAt, receipt, meter->value.has_value()};
     auto prior = m_observations.find(id);
-    if (prior != m_observations.end() && sameInstrument(prior->meter.definition, meter->definition)
-        && prior->meter.value && meter->value) {
+    const bool same = prior != m_observations.end()
+        && sameInstrument(prior->meter.definition, meter->definition);
+    if (same && meter->ageMs == 2001 && meter->definition.name != "LEVEL"
+        && meter->observation == prior->meter.observation && m_instruments.contains(id)) {
+        // A capped age-only update carries null. Never replay the old number
+        // into a new baseline or a different instrument.
+        prior->revision = revision;
+        prior->sampledAt = std::min(prior->sampledAt, sampledAt);
+        reconcileMeters();
+        return;
+    }
+    if (same && prior->meter.value && meter->value) {
         const bool numbered = prior->meter.observation > 0;
         constexpr qint64 kHalfRange = qint64{1} << 52;
         const qint64 distance = meter->observation - prior->meter.observation;
@@ -790,7 +803,7 @@ void RemoteEngineBackend::updateMeter(int id, quint64 revision, const QJsonObjec
     }
     if (now < m_quietUntil || now - m_lastTick >= kFreshMs) {
         next.pending = false;
-        next.sampledAt = now - kFreshMs;
+        next.sampledAt = now - kVitalDisplayMs;
     }
     m_observations.insert(id, next);
     if (!m_staging) { reconcileMeters(); }
@@ -824,7 +837,8 @@ void RemoteEngineBackend::reconcileMeters()
             continue;
         }
         routes.insert(route, it.key());
-        if (it->meter.value && now - it->sampledAt < kFreshMs) { eligible.insert(it.key()); }
+        const qint64 lifetime = route >= 0 ? kFreshMs : kVitalDisplayMs;
+        if (it->meter.value && now - it->sampledAt < lifetime) { eligible.insert(it.key()); }
     }
     m_support.supply = routes.contains(-1);
     m_support.temperature = routes.contains(-2);
@@ -859,7 +873,8 @@ void RemoteEngineBackend::reconcileMeters()
         const auto lease = m_instruments.value(id).epoch;
         if (!lease || !lease->current() || !m_observations.contains(id)) { continue; }
         const Observation sample = m_observations.value(id);
-        if (!sample.pending || !sample.meter.value || m_options.clockMs() - sample.sampledAt >= kFreshMs) {
+        const qint64 cutoff = sample.meter.definition.name == "LEVEL" ? kFreshMs : 2001;
+        if (!sample.pending || !sample.meter.value || m_options.clockMs() - sample.sampledAt >= cutoff) {
             continue;
         }
         m_observations[id].pending = false;

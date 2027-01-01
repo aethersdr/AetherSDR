@@ -58,7 +58,7 @@ When AetherSDR's radio engine already controls the G2, use its remote engine ent
 
 When the engine reports signal strength, each receiver shows its own reading. **dBm** is calibrated signal strength. **dBFS** is a relative level. The Meter applet and status bar also show supply voltage and PA temperature when the engine provides them.
 
-A reading clears after 1.5 seconds without a fresh sample. A receiver can lose its reading while the others continue. An older engine may leave a perfectly steady reading blank until the value changes. The engine can share up to 64 meters, so some instruments may be unavailable.
+Signal strength clears after 1.5 seconds without a fresh sample. Some radios report temperature and voltage only every two seconds, so the display keeps those readings for up to three seconds. A receiver can lose its reading while the others continue. An older engine may leave a perfectly steady reading blank until the value changes. The engine can share up to 64 meters, so some instruments may be unavailable.
 
 The desktop saves the token in the OS keychain when available. If the keychain cannot save it, pair again at the next launch. **Forget This Engine** removes the pairing from the desktop. To revoke the token on the G2, remove the desktop from **Remote clients** on the G2's screen.
 

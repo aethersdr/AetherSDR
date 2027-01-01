@@ -195,8 +195,12 @@ a test, see *Tests*):
   through `frontEndOverloadChanged`. This offers no gain controls or transmit
   authority. The desktop's automatic gain indicator requires gain control.
 
-The desktop subtracts the sample age from local receipt time and requires
-age below 1,500 ms. The engine considers a sample fresh through 2,000 ms.
+The desktop subtracts the reported age from local receipt time. Signal
+strength expires at 1,500 ms. The engine considers a sample fresh through
+2,000 ms. Some radios report temperature and voltage only every 2–2.4 s.
+The desktop holds the last valid reading for those two instruments for at
+most 3,000 ms, without refreshing its timestamp. Qualified model reads
+still use 1,500 ms. A withdrawn instrument clears immediately.
 The optional `sample.observation` distinguishes steady input from cached
 data. Without it an unchanged reading can expire until a different value
 arrives. A repeated observation never extends the deadline. No polling is
