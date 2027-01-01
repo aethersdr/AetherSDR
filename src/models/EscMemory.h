@@ -32,6 +32,10 @@ public:
     // Empty where there is nothing to remember by.
     [[nodiscard]] static QString place(double frequencyMhz, const QString& first, const QString& second);
 
+    [[nodiscard]] static double apart(double a, double b);  // degrees between two headings
+
+    // The nearest one stored with a heading at most that far away.
+    [[nodiscard]] std::optional<Entry> recallNear(const QString& place, double heading, double within) const;
     // With a heading the nearest one; failing that, what was stored without.
     [[nodiscard]] std::optional<Entry> recall(const QString& place, std::optional<double> heading) const;
     // False if that is what it has already.

@@ -120,7 +120,8 @@ private:
     void storeLearned();
     void giveBackLeftovers();
     void spotChanged();
-    void beginSpot();
+    void beginSpot(std::optional<EscAutopilot::Setting> start = std::nullopt);
+    void followBeam();
     void tick();
     void sample();
     void apply(const EscAutopilot::Setting& setting, bool test);
@@ -169,6 +170,10 @@ private:
     RadioSettingsScope m_scope;    // a slice or radio may be gone when it is stored
     QString m_place;
     bool m_recalled{false};
+    std::optional<double> m_beam;  // the direction the setting belongs to
+    bool m_turning{false};
+    double m_turnedTo{0.0};
+    qint64 m_turnedMs{0};
     qint64 m_steeringSinceMs{0};
     struct Learned {
         QString place;

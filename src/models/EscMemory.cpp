@@ -21,11 +21,6 @@ std::optional<double> headingOf(const QJsonObject& entry)
     return value.isDouble() ? std::optional<double>(value.toDouble()) : std::nullopt;
 }
 
-double apart(double a, double b)
-{
-    return std::abs(std::remainder(a - b, 360.0));
-}
-
 std::optional<EscMemory::Entry> read(const QJsonObject& entry)
 {
     const double phase = entry[kPhase].toDouble(-1.0);
@@ -43,23 +38,37 @@ QString EscMemory::place(double frequencyMhz, const QString& first, const QStrin
     return band + QLatin1Char('|') + first + QLatin1Char('|') + second;
 }
 
-std::optional<EscMemory::Entry> EscMemory::recall(const QString& place, std::optional<double> heading) const
+double EscMemory::apart(double a, double b)
+{
+    return std::abs(std::remainder(a - b, 360.0));
+}
+
+std::optional<EscMemory::Entry> EscMemory::recallNear(const QString& place, double heading, double within) const
 {
     std::optional<Entry> found;
-    double nearest = kNearHeading;
     for (const QJsonValue& value : m_document[place].toArray()) {
         const QJsonObject entry = value.toObject();
         const auto its = headingOf(entry);
-        if (!its) {
-            if (!found) { found = read(entry); }
-        } else if (heading && apart(*its, *heading) <= nearest) {
-            if (const auto good = read(entry)) {
-                nearest = apart(*its, *heading);
-                found = good;
-            }
+        if (!its || apart(*its, heading) > within) { continue; }
+        if (const auto good = read(entry)) {
+            within = apart(*its, heading);
+            found = good;
         }
     }
     return found;
+}
+
+std::optional<EscMemory::Entry> EscMemory::recall(const QString& place, std::optional<double> heading) const
+{
+    if (heading) {
+        if (const auto found = recallNear(place, *heading, kNearHeading)) { return found; }
+    }
+    for (const QJsonValue& value : m_document[place].toArray()) {
+        const QJsonObject entry = value.toObject();
+        if (headingOf(entry)) { continue; }
+        if (const auto good = read(entry)) { return good; }
+    }
+    return std::nullopt;
 }
 
 bool EscMemory::remember(const QString& place, std::optional<double> heading, const Entry& entry)

@@ -36,6 +36,8 @@ constexpr int kLeftoversMs = 4000;      // after connecting, until the radio has
 const QString kFeature = QStringLiteral("AutoEsc");
 constexpr int kSchema = 1;
 constexpr qint64 kLearnMs = 10000;      // of steering: then it was no passing thing
+constexpr qint64 kBeamStillMs = 5000;   // then it has arrived, also where headings come seldom
+constexpr double kBeamStill = 1.0;      // degrees
 
 qint64 steadyMs()
 {
@@ -544,7 +546,7 @@ void DiversityModel::spotChanged()
     beginSpot();
 }
 
-void DiversityModel::beginSpot()
+void DiversityModel::beginSpot(std::optional<EscAutopilot::Setting> start)
 {
     // Without the linked slice the next tick lets go.
     if (!m_on || !m_secondHeld || !m_slice || !m_second) { return; }
@@ -554,7 +556,8 @@ void DiversityModel::beginSpot()
     EscAutopilot::Setting current = m_testing
         ? m_kept : EscAutopilot::Setting{m_slice->escPhaseShift(), m_slice->escGain(), m_secondAlone};
     m_kept = current;
-    const auto remembered = recall();
+    const auto recalled = recall();
+    const auto remembered = recalled ? recalled : start;
     if (remembered) { current = *remembered; }
     if ((m_testing || remembered) && !m_held) { apply(current, false); }
     if (!m_on || !m_slice) { return; }
@@ -620,7 +623,8 @@ void DiversityModel::tick()
         keepSound();
         if (!m_on) { return; }
     }
-    sample();
+    followBeam();  // before the setting is learned for this direction
+    if (m_on) { sample(); }
 }
 
 void DiversityModel::apply(const EscAutopilot::Setting& setting, bool test)
@@ -844,6 +848,8 @@ std::optional<EscAutopilot::Setting> DiversityModel::recall()
     if (m_held || m_radio.profileLoadRadioStateWritesHeld() || m_radio.isRadioTransmitting()) { return std::nullopt; }
     storeLearned();
     m_place = place;
+    m_beam = heading();
+    m_turning = false;
     m_recalled = false;
     if (place.isEmpty() || !m_scope.hasRadioIdentity()) { return std::nullopt; }
     int schema = 0;
@@ -857,12 +863,50 @@ std::optional<EscAutopilot::Setting> DiversityModel::recall()
 
 void DiversityModel::learn()
 {
-    if (m_place.isEmpty() || m_held || m_testing || m_comparing || activity() != Activity::Steering
+    if (m_place.isEmpty() || m_turning || m_held || m_testing || m_comparing || activity() != Activity::Steering
         || m_clock.elapsed() - m_steeringSinceMs < kLearnMs) {
         return;
     }
-    m_learned = Learned{m_place, heading(),
+    m_learned = Learned{m_place, heading() ? m_beam : std::nullopt,
                         {m_kept.phaseRad, m_kept.gain, m_kept.second}};
+}
+
+void DiversityModel::followBeam()
+{
+    const auto now = heading();
+    if (!now || !m_beam) {
+        if (now) { m_beam = now; }
+        m_turning = false;
+        return;
+    }
+    if (!m_turning) {
+        if (EscMemory::apart(*now, *m_beam) <= EscMemory::kSameHeading) { return; }
+        storeLearned();  // it belongs to the direction it leaves
+        m_turning = true;
+        m_turnedTo = *now;
+        m_turnedMs = m_clock.elapsed();
+        return;
+    }
+    if (EscMemory::apart(*now, m_turnedTo) > kBeamStill) {
+        m_turnedTo = *now;
+        m_turnedMs = m_clock.elapsed();
+        return;
+    }
+    if (m_clock.elapsed() - m_turnedMs < kBeamStillMs || m_held || m_testing || m_comparing) { return; }
+    const double turned = EscMemory::apart(*now, *m_beam);
+    m_turning = false;
+    m_beam = now;
+    m_steeringSinceMs = m_clock.elapsed();
+    if (turned <= EscMemory::kSameHeading || m_place.isEmpty() || !m_scope.hasRadioIdentity()) { return; }
+    int schema = 0;
+    const EscMemory memory(m_scope.featureExact(EscMemory::kFeature, &schema));
+    if (schema > EscMemory::kSchema) { return; }
+    // After a short turn the direction it came from is near as well.
+    const auto entry = memory.recallNear(m_place, *now, turned > EscMemory::kNearHeading ? EscMemory::kNearHeading
+                                                                                        : EscMemory::kSameHeading);
+    if (!entry) { return; }
+    m_recalled = true;
+    beginSpot(EscAutopilot::Setting{entry->phaseRad, entry->gain, entry->second});
 }
 
 void DiversityModel::storeLearned()
