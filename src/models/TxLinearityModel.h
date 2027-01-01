@@ -323,6 +323,7 @@ private:
     void keepMuted(int sliceId);
     void addAudible(QList<int>& ids) const;
     [[nodiscard]] bool onOwnAir() const;
+    [[nodiscard]] bool tuneHeard() const;
     void placeReceiver();
     void sendReceiver();
     void muteAudible();
