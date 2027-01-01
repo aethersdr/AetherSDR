@@ -1737,6 +1737,7 @@ set(MODEL_SOURCES
     src/models/RadioModel_NtpSources.cpp
     src/models/RadioModel_SliceLifecycle.cpp
     src/models/RadioModel_SliceObservations.cpp
+    src/models/RadioModel_DigitalVoice.cpp
     src/models/RadioModel_DisplayObservations.cpp
     src/models/RadioModel_PanControls.cpp
     src/models/RadioModel_AudioControls.cpp

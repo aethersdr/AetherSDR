@@ -37,6 +37,7 @@
 #include "core/NetworkMtuPolicy.h"  // networkMtuParam(); Radio Setup's MTU range
 #include "core/LocalMemoryBank.h"   // memory channels for a radio that has none
 #include "core/DigitalVoiceWaveformTelemetry.h"
+#include "core/backends/DigitalVoiceControl.h"
 #include <QThread>
 #include <chrono>
 #include <array>
@@ -191,6 +192,10 @@ public:
     [[nodiscard]] bool panHasIqStream(const QString& panId, int channel) const;
     FlexWaveformModel& flexWaveformModel() { return m_flexWaveformModel; }
     DStarModel&        dstarModel()        { return m_dstarModel; }
+    void enableDigitalVoiceHelper() { m_digitalVoiceHelperEnabled = true; }
+    bool canStartDigitalVoice() const;
+    bool startDigitalVoice(QString* reason = nullptr);
+    void stopDigitalVoice(bool waitForExit = false);
     const DigitalVoiceWaveformMetrics& digitalVoiceWaveformMetrics() const;
     DigitalVoiceWaveformHealth digitalVoiceWaveformHealth() const;
     QString digitalVoiceWaveformHealthName() const;
@@ -2145,7 +2150,13 @@ private:
     void retireObservedSlice(int id, bool keepForeign);
     void scheduleDStarRuntimeConfiguration();
     void applyPendingDStarRuntimeConfiguration();
-    void syncDigitalVoiceTxSelection(bool force = false);
+    bool syncDigitalVoiceTxSelection(TxCoordinator::Operation* key = nullptr);
+    bool digitalVoiceKeyPending() const;
+    void failDigitalVoiceKey();
+    void notifyDigitalVoiceSelectionFailed();
+    SliceModel* controlledDStarSlice() const;
+    void resetDigitalVoiceControls();
+    void restoreDigitalVoiceSlice(int id, quint64 instance, const QString& previousMode);
     void onDisplayObservation(const DisplayObservation& observation);
     void openObservationSession(quint64 epoch);
     void retireObservationSession();
@@ -2971,8 +2982,24 @@ private:
     quint64     m_txFailedNotices{0};   // makes each "tx-failed:" key distinct
     qint64      m_interlockNotificationArmedUntilMs{0};
     TransmitModel::PttSource m_interlockNotificationSource{TransmitModel::PttSource::Mox};
-    QString     m_lastDigitalVoiceTxSelectionKey;
-    bool        m_dstarRuntimeConfigurationPending{false};
+    friend class DigitalVoiceControlTest;
+    bool m_digitalVoiceHelperEnabled{false};
+    struct VoiceTarget {
+        quint64 run;
+        quint64 instance;
+        quint32 owner;
+        bool operator==(const VoiceTarget&) const = default;
+    };
+    std::optional<VoiceTarget> m_voiceTarget;
+    std::optional<DigitalVoiceSelection> m_voiceSelection;
+    SessionCommandGuard m_voiceSelectionGuard;
+    SessionCommandGuard m_voiceConfigGuard;
+    quint64 m_voiceSelectionRevision{0};
+    // The selection a key-on is waiting behind, and that key's command epoch.
+    quint64 m_voiceKeyRevision{0};
+    quint64 m_voiceKeyEpoch{0};
+    quint64 m_voiceConfigRevision{0};
+    bool m_dstarRuntimeConfigurationPending{false};
     QString     m_lastInterlockSource;   // last seen interlock source= (#2373)
                                          // SW/MIC/ACC/RCA/TUNE per FlexLib
                                          // v4.2.18 ParsePTTSource. Persists

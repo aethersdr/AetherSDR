@@ -1667,6 +1667,7 @@ void RadioModel::wireBackendReceiverState()
             return;
         }
         m_slices.removeAll(s);
+        s->retireDigitalVoiceClaim();
         qCDebug(lcProtocol) << "RadioModel: backend slice removed" << sliceId;
         // Removing the transmit slice moves transmit without any slice delta to
         // announce it, so the TX-waveform meter binding has to be recomputed
@@ -2409,38 +2410,28 @@ RadioModel::RadioModel(QObject* parent)
     connect(&digitalVoiceProcess,
             &DigitalVoiceWaveformProcess::sliceRestoreRequested,
             this,
-            [this](int sliceId, const QString& previousMode) {
-        SliceModel* controlledSlice = slice(sliceId);
-        if (!controlledSlice
-            || !DigitalVoiceModeRegistry::modeForRadioMode(
-                    controlledSlice->mode()).has_value()) {
-            return;
+            [this](const DigitalVoiceSliceClaim& claim, quint64 run) {
+        const auto& helper = DigitalVoiceWaveformProcess::instance();
+        if (helper.runId() == run && helper.currentFor(&m_dstarModel)
+            && claim.mode == DigitalVoiceModeId::DStar && !DigitalVoiceModeRegistry::instance().activeClaim()) {
+            restoreDigitalVoiceSlice(claim.sliceId, claim.instance, claim.previousMode);
         }
-        QString restoreMode = previousMode.trimmed().toUpper();
-        if (restoreMode.isEmpty()
-            || DigitalVoiceModeRegistry::modeForRadioMode(restoreMode).has_value()) {
-            restoreMode = DigitalVoiceModeRegistry::descriptor(
-                DigitalVoiceModeId::DStar).underlyingMode;
-        }
-        controlledSlice->setMode(restoreMode);
     });
     connect(&digitalVoiceProcess, &DigitalVoiceWaveformProcess::stateChanged,
             this, [this](DigitalVoiceWaveformProcess::State state) {
-        m_lastDigitalVoiceTxSelectionKey.clear();
+        if (!DigitalVoiceWaveformProcess::instance().ownedBy(&m_dstarModel)) { return; }
+        resetDigitalVoiceControls();
         if (state == DigitalVoiceWaveformProcess::State::Running) {
-            m_dstarRuntimeConfigurationPending = true;
-            syncDigitalVoiceTxSelection(true);
-            applyPendingDStarRuntimeConfiguration();
+            syncDigitalVoiceTxSelection();
         }
     });
-    connect(&DigitalVoiceModeRegistry::instance(),
-            &DigitalVoiceModeRegistry::activeSliceChanged,
-            this,
-            [this](int) {
-        m_lastDigitalVoiceTxSelectionKey.clear();
-        syncDigitalVoiceTxSelection(true);
-        applyPendingDStarRuntimeConfiguration();
-    }, Qt::QueuedConnection);
+    connect(&DigitalVoiceModeRegistry::instance(), &DigitalVoiceModeRegistry::activeSliceChanged,
+            this, [this](int) {
+        // Revoke the old writer permit before a transfer returns. The new
+        // slice finishes updating its mode after the registry emits.
+        if (m_voiceTarget) { resetDigitalVoiceControls(); }
+        QMetaObject::invokeMethod(this, [this] { syncDigitalVoiceTxSelection(); }, Qt::QueuedConnection);
+    });
 
     const QString digitalVoiceDir =
         QFileInfo(AppSettings::instance().filePath()).absolutePath()
@@ -2467,18 +2458,15 @@ RadioModel::RadioModel(QObject* parent)
             finishTransmitDaxRelease();
         }
     });
-    connect(&m_transmitModel, &TransmitModel::transmittingChanged,
-            this, [this](bool transmitting) {
-        if (!transmitting) {
+    const auto updateDStarHeader = [this](bool transmitting) {
+        if (transmitting) {
+            m_voiceConfigGuard.cancel();
+        } else {
             applyPendingDStarRuntimeConfiguration();
         }
-    });
-    connect(this, &RadioModel::radioTransmittingChanged,
-            this, [this](bool transmitting) {
-        if (!transmitting) {
-            applyPendingDStarRuntimeConfiguration();
-        }
-    });
+    };
+    connect(&m_transmitModel, &TransmitModel::transmittingChanged, this, updateDStarHeader);
+    connect(this, &RadioModel::radioTransmittingChanged, this, updateDStarHeader);
 
     // Model-lifetime wiring. Every connection from here down to the aetherd RFC 2.2b
     // note has RadioModel on both ends, so it must not live in the rerunnable
@@ -3061,10 +3049,11 @@ AprsDigipeaterModel* RadioModel::aprsDigipeater()
 
 RadioModel::~RadioModel()
 {
-    m_sessionCommands.retireSession();
     // Observers may already be tearing down. Cleanup must reach the backend
     // without calling presentation slots from a partially destroyed aggregate.
     blockSignals(true);
+    m_sessionCommands.retireSession();
+    stopDigitalVoice();
     resetAdministration(false);
     m_transmitModel.blockSignals(true);
     m_cwxModel.blockSignals(true);
@@ -6563,7 +6552,18 @@ bool RadioModel::setTransmitImpl(bool tx, TransmitModel::PttSource source,
         // field is not a reliable view of this GUI client's TX assignment.
         // Put the radio-authoritative selection ahead of xmit on our command
         // stream so D-STAR is emitted only when that selected slice is DSTR.
-        syncDigitalVoiceTxSelection(true);
+        if (!syncDigitalVoiceTxSelection(&operation)) {
+            if (receiver && commandEpoch == m_txCommandEpoch) {
+                endLocalTxActivity(request ? m_txCoordinator.requestIntent(*request) : intent);
+                if (receiver && commandEpoch == m_txCommandEpoch) {
+                    m_txRequested = activeTxActivities() & kPttActivities;
+                    if (!m_txRequested) { m_transmitModel.setTransmitting(false); }
+                    if (receiver) { notifyDigitalVoiceSelectionFailed(); }
+                }
+            }
+            return false;
+        }
+        if (!receiver || commandEpoch != m_txCommandEpoch) { return false; }
         emit localTransmitEngaged();
         engageRadioMicrophone(source);
     }
@@ -6708,116 +6708,6 @@ void RadioModel::updateOperatorTransmit()
         return;
     m_operatorTransmitting = op;
     emit operatorTransmitChanged(op);
-}
-
-void RadioModel::scheduleDStarRuntimeConfiguration()
-{
-    m_dstarRuntimeConfigurationPending = true;
-    applyPendingDStarRuntimeConfiguration();
-}
-
-void RadioModel::applyPendingDStarRuntimeConfiguration()
-{
-    if (!m_dstarRuntimeConfigurationPending
-        || !m_flexBackend
-        || !isConnected()
-        || m_transmitModel.isTransmitting()
-        || m_radioTransmitting) {
-        return;
-    }
-
-    const DigitalVoiceWaveformProcess& process =
-        DigitalVoiceWaveformProcess::instance();
-    if (process.state() != DigitalVoiceWaveformProcess::State::Running
-        || !process.registrationVerified()) {
-        return;
-    }
-
-    const int sliceId =
-        DigitalVoiceModeRegistry::instance().activeSliceId(DigitalVoiceModeId::DStar);
-    if (sliceId < 0) {
-        return;
-    }
-    SliceModel* controlledSlice = slice(sliceId);
-    if (!controlledSlice
-        || controlledSlice->mode().compare(QStringLiteral("DSTR"),
-                                            Qt::CaseInsensitive) != 0) {
-        return;
-    }
-
-    const DStarConfiguration config = m_dstarModel.configuration(callsign());
-    if (!m_dstarModel.configurationError(config, callsign()).isEmpty()) {
-        return;
-    }
-
-    QString command = DStarModel::runtimeSetCommand(config);
-    const quint32 owner = clientHandle();
-    if (owner != 0U) {
-        command += QStringLiteral(" owner=0x%1")
-            .arg(owner, 8, 16, QLatin1Char('0'));
-    }
-    m_flexBackend->sendSliceWaveformCommand(sliceId, command);
-    m_dstarRuntimeConfigurationPending = false;
-}
-
-void RadioModel::syncDigitalVoiceTxSelection(bool force)
-{
-    // tx_select is the D-STAR helper's command: only a D-STAR slice sends it,
-    // never one RAD2 holds while the helper happens to be running.
-    DigitalVoiceWaveformProcess& process = DigitalVoiceWaveformProcess::instance();
-    if (!isConnected()
-        || process.state() != DigitalVoiceWaveformProcess::State::Running
-        || !process.registrationVerified()) {
-        m_lastDigitalVoiceTxSelectionKey.clear();
-        return;
-    }
-
-    const DigitalVoiceModeDescriptor& descriptor =
-        DigitalVoiceModeRegistry::descriptor(DigitalVoiceModeId::DStar);
-    const int controlledSliceId =
-        DigitalVoiceModeRegistry::instance().activeSliceId(DigitalVoiceModeId::DStar);
-    SliceModel* commandSlice = controlledSliceId >= 0
-        ? slice(controlledSliceId)
-        : nullptr;
-    if (!commandSlice
-        || commandSlice->mode().compare(descriptor.radioMode,
-                                        Qt::CaseInsensitive) != 0) {
-        m_lastDigitalVoiceTxSelectionKey.clear();
-        return;
-    }
-
-    SliceModel* selectedTxSlice = txSlice();
-    const bool selectedModeActive = selectedTxSlice
-        && selectedTxSlice->sliceId() == controlledSliceId
-        && selectedTxSlice->mode().compare(descriptor.radioMode,
-                                           Qt::CaseInsensitive) == 0;
-    const QString selectedToken = selectedTxSlice
-        ? QString::number(selectedTxSlice->sliceId())
-        : QStringLiteral("none");
-    const QString selectionKey = QStringLiteral("%1:%2:%3:%4")
-        .arg(descriptor.radioMode)
-        .arg(commandSlice->sliceId())
-        .arg(selectedToken)
-        .arg(selectedModeActive ? 1 : 0);
-    if (!force && m_lastDigitalVoiceTxSelectionKey == selectionKey) {
-        return;
-    }
-
-    m_lastDigitalVoiceTxSelectionKey = selectionKey;
-    QString command = QStringLiteral("tx_select %1 %2")
-        .arg(selectedToken)
-        .arg(selectedModeActive ? 1 : 0);
-    const quint32 owner = clientHandle();
-    if (owner != 0U) {
-        command += QStringLiteral(" owner=0x%1")
-            .arg(owner, 8, 16, QLatin1Char('0'));
-    }
-    if (!m_flexBackend) {
-        m_lastDigitalVoiceTxSelectionKey.clear();
-        return;
-    }
-    m_flexBackend->sendSliceWaveformCommand(commandSlice->sliceId(), command);
-    applyPendingDStarRuntimeConfiguration();
 }
 
 QString RadioModel::audioCompressionParam() const
@@ -8682,6 +8572,7 @@ void RadioModel::dropAllSessionModelsForFamilySwitch()
     m_slices.clear();
     for (SliceModel* s : liveSlices) {
         if (!s) continue;
+        s->retireDigitalVoiceClaim();
         emit sliceRemoved(s->sliceId());
         emit slotOccupancyChanged(s->sliceId());
         s->deleteLater();
@@ -9757,7 +9648,6 @@ void RadioModel::onDisconnected()
     m_lastInterlockNotificationMs = 0;
     m_interlockNotificationArmedUntilMs = 0;
     m_interlockNotificationSource = TransmitModel::PttSource::Mox;
-    m_lastDigitalVoiceTxSelectionKey.clear();
     if (m_txAudioGate) {
         m_txAudioGate = false;
         emit txAudioGateChanged(false);
@@ -13118,8 +13008,9 @@ bool RadioModel::dropSliceModelForForeignSlot(int sliceId)
         return false;
     }
     const bool wasTxSlice = existing->isTxSlice();
-    emit sliceRemoved(sliceId);
     existing->deleteLater();
+    existing->retireDigitalVoiceClaim();
+    emit sliceRemoved(sliceId);
     if (wasTxSlice)
         m_meterModel.setActiveTxSlice(activeTxSliceNum());
     syncDigitalVoiceTxSelection();

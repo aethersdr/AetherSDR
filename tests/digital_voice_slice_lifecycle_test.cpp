@@ -5,6 +5,7 @@
 #include <QSignalSpy>
 
 #include <iostream>
+#include <memory>
 
 namespace {
 
@@ -115,5 +116,28 @@ int main(int argc, char** argv)
     ok &= expect(second.mode() == QStringLiteral("FM")
                  && correctionCount == 1 && correctionMode == QStringLiteral("FM"),
                  "DSTR reported while the helper is stopped is still corrected");
+    registry.activateMode(DigitalVoiceModeId::DStar);
+    auto old = std::make_unique<SliceModel>(0);
+    old->setMode(QStringLiteral("USB"));
+    old->setMode(QStringLiteral("DSTR"));
+    registry.deactivateMode(DigitalVoiceModeId::DStar);
+    registry.activateMode(DigitalVoiceModeId::DStar);
+    SliceModel replacement(0);
+    replacement.setMode(QStringLiteral("FM"));
+    replacement.setMode(QStringLiteral("DSTR"));
+    old.reset();
+    ok &= expect(registry.activeSliceId(DigitalVoiceModeId::DStar) == 0,
+                 "late destruction cannot release a replacement with the same ID");
+    SliceModel unrelated(0);
+    unrelated.setMode(QStringLiteral("LSB"));
+    unrelated.applyChanges(conflictingStatus);
+    ok &= expect(unrelated.mode() != QStringLiteral("DSTR"),
+                 "a radio report cannot adopt another instance's D-STAR claim");
+    replacement.retireDigitalVoiceClaim();
+    ok &= expect(registry.activeSliceId() == -1, "retirement promptly releases its own claim");
+    replacement.setMode(QStringLiteral("DSTR"));
+    ok &= expect(registry.activeClaim() && registry.activeClaim()->instance == replacement.digitalVoiceInstance(),
+                 "reclaimed slice gets a fresh identity");
+    registry.deactivateMode(DigitalVoiceModeId::DStar);
     return ok ? 0 : 1;
 }

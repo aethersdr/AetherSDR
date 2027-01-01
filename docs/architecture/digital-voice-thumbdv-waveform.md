@@ -14,8 +14,28 @@ of patent review concerns.
 The service currently exposes one complete mode engine: D-STAR. Adding another
 mode requires a mode descriptor, a complete modem engine, and tests; incomplete
 modes are not registered with the radio or shown in the UI. One process owns the
-ThumbDV serial device, and the mode registry permits only one active digital-
-voice mode and slice at a time.
+ThumbDV serial device. D-STAR and the in-process RAD2 provider can both be
+available, but the registry permits only one active digital voice slice.
+
+The desktop enables helper startup on its radio model. Both dialogs, autostart
+and automation use that model's direct-session check. The daemon has no helper
+launcher enabled. A helper run belongs to the initiating model and connection.
+Only a verified registration and a matching, locally owned DSTR slice allow
+live control. A replacement slice with the same number has a new identity.
+
+The Flex backend formats two typed requests, the six header fields and the
+GUI client's TX selection. The latter can name a different slice or no slice.
+Edits wait until both local and radio TX indications clear. A key request
+refreshes selection before key-on while a D-STAR slice is controlled, even when
+the TX slice uses another mode. If the selection cannot be queued, the key is
+refused. If it is refused or left unwritten after both commands were queued,
+AetherSDR ends the over as an operator Stop does. Both cases show a notice. An
+unknown outcome, such as a missing reply, leaves the over alone. A successful
+queue submission does not confirm helper receipt or RF state.
+
+A disconnect does not change the mode of a slice that is kept for the next
+session. If the radio still reports the digital voice mode after reconnecting
+and the helper is stopped, the slice asks for the mode it had before.
 
 The default helper executable name is `aether-dv-waveform` (or
 `aether-dv-waveform.exe` on Windows). AetherSDR builds this helper from the

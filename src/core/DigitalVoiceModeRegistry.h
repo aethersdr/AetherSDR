@@ -43,6 +43,7 @@ struct DigitalVoiceSliceClaim {
     DigitalVoiceModeId mode{DigitalVoiceModeId::DStar};
     int sliceId{-1};
     QString previousMode;
+    quint64 instance{0};
 };
 
 // Which digital-voice modes are running, and which one slice is in one.
@@ -70,13 +71,13 @@ public:
     bool claimSlice(DigitalVoiceModeId id,
                     int sliceId,
                     const QString& previousMode,
-                    QString* error = nullptr);
+                    QString* error = nullptr, quint64 instance = 0);
     bool transferSlice(DigitalVoiceModeId id,
                        int sliceId,
                        const QString& previousMode,
                        std::optional<DigitalVoiceSliceClaim>* displaced,
-                       QString* error = nullptr);
-    void releaseSlice(int sliceId);
+                       QString* error = nullptr, quint64 instance = 0);
+    void releaseSlice(int sliceId, quint64 instance = 0);
 
     bool isModeActive(DigitalVoiceModeId id) const;
     // Whether transmit in radioMode sends this PC's microphone whatever keyed it, so a
