@@ -112,7 +112,11 @@ With the second antenna alone, ESC goes off, the main slice is muted and the lin
 - **While you transmit** nothing changes
 - **Compare** plays the better antenna alone, so you can hear what Auto ESC gains. Click it again to go back. Retuning or transmitting also ends it
 
-Auto ESC needs two free DAX IQ channels, and one panadapter and one slice the radio isn't using. It gives them back when it is turned off. If something is missing, the page says what.
+Auto ESC needs two free DAX IQ channels, and one panadapter and one slice the radio isn't using. It gives them back when it is turned off. If something is missing, the page says what. It doesn't run with a [KiwiSDR](./kiwisdr-and-web-888.md) on the same panadapter.
+
+<img src="/img/aetherrx/diversity.png" width="720" alt="AetherRX window on the Diversity page. At the top the buttons DIV and Auto ESC are lit, next to Compare and Show ANT2. A round map is gold on its left half and bright blue on its right half, with the dot in the brightest part at 60°. To its right stands +4.8 dB against ANT2, estimated, over a graph of the last minute in which the line Heard runs above the lines of ANT1 and ANT2. Below are the knobs Phase at 60° and Gain at 1.35, and the text Following, both antennas combined." />
+
+*Auto ESC at work, with example signals: a station, splatter from next door, and noise on both antennas.*
 
 What the page shows is calculated from the signals of both antennas:
 

@@ -261,7 +261,7 @@ void DiversityView::paintLive(QPainter& p, const Palette& c)
     if (const std::optional<double> gain = gainDb()) {
         const auto& now = m_latest->picture;
         drawNumeral(p, c, QRectF(s.left(), s.top(), s.width(), 40.0), signedDb(*gain), tr("dB"),
-                    tr("against %1 alone, estimated")
+                    tr("against %1, estimated")
                         .arg(now.secondDb > now.firstDb ? m_second : m_first));
     }
     const double top = s.top() + 66.0;
@@ -325,7 +325,9 @@ void DiversityView::paintHistory(QPainter& p, const Palette& c, const QRectF& r)
         p.setPen(QPen(withAlpha(c.ink, 0.08), 1.0));
         p.drawLine(QPointF(plot.left(), yOf(db)), QPointF(plot.right(), yOf(db)));
         p.setPen(c.muted);
-        p.drawText(QPointF(plot.left(), yOf(db) - 2.0), tr("%1 dB").arg(db));
+        // At the top there is no room over the line: the names are there.
+        const double y = yOf(db);
+        p.drawText(QPointF(plot.left(), y - plot.top() < 11.0 ? y + 10.0 : y - 2.0), tr("%1 dB").arg(db));
     }
     const double step = plot.width() / (DiversityModel::kSamples - 1);
     const double left = plot.right() - step * (static_cast<double>(m_history.size()) - 1.0);
