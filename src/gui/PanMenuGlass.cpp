@@ -102,7 +102,9 @@ QString keySheet(int fontPx, Lit lit, const QString& padding)
         "QPushButton:checked { background: {{color.vfoFlag.%3}}; color: {{color.vfoFlag.inkHot}};"
         " border: 1px solid {{color.vfoFlag.%4}}; }"
         "QPushButton:disabled { background: {{color.vfoFlag.keyOff}}; color: {{color.vfoFlag.inkDim}};"
-        " border: 1px solid {{color.vfoFlag.lineDim}}; }")
+        " border: 1px solid {{color.vfoFlag.lineDim}}; }"
+        // On but unavailable: keeps its edge, so it does not read as off.
+        "QPushButton:checked:disabled { border: 1px solid {{color.vfoFlag.%4}}; }")
         .arg(fontPx)
         .arg(padding, green ? QStringLiteral("keyGreen") : QStringLiteral("keyBlue"),
              green ? QStringLiteral("keyGreenEdge") : QStringLiteral("lightHot"));
