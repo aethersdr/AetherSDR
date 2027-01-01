@@ -21,6 +21,7 @@ enum class Lit { Blue, Green };
 
 // The glass templates. `padding` is a QSS value.
 QString keySheet(int fontPx, Lit lit = Lit::Blue, const QString& padding = QStringLiteral("0"));
+QString bandKeySheet();
 QString openKeySheet(int fontPx);          // its panel is open
 QString amberKeySheet(int fontPx);         // starts something, such as a sweep
 QString swatchSheet(const QString& colorHex);

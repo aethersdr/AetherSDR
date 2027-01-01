@@ -101,11 +101,18 @@ QString keySheet(int fontPx, Lit lit, const QString& padding)
         "QPushButton:pressed { background: {{color.vfoFlag.keyBlue}}; }"
         "QPushButton:checked { background: {{color.vfoFlag.%3}}; color: {{color.vfoFlag.inkHot}};"
         " border: 1px solid {{color.vfoFlag.%4}}; }"
-        "QPushButton:disabled { background: {{color.vfoFlag.keyOff}}; color: {{color.text.disabled}};"
+        "QPushButton:disabled { background: {{color.vfoFlag.keyOff}}; color: {{color.vfoFlag.inkDim}};"
         " border: 1px solid {{color.vfoFlag.lineDim}}; }")
         .arg(fontPx)
         .arg(padding, green ? QStringLiteral("keyGreen") : QStringLiteral("keyBlue"),
              green ? QStringLiteral("keyGreenEdge") : QStringLiteral("lightHot"));
+}
+
+QString bandKeySheet()
+{
+    // The current band has a heavier edge, as on the flat themes.
+    return keySheet(11) + QStringLiteral(
+        "QPushButton:checked { border: 2px solid {{color.vfoFlag.lightHot}}; }");
 }
 
 QString openKeySheet(int fontPx)
@@ -123,7 +130,7 @@ QString amberKeySheet(int fontPx)
         " border-radius: 5px; color: {{color.vfoFlag.keyAmberInk}}; font-size: %1px; font-weight: bold;"
         " padding: 1px 4px; }"
         "QPushButton:hover { background: {{color.vfoFlag.keyAmber}}; color: {{color.vfoFlag.inkHot}}; }"
-        "QPushButton:disabled { background: {{color.vfoFlag.keyOff}}; color: {{color.text.disabled}};"
+        "QPushButton:disabled { background: {{color.vfoFlag.keyOff}}; color: {{color.vfoFlag.inkDim}};"
         " border: 1px solid {{color.vfoFlag.lineDim}}; }").arg(fontPx);
 }
 
@@ -189,7 +196,7 @@ QString amberFieldSheet(int fontPx)
         "QDoubleSpinBox { background: {{color.vfoFlag.wellBottom}};"
         " border: 1px solid {{color.vfoFlag.keyAmberEdge}}; border-radius: 4px;"
         " color: {{color.vfoFlag.keyAmberInk}}; font-size: %1px; padding: 0 2px; }"
-        "QDoubleSpinBox:disabled { background: {{color.vfoFlag.keyOff}}; color: {{color.text.disabled}};"
+        "QDoubleSpinBox:disabled { background: {{color.vfoFlag.keyOff}}; color: {{color.vfoFlag.inkDim}};"
         " border: 1px solid {{color.vfoFlag.lineDim}}; }").arg(fontPx);
 }
 
@@ -238,6 +245,8 @@ bool GlassCard::paint(QWidget* widget)
 GlassPanel::GlassPanel(QWidget* parent)
     : QWidget(parent)
 {
+    // Qt draws a style sheet's background by itself only on a plain QWidget.
+    setAttribute(Qt::WA_StyledBackground);
     connect(&ThemeManager::instance(), &ThemeManager::themeChanged, this, [this] {
         m_card.reset();
         update();

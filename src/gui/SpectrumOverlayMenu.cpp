@@ -574,7 +574,7 @@ void SpectrumOverlayMenu::buildBandPanel()
 
             auto* btn = new QPushButton(BAND_GRID[idx].label, m_bandPanel);
             btn->setFixedSize(BAND_BTN_W, BAND_BTN_H);
-            panmenu::skin(btn, kBandBtnStyle, panmenu::keySheet(11));
+            panmenu::skin(btn, kBandBtnStyle, panmenu::bandKeySheet());
 
             QString bandName = QString::fromLatin1(BAND_GRID[idx].bandName);
             double freq = BAND_GRID[idx].freqMhz;
@@ -3881,7 +3881,7 @@ void SpectrumOverlayMenu::setXvtrBands(const QVector<XvtrBand>& bands)
     auto makeBandBtn = [&](int idx) {
         auto* btn = new QPushButton(BAND_GRID[idx].label, m_bandPanel);
         btn->setFixedSize(BAND_BTN_W, BAND_BTN_H);
-        panmenu::skin(btn, kBandBtnStyle, panmenu::keySheet(11));
+        panmenu::skin(btn, kBandBtnStyle, panmenu::bandKeySheet());
         btn->setCheckable(true);
         const QString bandName = QString::fromLatin1(BAND_GRID[idx].bandName);
         const double  freq = BAND_GRID[idx].freqMhz;
@@ -3915,7 +3915,7 @@ void SpectrumOverlayMenu::setXvtrBands(const QVector<XvtrBand>& bands)
                 bandName, m_declaredBandRanges);
             auto* btn = new QPushButton(label, m_bandPanel);
             btn->setFixedSize(BAND_BTN_W, BAND_BTN_H);
-            panmenu::skin(btn, kBandBtnStyle, panmenu::keySheet(11));
+            panmenu::skin(btn, kBandBtnStyle, panmenu::bandKeySheet());
             btn->setCheckable(true);
             const double  freq = def.defaultFreqMhz;
             const QString mode = QString::fromLatin1(def.defaultMode);
@@ -3964,7 +3964,7 @@ void SpectrumOverlayMenu::setXvtrBands(const QVector<XvtrBand>& bands)
     for (int i = 0; i < xvtrBandCount; ++i) {
         auto* btn = new QPushButton(bands[i].name, m_bandPanel);
         btn->setFixedSize(BAND_BTN_W, BAND_BTN_H);
-        panmenu::skin(btn, kXvtrBtnStyle, panmenu::keySheet(11));
+        panmenu::skin(btn, kXvtrBtnStyle, panmenu::bandKeySheet());
         btn->setCheckable(true);
         const double freq = bands[i].rfFreqMhz;
         const QString name = bands[i].name;
@@ -4002,7 +4002,7 @@ void SpectrumOverlayMenu::setXvtrBands(const QVector<XvtrBand>& bands)
             }
             auto* btn = new QPushButton(BAND_GRID[idx].label, m_bandPanel);
             btn->setFixedSize(BAND_BTN_W, BAND_BTN_H);
-            panmenu::skin(btn, kBandBtnStyle, panmenu::keySheet(11));
+            panmenu::skin(btn, kBandBtnStyle, panmenu::bandKeySheet());
             QString bandName = QString::fromLatin1(BAND_GRID[idx].bandName);
             double freq = BAND_GRID[idx].freqMhz;
             QString mode = QString::fromLatin1(BAND_GRID[idx].mode);

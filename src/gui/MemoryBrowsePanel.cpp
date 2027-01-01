@@ -86,7 +86,7 @@ MemoryBrowsePanel::MemoryBrowsePanel(QWidget* parent)
         "color: {{color.vfoFlag.ink}}; selection-background-color: {{color.vfoFlag.light}}; "
         "selection-color: {{color.vfoFlag.wellTop}}; }"
         "QHeaderView { background: transparent; border: none; }"
-        "QHeaderView::section { background: {{color.vfoFlag.keyOff}}; color: {{color.vfoFlag.inkDim}}; border: none; "
+        "QHeaderView::section { background: {{color.vfoFlag.keyOff}}; color: {{color.vfoFlag.ink}}; border: none; "
         "border-bottom: 1px solid {{color.vfoFlag.line}}; font-size: 11px; font-weight: bold; padding: 4px 3px; }"
         + panmenu::scrollBarSheet());
     root->addWidget(m_table, 1);
