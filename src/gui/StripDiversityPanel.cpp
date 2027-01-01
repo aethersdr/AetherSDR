@@ -1,0 +1,288 @@
+#include "StripDiversityPanel.h"
+
+#include "DiversityView.h"
+#include "StageControls.h"
+#include "core/ThemeManager.h"
+#include "models/DiversityModel.h"
+#include "models/SliceModel.h"
+
+#include <QHBoxLayout>
+#include <QLabel>
+#include <QPushButton>
+#include <QSignalBlocker>
+#include <QTimer>
+#include <QVBoxLayout>
+
+#include <cmath>
+#include <numbers>
+
+namespace AetherSDR {
+
+namespace {
+constexpr int kTickMs = 250;
+constexpr float kDegrees = static_cast<float>(180.0 / std::numbers::pi);
+}  // namespace
+
+StripDiversityPanel::StripDiversityPanel(QWidget* parent)
+    : QWidget(parent)
+{
+    setObjectName(QStringLiteral("stripDiversityPanel"));
+    resize(500, 380);
+    auto* root = new QVBoxLayout(this);
+    root->setContentsMargins(8, 0, 8, 8);
+    root->setSpacing(6);
+
+    auto* toolbar = new QHBoxLayout;
+    toolbar->setSpacing(4);
+    m_div = new QPushButton(tr("DIV"));
+    m_div->setObjectName(QStringLiteral("aetherDiversityDiv"));
+    m_div->setAccessibleName(tr("Diversity"));
+    m_div->setToolTip(tr("Receive this slice on both antennas."));
+    m_auto = new QPushButton(tr("Auto ESC"));
+    m_auto->setObjectName(QStringLiteral("aetherDiversityAutoEsc"));
+    m_auto->setAccessibleName(tr("Auto ESC"));
+    m_compare = new QPushButton(tr("Compare"));
+    m_compare->setObjectName(QStringLiteral("aetherDiversityCompare"));
+    m_compare->setAccessibleName(tr("Compare with one antenna"));
+    m_compare->setToolTip(tr("Plays the better antenna alone. Click again for Auto ESC."));
+    m_show = new QPushButton;
+    m_show->setObjectName(QStringLiteral("aetherDiversityShow"));
+    m_show->setAccessibleName(tr("Second antenna in the panadapter"));
+    for (QPushButton* button : {m_div, m_auto, m_compare, m_show}) {
+        button->setCheckable(true);
+        stagelight::styleToggle(button);
+        toolbar->addWidget(button);
+    }
+    connect(m_div, &QPushButton::clicked, this, [this](bool on) {
+        if (SliceModel* slice = m_model ? m_model->slice() : nullptr) {
+            slice->setDiversity(on);
+        }
+        refresh();
+    });
+    connect(m_auto, &QPushButton::clicked, this, [this](bool on) {
+        if (m_model) {
+            m_model->setOn(on);
+        }
+        refresh();  // the model decides what is lit, not the click
+    });
+    connect(m_compare, &QPushButton::clicked, this, [this](bool on) {
+        if (m_model) {
+            m_model->setComparing(on);
+        }
+        refresh();
+    });
+    connect(m_show, &QPushButton::clicked, this, [this](bool on) {
+        if (m_model) {
+            m_model->setSecondShown(on);
+        }
+        refresh();
+    });
+    toolbar->addStretch(1);
+    root->addLayout(toolbar);
+
+    m_view = new DiversityView;
+    root->addWidget(m_view, 1);
+
+    auto* foot = new QHBoxLayout;
+    foot->setSpacing(12);
+    m_phase = new LightKnob(tr("Phase"));
+    m_phase->setObjectName(QStringLiteral("aetherDiversityPhase"));
+    m_phase->setRange(0.0f, 360.0f);
+    m_phase->setValueFromNorm([](float n) { return 360.0f * n; });
+    m_phase->setNormFromValue([](float v) { return v / 360.0f; });
+    m_phase->setPhysicalStep(1.0f);
+    m_phase->setLabelFormat([](float v) { return QString::number(qRound(v) % 360) + QChar(0x00b0); });
+    m_gain = new LightKnob(tr("Gain"));
+    m_gain->setObjectName(QStringLiteral("aetherDiversityGain"));
+    m_gain->setRange(0.0f, 2.0f);
+    m_gain->setValueFromNorm([](float n) { return 2.0f * n; });
+    m_gain->setNormFromValue([](float v) { return v / 2.0f; });
+    m_gain->setPhysicalStep(0.01f);
+    m_gain->setLabelFormat([](float v) { return QString::number(v, 'f', 2); });
+    connect(m_phase, &ClientCompKnob::valueChanged, this, [this](float v) { setEsc(true, v / kDegrees); });
+    connect(m_gain, &ClientCompKnob::valueChanged, this, [this](float v) { setEsc(false, v); });
+    foot->addWidget(m_phase);
+    foot->addWidget(m_gain);
+    auto* words = new QVBoxLayout;
+    words->setSpacing(2);
+    m_title = new QLabel;
+    m_title->setObjectName(QStringLiteral("aetherDiversityStatus"));
+    m_detail = new QLabel;
+    m_detail->setObjectName(QStringLiteral("aetherDiversityDetail"));
+    m_detail->setWordWrap(true);
+    ThemeManager::instance().applyStyleSheet(m_title, QStringLiteral(
+        "QLabel { background: transparent; color: {{color.canon.ink}}; font-size: 13px; "
+        "font-weight: 600; }"));
+    ThemeManager::instance().applyStyleSheet(m_detail, QStringLiteral(
+        "QLabel { background: transparent; color: {{color.canon.inkSoft}}; font-size: 11px; }"));
+    words->addStretch(1);
+    words->addWidget(m_title);
+    words->addWidget(m_detail);
+    words->addStretch(1);
+    foot->addLayout(words, 1);
+    root->addLayout(foot);
+
+    // The slice, its antennas and what stands against Auto ESC tell of their
+    // changes in many places.
+    m_tick = new QTimer(this);
+    m_tick->setInterval(kTickMs);
+    connect(m_tick, &QTimer::timeout, this, &StripDiversityPanel::refresh);
+    refresh();
+}
+
+void StripDiversityPanel::setModel(DiversityModel* model)
+{
+    if (m_model) {
+        disconnect(m_model, nullptr, this, nullptr);
+    }
+    m_model = model;
+    if (model) {
+        connect(model, &DiversityModel::changed, this, &StripDiversityPanel::refresh);
+        connect(model, &DiversityModel::sampled, this, &StripDiversityPanel::showSamples);
+    }
+    refresh();
+}
+
+void StripDiversityPanel::showEvent(QShowEvent* event)
+{
+    QWidget::showEvent(event);
+    m_tick->start();
+    refresh();
+}
+
+void StripDiversityPanel::hideEvent(QHideEvent* event)
+{
+    m_tick->stop();
+    QWidget::hideEvent(event);
+}
+
+void StripDiversityPanel::setEsc(bool phase, float value)
+{
+    // By hand: Auto ESC notices and lets go.
+    if (SliceModel* slice = m_model ? m_model->slice() : nullptr) {
+        phase ? slice->setEscPhaseShift(value) : slice->setEscGain(value);
+    }
+    refresh();
+}
+
+void StripDiversityPanel::showSamples()
+{
+    if (isVisible() && m_model) {
+        m_view->setSamples(m_model->history(), m_model->latest());
+    }
+}
+
+void StripDiversityPanel::refresh()
+{
+    using Activity = DiversityModel::Activity;
+    SliceModel* slice = m_model ? m_model->slice() : nullptr;
+    const bool pair = slice && slice->isDiversityParent();
+    const bool esc = pair && slice->escEnabled();
+    const bool on = m_model && m_model->isOn();
+    const QString against = m_model ? m_model->reasonAgainst() : tr("Connect a radio first.");
+    {
+        const QSignalBlocker div(m_div);
+        const QSignalBlocker automatic(m_auto);
+        const QSignalBlocker compare(m_compare);
+        const QSignalBlocker show(m_show);
+        const QSignalBlocker phase(m_phase);
+        const QSignalBlocker gain(m_gain);
+        m_div->setChecked(pair);
+        m_auto->setChecked(on);
+        m_show->setChecked(on && m_model->isSecondShown());
+        m_compare->setChecked(on && m_model->isComparing());
+        if (slice) {
+            m_phase->setValue(slice->escPhaseShift() * kDegrees);
+            m_gain->setValue(slice->escGain());
+        }
+    }
+    const QString againstPair = m_model ? m_model->reasonAgainstPairing() : tr("Connect a radio first.");
+    // A dimmed control says why.
+    const auto offer = [](QWidget* control, const QString& why, const QString& what) {
+        control->setEnabled(why.isEmpty());
+        control->setToolTip(why.isEmpty() ? what : why);
+        control->setAccessibleDescription(why);
+    };
+    offer(m_div, againstPair, tr("Receive this slice on both antennas."));
+    m_auto->setEnabled(on || against.isEmpty());
+    offer(m_compare, !on ? tr("Turn on Auto ESC first.")
+              : m_model->isComparing() || m_model->canCompare() ? QString() : tr("Nothing measured here yet."),
+          tr("Plays the better antenna alone. Click again for Auto ESC."));
+    m_auto->setToolTip(against.isEmpty()
+        ? tr("Finds the best phase and gain and keeps them there. Each time you retune it measures "
+             "for about 3 seconds, and you can hear that.")
+        : against);
+    m_auto->setAccessibleDescription(against);
+    for (LightKnob* knob : {m_phase, m_gain}) {
+        offer(knob, pair ? QString() : againstPair.isEmpty() ? tr("Turn on DIV first.") : againstPair, {});
+        knob->setLit(esc);
+    }
+    const QString first = m_model ? m_model->antenna(false) : QString();
+    const QString second = m_model ? m_model->antenna(true) : QString();
+    m_view->setAntennas(first, second);
+    const QString show = tr("Show %1").arg(second.isEmpty() ? tr("second antenna") : second);
+    if (m_show->text() != show) {
+        m_show->setText(show);
+        m_show->setAccessibleName(tr("%1 in the panadapter").arg(show));
+    }
+    offer(m_show, !on ? tr("Turn on Auto ESC first.")
+              : m_model->canShowSecond() ? QString() : tr("The second antenna isn't ready yet."),
+          tr("The panadapter shows this antenna. What you hear doesn't change."));
+    m_view->setSetting(slice ? slice->escPhaseShift() : 0.0, slice ? slice->escGain() : 0.0, esc);
+
+    const QString alone = on && m_model->isSecondAlone() ? second
+        : slice && slice->escGain() <= 0.0f ? first : QString();
+    QString title;
+    QString detail;
+    switch (m_model ? m_model->activity() : Activity::Off) {
+    case Activity::Off:
+        title = esc ? tr("You have the controls") : tr("Off");
+        detail = !against.isEmpty() ? against : !m_model->lastNote().isEmpty() ? m_model->lastNote()
+            : esc ? tr("Click Auto ESC to hand them over.") : tr("Click Auto ESC to combine both antennas.");
+        break;
+    case Activity::Starting:
+        title = tr("Starting");
+        detail = tr("Getting the signals of both antennas.");
+        break;
+    case Activity::Settling:
+        title = tr("Waiting");
+        detail = m_model->isRecalled() ? tr("Starts with what worked here last time.")
+                                       : tr("Measures once the frequency stays.");
+        break;
+    case Activity::Measuring:
+        title = tr("Measuring");
+        detail = tr("About 3 seconds. You can hear it.");
+        break;
+    case Activity::Steering:
+        title = alone.isEmpty() ? tr("Following") : tr("%1 alone").arg(alone);
+        detail = alone.isEmpty() ? tr("Both antennas combined.") : tr("Combining them would not be better.");
+        break;
+    case Activity::NoSignal:
+        title = tr("%1 alone").arg(alone.isEmpty() ? first : alone);
+        detail = tr("The antennas hear too little in common. Tries again from time to time.");
+        break;
+    case Activity::Held:
+        title = tr("Paused");
+        detail = m_model->isProfileLoading() ? tr("Goes on when the profile is loaded.")
+                                             : tr("Goes on when you stop transmitting.");
+        break;
+    case Activity::TooFar:
+        title = tr("Too far off center");
+        detail = tr("Move the slice closer to the middle of the panadapter.");
+        break;
+    }
+    if (on && m_model->isComparing() && m_model->canCompare()) {
+        const EscAutopilot::Picture& picture = m_model->latest()->picture;
+        const double gained = picture.chosenDb - picture.heardDb;
+        title = tr("%1 alone, to compare").arg(alone.isEmpty() ? first : alone);
+        detail = std::abs(gained) < 0.5 ? tr("Auto ESC would be about the same.")
+            : gained > 0.0 ? tr("Auto ESC would be about %1 dB better.").arg(gained, 0, 'f', 1)
+                           : tr("Auto ESC would be about %1 dB worse.").arg(-gained, 0, 'f', 1);
+    }
+    if (m_title->text() != title) { m_title->setText(title); }
+    if (m_detail->text() != detail) { m_detail->setText(detail); }
+    m_view->setMessage(on ? title : tr("No measurement"));
+    showSamples();
+}
+
+}  // namespace AetherSDR

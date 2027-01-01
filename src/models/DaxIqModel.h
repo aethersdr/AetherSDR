@@ -103,7 +103,8 @@ signals:
     void streamChanged(int channel);
     void controlRequested(const AetherSDR::AudioStreamRequest& request);
     void iqLevelReady(int channel, float rms);
-    void iqSamplesReady(int channel, QVector<float> iqInterleaved, int sampleRate);
+    // radioTimeNs: the radio's own time of the first sample, 0 if unknown.
+    void iqSamplesReady(int channel, QVector<float> iqInterleaved, int sampleRate, qint64 radioTimeNs = 0);
     // Samples were lost before the next iqSamplesReady().
     void iqGap(int channel);
 

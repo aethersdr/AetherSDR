@@ -4,6 +4,7 @@
 
 #include <QPointer>
 #include <QStringList>
+#include <cmath>
 #include <memory>
 
 namespace AetherSDR {
@@ -112,8 +113,90 @@ ReceiveDispatch FlexBackend::requestPanDisplay(const QString& panId, const QStri
         }
         complete(result);
     };
-    return sink(command, (completion || request.field == Field::WaterfallDefaults) ? reply : RadioControlCompletion{})
+    if (!sink(command, (completion || request.field == Field::WaterfallDefaults) ? reply : RadioControlCompletion{})) {
+        return ReceiveDispatch::Unsupported;
+    }
+    if (alive) { noteDisplayLook(id, fields); }
+    return ReceiveDispatch::Dispatched;
+}
+
+ReceiveDispatch FlexBackend::requestAntennaIq(const AntennaIqRequest& request,
+                                              const AntennaIqCompletion& completion)
+{
+    return capabilities().diversityControl && m_antennaIq.start(request, completion)
         ? ReceiveDispatch::Dispatched : ReceiveDispatch::Unsupported;
+}
+
+ReceiveDispatch FlexBackend::retuneAntennaIq(double centerMhz)
+{
+    return m_antennaIq.retune(centerMhz) ? ReceiveDispatch::Dispatched : ReceiveDispatch::Unsupported;
+}
+
+void FlexBackend::releaseAntennaIq() { m_antennaIq.stop(); }
+
+namespace {
+// What makes two panadapters look alike. Not their antenna, gain, IQ channel
+// or noise blanker, nor the noise floor's place: with that the radio would
+// move the range of each by itself. The center has its own way.
+const QStringList& lookKeys()
+{
+    static const QStringList keys{
+        QStringLiteral("bandwidth"), QStringLiteral("min_dbm"), QStringLiteral("max_dbm"),
+        QStringLiteral("xpixels"), QStringLiteral("ypixels"), QStringLiteral("average"),
+        QStringLiteral("weighted_average"), QStringLiteral("fps"), QStringLiteral("line_duration"),
+        QStringLiteral("color_gain"), QStringLiteral("black_level"), QStringLiteral("auto_black")};
+    return keys;
+}
+
+QStringList lookOf(const QMap<QString, QString>& values)
+{
+    QStringList fields;
+    for (auto it = values.cbegin(); it != values.cend(); ++it) { fields.append(it.key() + QLatin1Char('=') + it.value()); }
+    // In one command: a range is never half set.
+    return fields.isEmpty() ? fields : QStringList{fields.join(QLatin1Char(' '))};
+}
+} // namespace
+
+ReceiveDispatch FlexBackend::showAntennaIq(const QString& panId, const QString& waterfallId)
+{
+    const QString pan = displayId(panId);
+    const QString waterfall = displayId(waterfallId);
+    return m_antennaIq.show(pan, waterfall, lookOf(m_displayLooks.value(pan)), lookOf(m_displayLooks.value(waterfall)))
+        ? ReceiveDispatch::Dispatched : ReceiveDispatch::Unsupported;
+}
+
+void FlexBackend::noteDisplayLook(const QString& id, const QString& fields)
+{
+    QMap<QString, QString>& look = m_displayLooks[id];
+    QMap<QString, QString> changed;
+    for (const QString& field : fields.split(QLatin1Char(' '), Qt::SkipEmptyParts)) {
+        const QString key = field.section(QLatin1Char('='), 0, 0);
+        const QString value = field.section(QLatin1Char('='), 1);
+        if (!lookKeys().contains(key)) { continue; }
+        bool number = false;
+        bool before = false;
+        const double now = value.toDouble(&number);
+        const double was = look.value(key).toDouble(&before);
+        if (number && before && std::abs(now - was) < 1e-6) { continue; }
+        look[key] = changed[key] = value;
+    }
+    for (const QString& each : lookOf(changed)) { m_antennaIq.alsoSet(id, each); }
+}
+
+void FlexBackend::noteDisplayLook(const DisplayObservation& observation)
+{
+    const QString id = displayId(observation.id);
+    if (observation.removed) { m_displayLooks.remove(id); return; }
+    const DisplayValues& v = observation.values;
+    QStringList fields;
+    if (v.bandwidthMhz) { fields.append(QStringLiteral("bandwidth=%1").arg(*v.bandwidthMhz, 0, 'f', 6)); }
+    if (v.minDbm) { fields.append(QStringLiteral("min_dbm=%1").arg(*v.minDbm, 0, 'f', 2)); }
+    if (v.maxDbm) { fields.append(QStringLiteral("max_dbm=%1").arg(*v.maxDbm, 0, 'f', 2)); }
+    if (v.average) { fields.append(QStringLiteral("average=%1").arg(*v.average)); }
+    if (v.weightedAverage) { fields.append(QStringLiteral("weighted_average=%1").arg(*v.weightedAverage ? 1 : 0)); }
+    if (v.fps) { fields.append(QStringLiteral("fps=%1").arg(*v.fps)); }
+    if (v.waterfallRate && observation.kind == DisplayObservation::Kind::Waterfall) { fields.append(QStringLiteral("line_duration=%1").arg(*v.waterfallRate)); }
+    noteDisplayLook(id, fields.join(QLatin1Char(' ')));
 }
 
 ReceiveDispatch FlexBackend::requestPanLifecycle(const PanLifecycleRequest& request,
@@ -126,6 +209,7 @@ ReceiveDispatch FlexBackend::requestPanLifecycle(const PanLifecycleRequest& requ
     const PanLifecycleCompletion complete = [alive, current, completion, finished, action = request.action](const PanLifecycleReply& result) {
         if (*finished) { return; }
         *finished = true;
+        if (alive && action == PanLifecycleAction::Create) { alive->m_antennaIq.panCreationEnded(); }
         if (!alive || (action != PanLifecycleAction::Remove && current && !current())) {
             if (completion) { completion({{RadioControlReply::Kind::Cancelled, -1, QStringLiteral("original pan request retired")}, result.panId, {}}); }
         } else if (completion) { completion(result); }
@@ -148,8 +232,18 @@ ReceiveDispatch FlexBackend::requestPanLifecycle(const PanLifecycleRequest& requ
                 }
             } else { decode(result); }
         };
-        return sink(QStringLiteral("display panafall create x=100 y=100"), created)
-            ? ReceiveDispatch::Dispatched : ReceiveDispatch::Unsupported;
+        const auto sent = std::make_shared<std::optional<bool>>();
+        m_antennaIq.whenPanIdsAreClear([alive, sink, created, complete, finished, sent, current] {
+            if (!alive) { return; }
+            alive->m_antennaIq.panCreationStarted();
+            const bool wanted = !current || current();
+            *sent = wanted && sink(QStringLiteral("display panafall create x=100 y=100"), created);
+            // Not sent: an earlier caller has been told "dispatched" by now.
+            if (!**sent && !*finished) {
+                complete({{RadioControlReply::Kind::Failed, -1, QStringLiteral("pan creation not sent")}, {}, {}});
+            }
+        });
+        return sent->value_or(true) ? ReceiveDispatch::Dispatched : ReceiveDispatch::Unsupported;
     }
     if (request.action == PanLifecycleAction::RefreshInventory) {
         return sink(QStringLiteral("sub pan all"), {}) ? ReceiveDispatch::Dispatched : ReceiveDispatch::Unsupported;

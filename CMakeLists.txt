@@ -1243,6 +1243,7 @@ set(CORE_SOURCES
     src/core/backends/flex/FlexNtpSourceControls.cpp
     src/core/backends/flex/FlexSliceLifecycleControls.cpp
     src/core/backends/flex/FlexPanControls.cpp
+    src/core/backends/flex/FlexAntennaIqSource.cpp
     src/core/backends/flex/FlexAudioControls.cpp
     src/core/backends/flex/FlexStatusIngress.cpp
     src/core/backends/flex/FlexStatusDecoders.cpp
@@ -1487,6 +1488,7 @@ set(CORE_SOURCES
     src/core/PskReporterClient.cpp
     src/core/LocationAddressResolver.cpp
     src/core/MqttAntennaAlias.cpp
+    src/core/MqttRotorHeading.cpp
     src/core/MqttRadioState.cpp
     src/core/MqttSettings.cpp
     src/core/AutomationBridgeSettings.cpp
@@ -1562,6 +1564,9 @@ set(CORE_SOURCES
     src/core/TailnetLinkTelemetry.cpp   # link telemetry from the shim, for Network Diagnostics
     src/core/WaveformUploadState.cpp
     src/core/LegacyWaveformPackage.cpp
+    src/core/DiversityIqPair.cpp
+    src/core/DiversitySteering.cpp
+    src/core/EscAutopilot.cpp
     src/core/DigitalVoiceModeRegistry.cpp
     src/core/DigitalVoiceWaveformTelemetry.cpp
     src/core/DigitalVoiceWaveformProcess.cpp
@@ -1783,6 +1788,8 @@ set(MODEL_SOURCES
     src/models/UsbCableModel.cpp
     src/models/CquamModel.cpp
     src/models/TxLinearityModel.cpp
+    src/models/DiversityModel.cpp
+    src/models/EscMemory.cpp
     src/models/OnAirMonitor.cpp
     src/models/TxLinearityRun.cpp
     src/models/DaxIqChannelLease.cpp
@@ -2101,8 +2108,10 @@ set(GUI_SOURCES
     src/gui/ClientGateCurveWidget.cpp
     src/gui/ClientGateEditor.cpp
     src/gui/AetherAgcView.cpp
+    src/gui/DiversityView.cpp
     src/gui/AgcKneeView.cpp
     src/gui/StripAgcPanel.cpp
+    src/gui/StripDiversityPanel.cpp
     src/gui/StripGatePanel.cpp
     src/gui/ClientGateLevelView.cpp
     src/gui/ClientTubeApplet.cpp

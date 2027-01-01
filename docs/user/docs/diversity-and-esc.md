@@ -94,6 +94,39 @@ Below the polar display, a level bar shows **signal strength after ESC processin
 
 The goal is usually to find the phase angle where the ESC meter shows the most improvement in SNR — maximum desired signal with minimum interference.
 
+### Auto ESC
+
+Auto ESC finds the phase and gain for you and keeps them there. It is on AetherRX's **Diversity** page.
+
+1. Click **DIV**, on the page or on the VFO flag
+2. Click **Auto ESC**
+
+It listens to both antennas and picks the setting where your station stands out most from splatter and noise, not the loudest one. When one antenna alone is better than both combined, it uses that one alone.
+
+With the second antenna alone, ESC goes off, the main slice is muted and the linked slice plays instead, as loud and in the same place. That is normal; the change can be silent for a moment. DAX audio stays with the main slice and its antenna.
+
+- **Every time you retune** it waits until the frequency has been still for 2 seconds. Then it measures for about 3 seconds, and you can hear that. Moving the panadapter to another center frequency does the same
+- **When you change Phase, Gain, ESC or DIV yourself**, or unmute the main slice while the second antenna plays alone, Auto ESC lets go and your setting stays. Click **Auto ESC** to hand the controls back
+- **Show ANT2** puts the second antenna's spectrum and waterfall in the panadapter. Its name then stands at the top right. What you hear doesn't change. The automatic squelch and the adaptive RX filter wait meanwhile
+- **On each band** it starts with what worked there last time with the same two antennas, before it measures again. With one rotator in the [GHE applet](./green-heron-everyware.md), it remembers this for each direction, and uses it again once the beam has turned there. A station controller can send the heading over MQTT instead: switch on **Beam heading** in **Settings → MQTT...** (see [MQTT Station Automation](./mqtt-station-automation.md#built-in-topics)).
+- **While you transmit**, or a profile loads, nothing changes
+- **When you save a global profile here**, Auto ESC turns itself off first, or the profile would keep its second panadapter
+- **Compare** plays the better antenna alone, so you can hear what Auto ESC gains. Click it again to go back. Retuning or transmitting also ends it
+
+Auto ESC needs two free DAX IQ channels, and one panadapter and one slice the radio isn't using. It gives them back when it is turned off. If something is missing, the page says what. It also turns itself off, and says why, when the radio's IQ comes without time stamps or the sample rate of one of its DAX IQ channels is changed elsewhere. It doesn't run with a [KiwiSDR](./kiwisdr-and-web-888.md) on the same panadapter.
+
+**After a crash** AetherSDR gives back what Auto ESC had borrowed, about 4 seconds after the next connection: it removes the leftover panadapter, frees the DAX IQ channel and unmutes the main slice. Anything you have changed since then stays as it is. Until that is done, **Auto ESC** is dimmed and the page says "One moment". AetherSDR makes a note for this before it borrows anything; if it can't write its settings, Auto ESC doesn't start.
+
+<img src="/img/aetherrx/diversity.png" width="720" alt="AetherRX window on the Diversity page. At the top the buttons DIV and Auto ESC are lit, next to Compare and Show ANT2. A round map is gold on its left half and bright blue on its right half, with the dot in the brightest part at 60°. To its right stands +4.8 dB against ANT2, estimated, over a graph of the last minute in which the line Heard runs above the lines of ANT1 and ANT2. Below are the knobs Phase at 60° and Gain at 1.35, and the text Following, both antennas combined." />
+
+*Auto ESC at work, with example signals: a station, splatter from next door, and noise on both antennas.*
+
+What the page shows is calculated from the signals of both antennas:
+
+- **The round map** has every setting ESC can have: phase around, gain outward. Bright is better than the first antenna alone, gold is worse. The dot is the setting in use; with the second antenna alone it is gray
+- **The large number** is the estimated gain against the better of the two antennas alone. A minus means that antenna alone would be better
+- **The last minute** shows how far the signal stood above splatter and noise, as heard and on each antenna alone
+
 ### Finding the Best Null
 
 1. Enable DIV and ESC
@@ -119,7 +152,7 @@ Even without a specific interference source, diversity + ESC can reduce overall 
 - **Phase settings are frequency-dependent** — what works on 20m may not be optimal on 40m
 - **Client noise reduction keeps the two antennas apart.** Every AetherSDR noise-reduction method processes left and right separately, so if you pan the two diversity slices to opposite ears, each ear keeps its own antenna (see [DSP Noise Mitigation](./dsp-noise-mitigation.md))
 - **A diversity child is not a split partner** — the SPLIT/SWAP badges ignore it (see [Split Operation](./split-operation.md))
-- **ESC state is not saved** — you'll need to re-adjust after band changes or reconnects
+- **Settings you make by hand are not saved** — after band changes or reconnects, re-adjust them. [Auto ESC](#auto-esc) remembers what worked on each band
 
 ## Reference
 
@@ -161,9 +194,9 @@ ESC appears only on the **parent** slice, and only while DIV is on.
 
 ### My ESC settings were lost
 
-ESC state is not saved, so it resets after band changes and reconnects.
+Settings you make by hand are not saved, so they reset after band changes and reconnects.
 
-1. Re-adjust the phase and gain (see [Finding the best null](#finding-the-best-null)).
+1. Turn on [Auto ESC](#auto-esc), which remembers what worked on each band with the same two antennas, or re-adjust the phase and gain (see [Finding the best null](#finding-the-best-null)).
 
 ## See also
 

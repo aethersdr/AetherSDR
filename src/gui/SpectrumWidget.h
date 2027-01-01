@@ -651,6 +651,14 @@ public:
             markStaticOverlayDirty("preamp");
         }
     }
+    // Named while the picture is another antenna's than the panadapter's own.
+    void setShownAntenna(const QString& antenna) {
+        if (m_shownAntenna != antenna) {
+            m_shownAntenna = antenna;
+            markStaticOverlayDirty("antenna");
+        }
+    }
+    QString shownAntenna() const { return m_shownAntenna; }
     void setWideActive(bool on) {
         if (m_wideActive != on) {
             m_wideActive = on;
@@ -2424,6 +2432,7 @@ private:
     int m_rfGainNeutralValue = 0;
     QString m_preampIndicator;
     bool m_wideActive{false};
+    QString m_shownAntenna;
 
     // HF propagation forecast overlay
     bool m_propForecastVisible{false};

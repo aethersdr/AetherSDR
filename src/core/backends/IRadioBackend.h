@@ -1,5 +1,6 @@
 #pragma once
 
+#include "core/backends/AntennaIqRequest.h"
 #include "RadioStatusObservation.h"
 #include "ConnectionSession.h"
 #include "RemoteRadioAccount.h"
@@ -313,6 +314,17 @@ public:
         }
         return ReceiveDispatch::Dispatched;
     }
+    // One more antenna's IQ beside the panadapters (diversityControl). One at a
+    // time; antennaIqLost() says when it ended by itself.
+    virtual ReceiveDispatch requestAntennaIq(const AntennaIqRequest&, const AntennaIqCompletion&)
+    { return ReceiveDispatch::Unsupported; }
+    virtual ReceiveDispatch retuneAntennaIq(double centerMhz)
+    { Q_UNUSED(centerMhz); return ReceiveDispatch::Unsupported; }
+    virtual void releaseAntennaIq() {}
+    // Shows that antenna's spectrum and waterfall in this panadapter, until the
+    // IQ ends or this is called with empty IDs.
+    virtual ReceiveDispatch showAntennaIq(const QString& panId, const QString& waterfallId)
+    { Q_UNUSED(panId); Q_UNUSED(waterfallId); return ReceiveDispatch::Unsupported; }
     virtual ReceiveDispatch requestPanLifecycle(const PanLifecycleRequest& request,
         const PanLifecycleCompletion& = {}, const RadioControlFence& current = {})
     {
@@ -1424,6 +1436,7 @@ signals:
     // ---- connection state UP ----
     // Opens observation delivery before the transport may publish any status.
     void connectionSessionStarting(quint64 epoch);
+    void antennaIqLost();
     void connectionVersionReceived(const QString& version);
     void connectionCertificateRequired(quint64 attempt, const QString& host,
                                        const QString& expected, const QString& presented);

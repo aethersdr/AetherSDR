@@ -115,11 +115,11 @@ void DaxIqChannelLease::rebindPan(const QString& panId, PanBinder binder)
     onStreamChanged(m_channel);
 }
 
-void DaxIqChannelLease::onIqSamples(int channel, QVector<float> iq, int sampleRate)
+void DaxIqChannelLease::onIqSamples(int channel, QVector<float> iq, int sampleRate, qint64 radioTimeNs)
 {
     // Until the radio confirms the binding this could be another pan's IQ.
     if (channel == m_channel && stillOwner() && m_panConfirmed) {
-        emit iqSamples(std::move(iq), sampleRate);
+        emit iqSamples(std::move(iq), sampleRate, radioTimeNs);
     }
 }
 

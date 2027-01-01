@@ -185,7 +185,7 @@ void DaxIqModel::receive(const DaxIqFrame& frame)
         emit iqGap(frame.channel);
         if (!alive || !frame.current()) { return; }
     }
-    emit iqSamplesReady(frame.channel, frame.samples, frame.sampleRate);
+    emit iqSamplesReady(frame.channel, frame.samples, frame.sampleRate, frame.radioTimeNs);
 }
 
 void DaxIqModel::setPactlRunnerForTest(PactlRunner runner)

@@ -1490,6 +1490,7 @@ void RadioModel::wireBackendReceiverState()
 {
     if (m_backend) {
         const quint64 generation = m_backendReceiverGeneration;
+        connect(m_backend.get(), &IRadioBackend::antennaIqLost, this, &RadioModel::antennaIqLost);
         // Client transverter qualification follows the backend's capabilities:
         // an Icom reports one receiver until it has identified itself (#6472).
         connect(m_backend.get(), &IRadioBackend::cwxStatusObserved, this,

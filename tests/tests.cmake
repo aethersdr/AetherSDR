@@ -13832,6 +13832,36 @@ target_link_libraries(tx_linearity_live_test PRIVATE aethercore Qt6::Core)
 add_test(NAME tx_linearity_live_test COMMAND tx_linearity_live_test)
 set_tests_properties(tx_linearity_live_test PROPERTIES TIMEOUT 120)
 
+# Diversity steering against made-up antennas with a known answer (#6589).
+add_executable(diversity_steering_test tests/diversity_steering_test.cpp)
+target_include_directories(diversity_steering_test PRIVATE src tests)
+target_link_libraries(diversity_steering_test PRIVATE aethercore Qt6::Core)
+add_test(NAME diversity_steering_test COMMAND diversity_steering_test)
+
+# When Auto ESC measures, steers and waits, against a made-up radio (#8354).
+add_executable(esc_autopilot_test tests/esc_autopilot_test.cpp)
+target_include_directories(esc_autopilot_test PRIVATE src tests)
+target_link_libraries(esc_autopilot_test PRIVATE aethercore Qt6::Core)
+add_test(NAME esc_autopilot_test COMMAND esc_autopilot_test)
+
+# Auto ESC on a radio: what it borrows, sets, leaves alone and gives back (#8354).
+add_executable(diversity_model_test tests/diversity_model_test.cpp)
+target_include_directories(diversity_model_test PRIVATE src tests)
+target_link_libraries(diversity_model_test PRIVATE aethercore Qt6::Core Qt6::Network Qt6::Test)
+add_test(NAME diversity_model_test COMMAND diversity_model_test)
+
+# The two antennas' IQ side by side, by the radio's time stamps (#8354).
+add_executable(diversity_iq_pair_test tests/diversity_iq_pair_test.cpp)
+target_link_libraries(diversity_iq_pair_test PRIVATE aethercore Qt6::Core Qt6::Test)
+add_test(NAME diversity_iq_pair_test COMMAND diversity_iq_pair_test)
+
+# The second antenna's IQ source stays out of the model (#8354).
+add_executable(flex_antenna_iq_source_test tests/flex_antenna_iq_source_test.cpp)
+target_include_directories(flex_antenna_iq_source_test PRIVATE src tests)
+target_link_libraries(flex_antenna_iq_source_test PRIVATE aethercore Qt6::Core Qt6::Network Qt6::Test)
+add_test(NAME flex_antenna_iq_source_test COMMAND flex_antenna_iq_source_test)
+set_tests_properties(diversity_steering_test PROPERTIES TIMEOUT 60)
+
 # What the sampler's IQ sounds like, by mode.
 add_executable(on_air_recorder_test tests/on_air_recorder_test.cpp)
 target_include_directories(on_air_recorder_test PRIVATE src)
@@ -15038,6 +15068,7 @@ add_executable(rx_showcase_ui_test
     src/gui/ClientLevelMeter.cpp
     src/gui/EditorFramelessTitleBar.cpp
     src/gui/AetherAgcView.cpp
+    src/gui/DiversityView.cpp
     src/gui/AgcKneeView.cpp
     src/gui/GateView.cpp
     src/gui/NrView.cpp
@@ -15045,6 +15076,7 @@ add_executable(rx_showcase_ui_test
     src/gui/StageLight.cpp
     src/gui/StageView.cpp
     src/gui/StripAgcPanel.cpp
+    src/gui/StripDiversityPanel.cpp
     src/gui/StripGatePanel.cpp
     src/gui/StripRxOutputPanel.cpp
     $<TARGET_OBJECTS:aether_test_resources>

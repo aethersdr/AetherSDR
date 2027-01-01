@@ -87,7 +87,7 @@ On a FlexRadio with the radio's own **Auto AGC-T** on, **Find knee** is dimmed, 
 
 ### The AetherAGC button is dimmed
 
-Point at it: the tooltip says what is missing. Most often another slice is audible, or **PC Audio** is off.
+Point at it: the tooltip says what is missing. Most often another slice is audible, or **PC Audio** is off. It is also dimmed while **full duplex** is on, and while the slice plays another receiver, such as a KiwiSDR, or audio decoded on this computer, such as C-QUAM AM stereo.
 
 1. Turn on **PC Audio**.
 2. Mute the other slices.

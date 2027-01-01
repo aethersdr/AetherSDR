@@ -134,8 +134,29 @@ FlexBackend::FlexBackend(QObject* parent)
     connect(&m_statusIngress, &FlexStatusIngress::interlockStatusObserved, this, &FlexBackend::interlockStatusObserved);
     connect(&m_statusIngress, &FlexStatusIngress::notchChanged, this, &IRadioBackend::notchChanged);
     connect(&m_statusIngress, &FlexStatusIngress::notchRemoved, this, &IRadioBackend::notchRemoved);
-    connect(&m_statusIngress, &FlexStatusIngress::displayObserved, this, &IRadioBackend::displayObserved);
-    connect(&m_statusIngress, &FlexStatusIngress::sliceObserved, this, &IRadioBackend::sliceObserved);
+    connect(&m_statusIngress, &FlexStatusIngress::displayObserved, &m_antennaIq,
+            qOverload<const DisplayObservation&>(&FlexAntennaIqSource::filter));
+    connect(&m_statusIngress, &FlexStatusIngress::sliceObserved, &m_antennaIq,
+            qOverload<const SliceObservation&>(&FlexAntennaIqSource::filter));
+    connect(&m_antennaIq, &FlexAntennaIqSource::displayObserved, this, &IRadioBackend::displayObserved);
+    connect(&m_antennaIq, &FlexAntennaIqSource::displayObserved, this,
+            qOverload<const DisplayObservation&>(&FlexBackend::noteDisplayLook));
+    connect(&m_antennaIq, &FlexAntennaIqSource::swapped, this,
+            [this](const QString& pan, const QString& waterfall, const QString& sourcePan, const QString& sourceWaterfall) {
+        const auto number = [](const QString& id) { return id.toUInt(nullptr, 16); };
+        m_panStream->swapDisplay({number(pan), number(waterfall), number(sourcePan), number(sourceWaterfall)});
+    });
+    connect(this, &IRadioBackend::connectionSessionStarting, this, [this] { m_displayLooks.clear(); });
+    connect(&m_antennaIq, &FlexAntennaIqSource::sliceObserved, this, &IRadioBackend::sliceObserved);
+    connect(&m_antennaIq, &FlexAntennaIqSource::lost, this, &IRadioBackend::antennaIqLost);
+    connect(this, &IRadioBackend::connectionSessionStarting, &m_antennaIq, &FlexAntennaIqSource::sessionEnded);
+    connect(this, &IRadioBackend::disconnected, &m_antennaIq, &FlexAntennaIqSource::sessionEnded);
+    m_antennaIq.setSink([this](const QString& command, const RadioControlCompletion& reply) {
+        return m_setupSink && m_setupSink(command, reply);
+    });
+    m_antennaIq.setClientHandleProvider([this] {
+        return m_daxTxClientHandleProvider ? m_daxTxClientHandleProvider() : 0;
+    });
     connect(&m_statusIngress, &FlexStatusIngress::dvkStatusObserved, this, &IRadioBackend::dvkStatusObserved);
     connect(&m_statusIngress, &FlexStatusIngress::navtexStatusObserved, this, &IRadioBackend::navtexStatusObserved);
     connect(&m_statusIngress, &FlexStatusIngress::radioStatusObserved, this, &FlexBackend::acceptRadioStatus);
@@ -872,6 +893,11 @@ RadioCapabilities FlexBackend::capabilities() const
     // max_slices=4 as separate keys, and nothing guarantees they stay equal.
     caps.maxPanadapters =
         m_reportedMaxPanadapters > 0 ? m_reportedMaxPanadapters : mc.maxSlices;
+    if (mc.isDiversityAllowed) {
+        // FlexLib v4.3.16 FeatureLicense.cs:191; the gain as measured (#8354).
+        caps.diversityControl = RadioCapabilities::DiversityControl{
+            QStringLiteral("div_esc")};
+    }
     caps.hasExtendedDsp = mc.hasExtendedDsp();
     caps.daxIqSampleRates = mc.daxIqSampleRates();
     caps.nrsLevelControl = RadioCapabilities::NrsLevelControl{nrsLevelMaximum()};

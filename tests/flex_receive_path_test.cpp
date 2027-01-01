@@ -63,6 +63,21 @@ public:
         for (int i = 0; i < 4; ++i) { qToBigEndian<qint16>(12800 + i * 128, raw + 64 + 2 * i); }
         stream.decodeWaterfallTile(raw, packet.size(), false, id);
     }
+    // A whole FFT frame as it comes from the radio, every point at `row`.
+    static void fftPacket(PanadapterStream& stream, quint32 id, quint32 frame, quint16 row)
+    {
+        QByteArray packet(48, '\0');
+        auto* raw = reinterpret_cast<uchar*>(packet.data());
+        qToBigEndian<quint32>(0x3850000c, raw);
+        qToBigEndian<quint32>(id, raw + 4);
+        qToBigEndian<quint32>(PanadapterStream::PCC_FFT, raw + 12);
+        qToBigEndian<quint16>(4, raw + 30);
+        qToBigEndian<quint16>(2, raw + 32);
+        qToBigEndian<quint16>(4, raw + 34);
+        qToBigEndian<quint32>(frame, raw + 36);
+        for (int i = 0; i < 4; ++i) { qToBigEndian<quint16>(row, raw + 40 + 2 * i); }
+        stream.processDatagram(packet);
+    }
     static void displayPacket(PanadapterStream& stream, quint32 id)
     {
         QByteArray packet(48, '\0');
@@ -187,6 +202,39 @@ void registrationLifecycle()
           "previously refused waterfall can be admitted after retirement");
 }
 
+void anotherPictureInItsPlace()
+{
+    quint64 wake = 0;
+    auto delivery = std::make_shared<FlexReceiveData>([&](quint64 generation) { wake = generation; });
+    PanadapterStream stream(nullptr, delivery);
+    constexpr quint32 pan = 0x40000000u;
+    constexpr quint32 other = 0x40000001u;
+    delivery->begin();
+    stream.registerPanStream(pan);
+    stream.setYPixels(pan, 500);
+    stream.setDbmRange(pan, -140.0f, -40.0f);
+    const auto level = [&](quint32 id, quint32 frame, quint16 row) -> std::optional<float> {
+        FlexReceiveDataTestAccess::fftPacket(stream, id, frame, row);
+        const auto events = delivery->take(wake);
+        const auto* spectrum = events.size() == 1 ? std::get_if<ReceiveSpectrumFrame>(&events.front()) : nullptr;
+        if (!spectrum) { return std::nullopt; }
+        check(spectrum->streamId == pan, "a picture is always the shown panadapter's");
+        return spectrum->binsDbm.front();
+    };
+    check(level(pan, 5000, 0) == -40.0f && !level(other, 7, 499), "each shows its own, the hidden one nothing");
+    stream.swapDisplay({pan, 0x42000000u, other, 0x42000001u});
+    const auto shown = level(other, 8, 499);
+    check(shown && std::abs(*shown + 140.0f) < .01f, "the other picture, at once and on the same scale");
+    check(!level(pan, 5001, 0), "its own is dropped meanwhile");
+    stream.setDbmRange(pan, -120.0f, -20.0f);
+    const auto rescaled = level(other, 9, 499);
+    check(rescaled && std::abs(*rescaled + 120.0f) < .01f, "a new range counts for it too");
+    stream.swapDisplay({});
+    check(level(pan, 12, 0) == -20.0f && !level(other, 10, 499), "and back");
+    stream.swapDisplay({pan, 0x42000000u, other, 0x42000001u});
+    stream.unregisterPanStream(pan);
+    check(!level(other, 11, 499), "no picture for a panadapter that is gone");
+}
 void repeatedSessionStart()
 {
     FlexBackend backend;
@@ -407,6 +455,7 @@ int main(int argc, char** argv)
     TestSettingsProfile profile("flex-receive-path");
     QCoreApplication app(argc, argv);
     registrationLifecycle();
+    anotherPictureInItsPlace();
     repeatedSessionStart();
     nestedDelivery();
     meterClock();

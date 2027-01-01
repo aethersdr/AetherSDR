@@ -39,6 +39,9 @@ struct DaxIqFrame {
     QVector<float> samples;
     std::shared_ptr<const std::atomic_bool> active;
     qint64 producedNs{};
+    // The radio's own time of the first sample; 0 if the packet has none. The
+    // streams of one radio share this clock.
+    qint64 radioTimeNs{};
     bool discontinuity{};
 
     bool current() const { return active && active->load(std::memory_order_acquire); }

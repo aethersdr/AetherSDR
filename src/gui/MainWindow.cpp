@@ -38,8 +38,9 @@
 #include "MqttSettingsDialog.h"
 #include "core/MqttAntennaAlias.h"
 #include "core/MqttRadioState.h"
-#include "core/MqttSettings.h"
 #endif
+#include "core/MqttRotorHeading.h"
+#include "core/MqttSettings.h"
 #include "ConnectionPanel.h"
 #include "Theme.h"
 #include "ClientDisconnectDialog.h"
@@ -88,6 +89,8 @@
 #include "VfoWidget.h"
 #include "AppletPanel.h"
 #include "DemoApplet.h"
+#include "GreenHeronApplet.h"
+#include "models/GreenHeronModel.h"
 #include "LpMeterApplet.h"
 #include "containers/ContainerManager.h"
 #include "RxApplet.h"
@@ -207,6 +210,8 @@
 #include "AetherRxDialog.h"
 #include "StripAgcPanel.h"
 #include "core/AetherAgcController.h"
+#include "models/DiversityModel.h"
+#include "StripDiversityPanel.h"
 #include "core/TxKeyingMarker.h"
 #include "ModeFilterPresets.h"
 #include "StripEqPanel.h"
@@ -1236,6 +1241,29 @@ MainWindow::MainWindow(QWidget* parent)
     m_audio->moveToThread(m_audioThread);
     m_aetherAgc = new AetherAgcController(m_audio, &m_radioModel, this);
     m_aetherAgc->setSliceSource([this] { return activeSlice(); });
+    m_diversity = new DiversityModel(m_radioModel, this);
+    m_diversity->setSliceSource([this] { return activeSlice(); });
+    connect(m_diversity, &DiversityModel::changed, this, [this] {
+        const QString shown = m_diversity->isSecondShown() ? m_diversity->panId() : QString();
+        for (PanadapterModel* pan : m_radioModel.panadapters()) {
+            if (SpectrumWidget* sw = m_panStack ? m_panStack->spectrum(pan->panId()) : nullptr) {
+                sw->setShownAntenna(pan->panId() == shown ? m_diversity->antenna(true) : QString());
+            }
+        }
+    });
+    m_mqttHeading = std::make_unique<MqttRotorHeading>();
+    m_diversity->setHeadingSource([this](const QString& band) -> std::optional<double> {
+        // Switched on by the operator, so it comes before a rotator found here.
+        if (isMqttTopicEnabled(QString(kRotorHeadingTopic))) {
+            if (const auto heading = m_mqttHeading->heading(band)) { return heading; }
+        }
+        // With more than one it isn't known which of them turns these antennas.
+        const GreenHeronApplet* applet = m_appletPanel ? m_appletPanel->greenHeronApplet() : nullptr;
+        const GreenHeronModel* rotators = applet ? applet->model() : nullptr;
+        const QStringList names = rotators ? rotators->rotorNames() : QStringList{};
+        if (names.size() != 1 || !rotators->isRotorLive(names.first())) { return std::nullopt; }
+        return rotators->rotorState(names.first()).heading;
+    });
     AetherSDR::startStreamThread(m_audioThread);   // High QoS; see AppActivity.h
     const auto updateAetherDspPolicy = [this](bool) {
         updateAetherDspModePolicy();
@@ -2767,6 +2795,9 @@ MainWindow::~MainWindow()
     if (m_aetherAgc) {
         m_aetherAgc->shutDown();
     }
+    if (m_diversity) {
+        m_diversity->setOn(false);  // while there is a radio to give things back to
+    }
 
 #ifdef HAVE_WEBSOCKETS
     // Stop TCI producers while both the model and audio consumer are alive.
@@ -3320,6 +3351,7 @@ AetherRxDialog* MainWindow::ensureAetherRxDialog()
         if (auto* w = m_rxDialog->widget()) wireAetherDspWidget(w);
         m_rxDialog->agcPanel()->setRadio(&m_radioModel);
         m_rxDialog->agcPanel()->setController(m_aetherAgc);
+        m_rxDialog->diversityPanel()->setModel(m_diversity);
         // A band change can replace the active slice by one of the same number.
         // Queued: the active slice settles after the signal.
         const auto giveSlice = [this] {
@@ -4974,7 +5006,9 @@ void MainWindow::showAgcCalibrationDialog(int sliceId)
     // Provide the measured RF noise floor for the slice's pan (quiet-spot guard).
     AgcCalibrationDialog::NoiseFloorFn floorFn = [this](SliceModel* s) -> float {
         SpectrumWidget* sw = s ? spectrumForSlice(s) : nullptr;
-        return sw ? sw->noiseFloorDbm() : std::numeric_limits<float>::quiet_NaN();
+        // While the picture is another antenna's, so is its floor.
+        return sw && sw->shownAntenna().isEmpty() ? sw->noiseFloorDbm()
+                                                  : std::numeric_limits<float>::quiet_NaN();
     };
     // A canon dialog, so not showOrRaisePersistent(): that applies View →
     // Frameless Window, which a CanonWindow does not follow.
@@ -12263,7 +12297,8 @@ void MainWindow::onSpectrumReadyForSHistory(quint32 streamId, const QVector<floa
         auto* panStack = m_panStack;
         SpectrumWidget* sw = panStack ? panStack->spectrum(pan->panId()) : nullptr;
         std::optional<float> noiseFloor;
-        if (sw && sw->noiseFloorDbm() > -500.0f) {
+        // Not the other antenna's, while that one is shown.
+        if (sw && sw->shownAntenna().isEmpty() && sw->noiseFloorDbm() > -500.0f) {
             noiseFloor = sw->noiseFloorDbm();
         }
 

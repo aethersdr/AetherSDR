@@ -59,6 +59,7 @@
 
 #include <algorithm>
 #include <cstdio>
+#include <utility>
 #include <memory>
 
 using namespace AetherSDR;
@@ -240,6 +241,17 @@ int main(int argc, char** argv)
         QString model = QStringLiteral("FLEX-8600");
         backend.setModelProvider([&model] { return model; });
 
+        // Diversity takes two receivers: the models with one don't declare it.
+        const QString before = model;
+        for (const auto& [name, two] : {std::pair{"FLEX-8600", true}, std::pair{"FLEX-6700", true},
+                                        std::pair{"FLEX-8400", false}, std::pair{"FLEX-6500", false}}) {
+            model = QString::fromLatin1(name);
+            const auto diversity = backend.capabilities().diversityControl;
+            check(diversity.has_value() == two, "diversity is declared by the two-receiver models only");
+            check(!diversity || diversity->requiredLicenseFeature == QLatin1String("div_esc"),
+                  "diversity names its license");
+        }
+        model = before;
         check(backend.capabilities().maxSlices == 4
                   && backend.capabilities().maxPanadapters == 4,
               "with nothing declared the model table supplies both counts");

@@ -344,6 +344,8 @@ public:
     // licenseFeaturesChanged() like the other entitlement inputs.
     bool dvkLicenseRefused() const { return m_dvkModel.licenseRefused(); }
     bool licenseFeatureEnabled(const QString& name) const;
+    // While a profile loads, writes to the radio's state are dropped.
+    bool profileLoadRadioStateWritesHeld() const;
     QString licenseFeatureReason(const QString& name) const;
     QString autoAgcThresholdUnavailableReason(const SliceModel* slice) const;
     // Empty when the radio has this noise filter and has not reported it
@@ -1632,6 +1634,11 @@ signals:
     // This client is about to close a live session. Commands still reach the
     // radio, so whoever holds a radio setting can give it back here.
     void aboutToDisconnect();
+    // A global profile, which keeps every panadapter, is about to be stored:
+    // whoever has put one in the radio takes it out here.
+    void globalProfileAboutToBeStored();
+    // IRadioBackend::antennaIqLost, for whoever asked for the IQ.
+    void antennaIqLost();
     // The desktop's own TUNE control asked to stop a tune that another
     // producer holds. It released nothing; the holder may end its own.
     void localTuneStopUnheld();
@@ -2223,7 +2230,6 @@ private:
     void sendWaterfallBlackLevel(const QString& panId, int level, bool reportDrop);
     bool m_wfAutoBlackOn{true};         // mirrors the client auto-black on/off
     bool m_wfAutoBlackRadioSide{false}; // false = client-side, true = radio-side
-    bool profileLoadRadioStateWritesHeld() const;
     void recoverUnconfirmedProfileLoad();
     // Raw senders (#4142): the single pan touchpoint for wire-string building.
     // dispatchPanCenterBandwidth re-clamps against the pan's current geometry,

@@ -810,6 +810,7 @@ void PanadapterStream::clearDisplaysLocked()
     m_knownPanStreams.clear();
     m_knownWfStreams.clear();
     m_yPixels.clear();
+    m_displaySwap = {};
     m_dbmRanges.clear();
     m_dbmRangeGenerations.clear();
     m_pendingDbmRanges.clear();
@@ -921,6 +922,26 @@ bool PanadapterStream::cancelPendingDbmRange(quint32 streamId)
     return removed;
 }
 
+void PanadapterStream::swapDisplay(const DisplaySwap& swap)
+{
+    QMutexLocker lock(&m_streamMutex);
+    // The other stream counts its frames on its own: against the last one of
+    // this stream all of them could be taken for late.
+    for (const DisplaySwap& each : {m_displaySwap, swap}) {
+        m_frames.remove(each.pan);
+        m_wfFrames.remove(each.waterfall);
+    }
+    m_displaySwap = swap;
+}
+
+quint32 PanadapterStream::shownStreamLocked(quint32 streamId, bool waterfall) const
+{
+    const quint32 shown = waterfall ? m_displaySwap.waterfall : m_displaySwap.pan;
+    const quint32 source = waterfall ? m_displaySwap.sourceWaterfall : m_displaySwap.sourcePan;
+    if (!shown || !source) { return streamId; }
+    return streamId == source ? shown : streamId == shown ? 0 : streamId;
+}
+
 void PanadapterStream::setYPixels(quint32 streamId, int yPixels)
 {
     QMutexLocker lock(&m_streamMutex);
@@ -1005,6 +1026,7 @@ void PanadapterStream::processDatagram(const QByteArray& data)
     quint64 daxRoute = 0;
     std::shared_ptr<std::atomic_bool> iqLease;
     bool isPan = false, isWf = false;
+    quint32 shownId = streamId;  // whose picture it is, 0: nobody's
     bool logFirstDaxPacket = false;
     bool logFirstIqPacket = false;
     {
@@ -1028,6 +1050,13 @@ void PanadapterStream::processDatagram(const QByteArray& data)
         }
         isPan = m_knownPanStreams.isEmpty() || m_knownPanStreams.contains(streamId);
         isWf  = m_knownWfStreams.isEmpty() || m_knownWfStreams.contains(streamId);
+        if (pcc == PCC_FFT || pcc == PCC_WATERFALL) {
+            shownId = shownStreamLocked(streamId, pcc == PCC_WATERFALL);
+            if (shownId != streamId) {
+                isPan = m_knownPanStreams.contains(shownId);
+                isWf = m_knownWfStreams.contains(shownId);
+            }
+        }
 
         // #3856 Layer A leak detector: a display packet for a stream we ONCE
         // registered but no longer own is a stream the radio is still sending
@@ -1283,6 +1312,12 @@ void PanadapterStream::processDatagram(const QByteArray& data)
         frame.streamId = streamId;
         frame.sampleRate = rate;
         frame.producedNs = PcmFrame::clockNs();
+        // Seconds, and picoseconds within the second (TSF type 2, real time).
+        const quint32 header = qFromBigEndian<quint32>(raw);
+        if ((header & 0x00C00000u) != 0 && (header & 0x00300000u) == 0x00200000u) {
+            frame.radioTimeNs = qint64{qFromBigEndian<quint32>(raw + 16)} * 1'000'000'000
+                + static_cast<qint64>(qFromBigEndian<quint64>(raw + 20) / 1000);
+        }
         frame.samples.resize(payloadBytes / 4);
         // Flex IQ is float32le, unlike the network-order audio packets.
         for (qsizetype i = 0; i < frame.samples.size(); ++i) {
@@ -1311,11 +1346,11 @@ void PanadapterStream::processDatagram(const QByteArray& data)
     switch (pcc) {
     case PCC_FFT:
         if (!isPan) return;
-        decodeFFT(raw, data.size(), hasTrailer, streamId);
+        decodeFFT(raw, data.size(), hasTrailer, shownId);
         return;
     case PCC_WATERFALL:
         if (!isWf) return;
-        decodeWaterfallTile(raw, data.size(), hasTrailer, streamId);
+        decodeWaterfallTile(raw, data.size(), hasTrailer, shownId);
         return;
     case PCC_METER:
         decodeMeterData(raw, data.size(), hasTrailer);
