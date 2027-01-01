@@ -12510,10 +12510,6 @@ void RadioModel::applyStreamStatus(const StreamStatusDelta& stream)
     handleRemoteAudioRxStreamStatus(stream);
     if (generation != m_backendReceiverGeneration) { return; }
     traceDaxStreamStatus(stream);
-    // A type-less removal also retires sequence history for non-DAX streams.
-    if (stream.object == StreamStatusDelta::Object::Stream && stream.removed && m_panStream) {
-        m_panStream->restartStreamSequence(stream.streamId);
-    }
 }
 
 void RadioModel::traceDaxStreamStatus(const StreamStatusDelta& stream)
