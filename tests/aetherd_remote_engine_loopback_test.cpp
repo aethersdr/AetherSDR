@@ -9,7 +9,7 @@
 //  - rule 3: intents paced at 1/ms for 3 s stay inside the client bucket at
 //    the real server limits, the session stays open and the slice ends at the
 //    last value; a conflicting change is re-read and retried with the intent;
-//  - rule 4: slice add/remove and a forced resync reach the seam;
+//  - rule 4: slice add/remove and valid events after an unrelated frame reach the seam;
 //  - a wrong certificate fingerprint fails before hello; keying sends nothing.
 // Binds 127.0.0.1 on an ephemeral port and a local socket in a private runtime
 // directory. Needs the openssl tool; exits 77 (skipped) without it.
@@ -274,19 +274,16 @@ int main(int argc, char* argv[])
         (void)engine.resources.remove({"slice", "radio-1", "1"});
         check(waitUntil([&] { return seam.removed.contains(1); }), "rule 4: a removed slice is retired");
         backend.receiveTextForTest(QString::fromUtf8(QJsonDocument(QJsonObject{
-            {"v", 1}, {"event", "resource.changed"}, {"sequence", 1'000'000},
+            {"v", 1}, {"event", "resource.changed"}, {"sequence", 1'000'000}, {"sessionId", "other"},
             {"resource", QJsonObject{{"type", "slice"}, {"radioSession", "radio-1"}, {"id", "9"}}},
             {"revision", 1}, {"value", QJsonObject{{"id", "9"}, {"panadapterId", "0x40000000"}, {"frequencyHz", 1'000'000}}}})
             .toJson(QJsonDocument::Compact)));
-        check(seam.slices.contains(9), "a stale slice the engine no longer has (injected)");
-        const int subscribes = backend.sentMethodsForTest().count("resource.subscribe");
-        backend.receiveTextForTest(QString::fromUtf8(QJsonDocument(QJsonObject{
-            {"v", 1}, {"event", "resource.resyncRequired"}, {"sequence", 1'000'001},
-            {"subscriptionsInvalidated", true}}).toJson(QJsonDocument::Compact)));
-        check(waitUntil([&] { return seam.removed.contains(9); }),
-              "rule 4: resync takes a fresh snapshot, which retires what the engine lacks");
-        check(backend.sentMethodsForTest().count("resource.subscribe") == subscribes + 1,
-              "rule 4: the resync cost one subscribe");
+        check(!seam.slices.contains(9), "an uncorrelated high sequence cannot invent a slice");
+        radio.publishSlice("2");
+        check(waitUntil([&] { return seam.slices.contains(2); }),
+              "the next real event survives an uncorrelated high sequence");
+        (void)engine.resources.remove({"slice", "radio-1", "2"});
+        check(waitUntil([&] { return seam.removed.contains(2); }), "the second test slice retires");
 
         // ---- TX absent, then rule 2 ----------------------------------------
         const qsizetype sentBefore = backend.sentMethodsForTest().size();
@@ -366,6 +363,26 @@ int main(int argc, char* argv[])
         Seam otherSeam(&other);
         other.connectRadio(requestFor(fingerprint, port));
         check(waitUntil([&] { return !otherSeam.slices.isEmpty(); }), "a second client connects");
+        const ResourceAddress meter{"meter", "radio-1", "0"};
+        const ResourceAddress rail{"meter", "radio-1", "19"};
+        const auto publish = [&](const ResourceAddress& address, double value, int observation) {
+            const bool level = address.id == "0";
+            (void)engine.resources.upsert(address, {{"id", address.id},
+                {"definition", QJsonObject{{"source", level ? "SLC" : "RAD"}, {"sourceIndex", 0},
+                    {"name", level ? "LEVEL" : "+13.8A"}, {"unit", level ? "dBm" : "Volts"},
+                    {"minimum", -160}, {"maximum", 30}, {"description", "RX"}}},
+                {"sample", QJsonObject{{"known", true}, {"fresh", true}, {"valid", true},
+                    {"value", value}, {"ageMs", 0}, {"observation", observation}}}});
+        };
+        QSignalSpy secondSamples(&other, &IRadioBackend::receiveMetersReady);
+        publish(meter, -87, 1);
+        publish(rail, 13.5, 2);
+        check(waitUntil([&] {
+            return model.meterModel().sLevelForSlice(0) == -87 && secondSamples.size() == 2
+                && model.meterModel().hasSupplyVoltage() && model.meterModel().supplyVolts() == 13.5f
+                && model.backendCapabilities().hasSupplyVoltageTelemetry;
+        }), "both clients receive live observations, including a late supply rail");
+        check(!model.backendCapabilities().canTransmit, "telemetry cannot grant TX");
         other.setSliceFrequency(0, 10'136'000.0);
         check(waitUntil([&] {
                   return !model.slices().isEmpty() && std::abs(model.slices().first()->frequency() - 10.136) < 1e-9;
@@ -375,6 +392,20 @@ int main(int argc, char* argv[])
         check(mirror && mirror->sentMethodsForTest() == afterConnect,
               "the mirrored change makes the model's backend send nothing (no echo)");
         other.disconnectRadio();
+        for (int i = 3; i < 24; ++i) {
+            publish(rail, 13.5, i);
+            spin(100);
+        }
+        check(!model.meterModel().sLevelForSlice(0) && !model.meterModel().meterDef(0)
+              && model.meterModel().hasSupplyVoltage() && model.meterModel().supplyVoltsAgeMs() < 500,
+              "the stopped receiver expires while a constant supply remains live");
+        publish(meter, -91, 24);
+        (void)engine.resources.remove(rail);
+        check(waitUntil([&] {
+            return model.meterModel().sLevelForSlice(0) == -91 && !model.meterModel().hasSupplyVoltage()
+                && !model.backendCapabilities().hasSupplyVoltageTelemetry;
+        }), "a new sample recovers independently of the withdrawn supply");
+        check(mirror && mirror->sentMethodsForTest() == afterConnect, "observing uses no extra requests");
         model.disconnectFromRadio();
         spin(300);
     }

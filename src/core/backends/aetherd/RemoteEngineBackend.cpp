@@ -13,6 +13,9 @@
 #include <QSslConfiguration>
 #include <QSslError>
 #include <QUrl>
+#include <QPointer>
+#include <QSet>
+#include <algorithm>
 #include <QWebSocket>
 
 #include <climits>
@@ -25,6 +28,7 @@ namespace AetherSDR::aetherd {
 namespace {
 
 const QString kRadioSession = QStringLiteral("radio-1");
+constexpr qint64 kFreshMs = 1500; // MeterModel::kVitalsFreshMs
 constexpr qsizetype kRecentMethodLimit = 512;
 
 QList<RemoteEngineBackend::InterfaceAddress> upNetworkInterfaces()
@@ -61,7 +65,8 @@ int priority(const QString& type)
 {
     if (type == QLatin1String("radioSession")) { return 0; }
     if (type == QLatin1String("panadapter")) { return 1; }
-    return 2;
+    if (type == "slice") { return 2; }
+    return 3;
 }
 
 } // namespace
@@ -88,12 +93,16 @@ RemoteEngineBackend::RemoteEngineBackend(Options options, QObject* parent)
     : IRadioBackend(parent), m_options(withDefaults(std::move(options))),
       m_scheduler(m_options.clockMs)
 {
+    m_expiry.setTimerType(Qt::PreciseTimer);
+    m_expiry.setInterval(50);
+    connect(&m_expiry, &QTimer::timeout, this, &RemoteEngineBackend::expireMeters);
     m_pumpTimer.setSingleShot(true);
     connect(&m_pumpTimer, &QTimer::timeout, this, [this] { pump(); });
 }
 
 RemoteEngineBackend::~RemoteEngineBackend()
 {
+    if (m_epoch) { m_epoch->active = false; }
     // Rule 5: no signal after this point; the socket is torn down quietly.
     ++m_generation;
     if (m_socket) {
@@ -137,7 +146,11 @@ QString RemoteEngineBackend::fingerprintOf(const QByteArray& certificateDer)
 RadioCapabilities RemoteEngineBackend::capabilities() const
 {
     const auto session = m_cache.constFind(resourceKey(QStringLiteral("radioSession"), {}, kRadioSession));
-    return capabilitiesFrom(session == m_cache.constEnd() ? QJsonObject{} : session->value, m_agcMode);
+    auto caps = capabilitiesFrom(session == m_cache.constEnd() ? QJsonObject{} : session->value, m_agcMode);
+    caps.hasSupplyVoltageTelemetry = m_support.supply;
+    caps.hasPaTemperatureTelemetry = m_support.temperature;
+    if (m_support.overload) { caps.frontEndOverloadObservation.emplace(); }
+    return caps;
 }
 
 void RemoteEngineBackend::connectRadio(const RadioConnectRequest& request)
@@ -170,6 +183,13 @@ void RemoteEngineBackend::openSocket(const RemoteEngineRecord& record, bool tail
     }
     const quint64 generation = ++m_generation;
     m_tailnet = tailnet;
+    m_coverage = Coverage::All;
+    m_publishedSupport = {};
+    m_staging = false;
+    m_retired.clear();
+    m_serial.clear();
+    m_family.clear();
+    m_model.clear();
     m_pin = record.engineId;
     m_token = record.token;
     m_sessionId.clear();
@@ -266,7 +286,7 @@ void RemoteEngineBackend::sendNow(Pending::Kind kind, const QString& method, con
 
 void RemoteEngineBackend::schedulePump()
 {
-    if (m_phase != Phase::Live) { return; }
+    if (m_phase != Phase::Live || !m_socket) { return; }
     const std::optional<qint64> wait = m_scheduler.msUntilReady();
     if (!wait) { return; }
     if (*wait == 0) {
@@ -306,20 +326,23 @@ void RemoteEngineBackend::subscribe()
 {
     if (m_phase != Phase::Live || m_subscribePending) { return; }
     m_subscribePending = true;
-    m_scheduler.enqueuePlain(QStringLiteral("resource.subscribe"), QJsonObject{
-        {QStringLiteral("resources"), QJsonArray{
-             QJsonObject{{QStringLiteral("type"), QStringLiteral("radioSession")}},
-             QJsonObject{{QStringLiteral("type"), QStringLiteral("slice")},
-                         {QStringLiteral("radioSession"), kRadioSession}},
-             QJsonObject{{QStringLiteral("type"), QStringLiteral("panadapter")},
-                         {QStringLiteral("radioSession"), kRadioSession}}}}});
+    QJsonArray selectors{QJsonObject{{"type", "radioSession"}},
+                         QJsonObject{{"type", "slice"}, {"radioSession", kRadioSession}},
+                         QJsonObject{{"type", "panadapter"}, {"radioSession", kRadioSession}}};
+    if (m_coverage != Coverage::Core) {
+        selectors.append(QJsonObject{{"type", "meter"}, {"radioSession", kRadioSession}});
+    }
+    if (m_coverage == Coverage::All) {
+        selectors.append(QJsonObject{{"type", "frontEndOverload"}, {"radioSession", kRadioSession}});
+    }
+    m_scheduler.enqueuePlain(QStringLiteral("resource.subscribe"), {{"resources", selectors}});
     schedulePump();
 }
 
 void RemoteEngineBackend::onText(const QString& text)
 {
     const QJsonObject message = QJsonDocument::fromJson(text.toUtf8()).object();
-    if (message.isEmpty()) { return; }
+    if (message.value("v") != 1 || (message.contains("event") && message.contains("id"))) { return; }
     if (message.contains(QStringLiteral("event"))) {
         onEvent(message);
     } else if (message.contains(QStringLiteral("id"))) {
@@ -329,8 +352,11 @@ void RemoteEngineBackend::onText(const QString& text)
 
 void RemoteEngineBackend::onResponse(const QJsonObject& message)
 {
+    if (message.contains("sessionId") && message.value("sessionId") != m_sessionId) { return; }
     const auto found = m_pending.find(message.value(QStringLiteral("id")).toString());
     if (found == m_pending.end()) { return; }
+    QPointer<RemoteEngineBackend> owner(this);
+    const quint64 socketGeneration = m_generation;
     const Pending pending = *found;
     m_pending.erase(found);
     const QJsonObject error = message.value(QStringLiteral("error")).toObject();
@@ -351,32 +377,57 @@ void RemoteEngineBackend::onResponse(const QJsonObject& message)
             return;
         }
         m_sessionId = result.value(QStringLiteral("sessionId")).toString();
+        if (m_sessionId.isEmpty()) { fail(tr("Missing remote session identity.")); return; }
         m_scheduler.setLimits(RemoteEngineScheduler::clientLimits(
             result.value(QStringLiteral("limits")).toObject()));
         m_phase = Phase::Live;
         m_connected = true;
-        emit connected();
-        subscribe();
+        {
+            QPointer<RemoteEngineBackend> self(this);
+            const auto generation = m_generation;
+            emit connected();
+            if (self && generation == m_generation) { subscribe(); }
+        }
         return;
-    case Pending::Kind::Subscribe:
+    case Pending::Kind::Subscribe: {
         m_subscribePending = false;
         if (!code.isEmpty()) {
+            const QString reason = error.value("message").toString();
+            const QString type = error.value("data").toObject().value("type").toString();
+            const bool unsupported = code == "request.invalid_params" && reason == "unsupported resource type"
+                && (type == "meter" || (type == "frontEndOverload" && m_coverage == Coverage::All));
+            const bool oversized = code == "transport.limit_exceeded"
+                && reason == "subscription baseline is too large; narrow selectors";
+            if (m_coverage != Coverage::Core && (unsupported || oversized)) {
+                m_coverage = m_coverage == Coverage::All ? Coverage::Meters : Coverage::Core;
+                subscribe();
+                return;
+            }
             fail(tr("The engine refused the subscription (%1).").arg(code));
             return;
         }
-        m_lastSequence = std::max(m_lastSequence,
-                                  result.value(QStringLiteral("sequence")).toInteger(-1));
-        applyBaseline(result.value(QStringLiteral("resources")).toArray(), true);
+        const qint64 sequence = result.value("sequence").toInteger(-1);
+        QPointer<RemoteEngineBackend> self(this);
+        const auto generation = m_generation;
+        if (sequence < 0 || !result.value("resources").isArray()
+            || !applyBaseline(result.value("resources").toArray())) {
+            if (self && generation == m_generation) { fail(tr("Invalid remote engine snapshot.")); }
+            return;
+        }
+        m_lastSequence = sequence;
         m_snapshotReady = true;
         refreshCapabilities();
-        schedulePump();
+        if (self && generation == m_generation) { schedulePump(); }
         return;
+    }
     case Pending::Kind::Get: {
         const qint64 revision = result.value(QStringLiteral("revision")).toInteger(-1);
-        if (code.isEmpty() && revision >= 0) {
+        if (code.isEmpty() && revision > 0 && m_retryIntents.contains(pending.resourceKey)
+            && resourceKey(result.value("resource").toObject()) == pending.resourceKey) {
             applyResource(result.value(QStringLiteral("resource")).toObject(),
                           quint64(revision),
                           result.value(QStringLiteral("value")).toObject());
+            if (!owner || socketGeneration != m_generation) { return; }
         }
         // The conflicted intent this re-read serves is retried once, unless a
         // newer intent for the same method is already queued (latest wins).
@@ -423,84 +474,398 @@ void RemoteEngineBackend::onResponse(const QJsonObject& message)
             }
         }
     }
-    schedulePump();
+    if (owner && socketGeneration == m_generation) { schedulePump(); }
 }
 
 void RemoteEngineBackend::onEvent(const QJsonObject& message)
 {
-    const qint64 sequence = message.value(QStringLiteral("sequence")).toInteger(-1);
-    // Sequences rise but skip numbers: the engine coalesces a resource's queued
-    // events to the newest complete value. Only an out-of-order one is stale.
-    if (sequence <= m_lastSequence) { return; }
+    const qint64 sequence = message.value("sequence").toInteger(-1);
+    if (m_phase != Phase::Live || !m_snapshotReady || message.value("v") != 1
+        || message.value("sessionId") != m_sessionId || sequence <= m_lastSequence) { return; }
+    const QString event = message.value("event").toString();
+    if (event == "resource.resyncRequired") {
+        if (!message.value("subscriptionsInvalidated").toBool()) { return; }
+        m_snapshotReady = false;
+        m_lastSequence = sequence;
+        m_pending.clear();
+        m_retryIntents.clear();
+        m_scheduler.clear();
+        QPointer<RemoteEngineBackend> self(this);
+        const auto generation = m_generation;
+        resetTelemetry(true);
+        if (self && m_generation == generation) { subscribe(); }
+        return;
+    }
+    const QJsonObject address = message.value("resource").toObject();
+    const qint64 revision = message.value("revision").toInteger(-1);
+    if ((event != "resource.changed" && event != "resource.removed")
+        || revision <= 0 || !validAddress(address) || quint64(revision) <= lastRevision(address)) {
+        return;
+    }
+    if (event == "resource.changed" && address.value("type") != "meter"
+        && address.value("type") != "frontEndOverload"
+        && message.value("value").toObject().value("id") != address.value("id")) { return; }
+    // Sequence gaps are normal when complete observations coalesce.
     m_lastSequence = sequence;
-    const QString event = message.value(QStringLiteral("event")).toString();
-    if (event == QLatin1String("resource.changed")) {
-        const qint64 revision = message.value(QStringLiteral("revision")).toInteger(-1);
-        if (revision < 0) { return; }
-        applyResource(message.value(QStringLiteral("resource")).toObject(),
-                      quint64(revision),
-                      message.value(QStringLiteral("value")).toObject());
-    } else if (event == QLatin1String("resource.removed")) {
-        removeResource(message.value(QStringLiteral("resource")).toObject());
-    } else if (event == QLatin1String("resource.resyncRequired")) {
-        subscribe();
+    if (event == "resource.removed") {
+        retire(address, quint64(revision));
+    } else {
+        applyResource(address, quint64(revision), message.value("value").toObject());
     }
 }
 
-void RemoteEngineBackend::applyBaseline(const QJsonArray& resources, bool replaceAll)
+bool RemoteEngineBackend::applyBaseline(const QJsonArray& resources)
 {
     QList<QJsonObject> ordered;
-    for (const QJsonValue& entry : resources) { ordered.append(entry.toObject()); }
-    std::stable_sort(ordered.begin(), ordered.end(), [](const QJsonObject& a, const QJsonObject& b) {
-        return priority(a.value(QStringLiteral("resource")).toObject().value(QStringLiteral("type")).toString())
-            < priority(b.value(QStringLiteral("resource")).toObject().value(QStringLiteral("type")).toString());
-    });
-    if (replaceAll) {
-        QSet<QString> present;
-        for (const QJsonObject& entry : ordered) {
-            present.insert(resourceKey(entry.value(QStringLiteral("resource")).toObject()));
+    QSet<QString> present;
+    for (const QJsonValue& item : resources) {
+        const auto entry = item.toObject();
+        const auto address = entry.value("resource").toObject();
+        const auto key = resourceKey(address);
+        const auto revision = entry.value("revision").toInteger(-1);
+        if (!validAddress(address) || present.contains(key) || revision <= 0
+            || !entry.value("value").isObject() || quint64(revision) < lastRevision(address)
+            || quint64(revision) <= m_retired.value(key)) {
+            return false;
         }
-        const QList<QString> keys = m_cache.keys();
-        for (const QString& key : keys) {
-            if (!present.contains(key)) { removeResource(m_cache.value(key).address); }
+        const auto type = address.value("type").toString();
+        if (type != "meter" && type != "frontEndOverload"
+            && entry.value("value").toObject().value("id") != address.value("id")) { return false; }
+        ordered.append(entry);
+        present.insert(key);
+    }
+    std::stable_sort(ordered.begin(), ordered.end(), [](const QJsonObject& a, const QJsonObject& b) {
+        return priority(a.value("resource").toObject().value("type").toString())
+            < priority(b.value("resource").toObject().value("type").toString());
+    });
+    QPointer<RemoteEngineBackend> self(this);
+    const auto generation = m_generation;
+    m_staging = true;
+    m_observations.removeIf([&present](const auto& item) {
+        return !present.contains(resourceKey("meter", kRadioSession, QString::number(item.key())));
+    });
+    const auto entries = m_cache.values();
+    for (const Cached& entry : entries) {
+        if (!present.contains(resourceKey(entry.address))) {
+            retire(entry.address, entry.revision);
+            if (!self || generation != m_generation) { return false; }
         }
     }
     for (const QJsonObject& entry : ordered) {
-        const QJsonObject address = entry.value(QStringLiteral("resource")).toObject();
-        const qint64 revision = entry.value(QStringLiteral("revision")).toInteger(-1);
-        if (revision < 0) { continue; }
-        // A baseline is authoritative even at an equal revision.
-        m_cache.remove(resourceKey(address));
-        applyResource(address, quint64(revision),
-                      entry.value(QStringLiteral("value")).toObject());
+        const auto address = entry.value("resource").toObject();
+        applyResource(address, quint64(entry.value("revision").toInteger()), entry.value("value").toObject());
+        if (!self || generation != m_generation) { return false; }
     }
+    m_staging = false;
+    reconcileMeters();
+    return self && generation == m_generation;
 }
 
 void RemoteEngineBackend::applyResource(const QJsonObject& address, quint64 revision,
                                         const QJsonObject& value)
 {
     const QString key = resourceKey(address);
-    const auto existing = m_cache.constFind(key);
-    if (existing != m_cache.constEnd() && existing->revision >= revision) { return; }
+    if (!validAddress(address) || (!m_staging && revision <= lastRevision(address))) { return; }
+    const QString type = address.value("type").toString();
+    if (type == "meter") {
+        updateMeter(address.value("id").toString().toInt(), revision, value);
+        return;
+    }
+    if (type == "frontEndOverload") {
+        if (m_epoch) {
+            m_overloadRevision = revision;
+            setOverload(overloadFrom(value));
+        }
+        return;
+    }
+    if (value.value("id") != address.value("id")) { return; }
+    if (type == "radioSession" && !updateRadioLifetime(value)) { return; }
     const Cached entry{address, revision, value};
     m_cache.insert(key, entry);
-    const QString type = address.value(QStringLiteral("type")).toString();
-    if (type == QLatin1String("slice")) { publishSlice(entry); }
-    else if (type == QLatin1String("panadapter")) { publishPan(entry); }
-    else if (type == QLatin1String("radioSession")) { publishSession(entry); }
+    if (type == "slice") {
+        QPointer<RemoteEngineBackend> self(this);
+        const auto epoch = m_epoch;
+        publishSlice(entry);
+        if (self && epoch && epoch->current()) { reconcileMeters(); }
+    } else if (type == "panadapter") { publishPan(entry); }
+    else if (type == "radioSession") { publishSession(entry); }
 }
 
 void RemoteEngineBackend::removeResource(const QJsonObject& address)
 {
     const QString key = resourceKey(address);
+    const QString type = address.value("type").toString();
+    const QString id = address.value("id").toString();
+    if (type == "meter") {
+        if (m_observations.remove(id.toInt())) { reconcileMeters(); }
+        return;
+    }
+    if (type == "frontEndOverload") {
+        setOverload(std::nullopt);
+        return;
+    }
     if (!m_cache.remove(key)) { return; }
     m_scheduler.completed(key);
-    const QString type = address.value(QStringLiteral("type")).toString();
-    const QString id = address.value(QStringLiteral("id")).toString();
-    if (type == QLatin1String("slice")) {
-        if (const std::optional<int> slice = canonicalSliceId(id)) { emit sliceRemoved(*slice); }
-    } else if (type == QLatin1String("panadapter")) {
+    m_retryIntents.remove(key);
+    QPointer<RemoteEngineBackend> self(this);
+    const auto generation = m_generation;
+    if (type == "slice") {
+        const int slice = id.toInt();
+        for (auto& observation : m_observations) {
+            const auto& def = observation.meter.definition;
+            if (def.name == "LEVEL" && def.sourceIndex == slice) {
+                observation.pending = false;
+                observation.sampledAt = m_options.clockMs() - kFreshMs;
+            }
+        }
+        reconcileMeters();
+        if (self && generation == m_generation) { emit sliceRemoved(slice); }
+    } else if (type == "panadapter") {
         emit panRemoved(id);
+    } else if (type == "radioSession" && updateRadioLifetime({}) && m_snapshotReady) {
+        refreshCapabilities();
+    }
+}
+
+bool RemoteEngineBackend::validAddress(const QJsonObject& address) const
+{
+    const QString type = address.value("type").toString();
+    const QString id = address.value("id").toString();
+    if (type == "radioSession") {
+        return address.size() == 2 && id == kRadioSession;
+    }
+    if (address.value("radioSession") != kRadioSession) { return false; }
+    if (type == "frontEndOverload") {
+        return m_coverage == Coverage::All && address.size() == 2;
+    }
+    if (address.size() != 3) { return false; }
+    if (type == "meter") { return m_coverage != Coverage::Core && canonicalMeterId(id).has_value(); }
+    if (type == "slice") { return canonicalSliceId(id).has_value(); }
+    return type == "panadapter" && !id.isEmpty() && !id.contains('/');
+}
+
+quint64 RemoteEngineBackend::lastRevision(const QJsonObject& address) const
+{
+    const QString key = resourceKey(address);
+    const QString type = address.value("type").toString();
+    quint64 revision = m_retired.value(key);
+    if (type == "meter") {
+        const auto it = m_observations.constFind(address.value("id").toString().toInt());
+        if (it != m_observations.cend()) { revision = std::max(revision, it->revision); }
+    } else if (type == "frontEndOverload") {
+        revision = std::max(revision, m_overloadRevision);
+    } else if (const auto it = m_cache.constFind(key); it != m_cache.cend()) {
+        revision = std::max(revision, it->revision);
+    }
+    return revision;
+}
+
+void RemoteEngineBackend::retire(const QJsonObject& address, quint64 revision)
+{
+    const QString key = resourceKey(address);
+    m_retired.insert(key, revision);
+    if (m_retired.size() > 128) {
+        m_retired.erase(std::min_element(m_retired.begin(), m_retired.end()));
+    }
+    removeResource(address);
+}
+
+bool RemoteEngineBackend::updateRadioLifetime(const QJsonObject& session)
+{
+    const QJsonObject identity = session.value("identity").toObject();
+    const QString serial = identity.value("serial").toString();
+    const QString model = identity.value("model").toString();
+    const QString family = session.value("family").toString();
+    const auto changed = [](const QString& before, const QString& after) {
+        return !before.isEmpty() && !after.isEmpty() && before != after;
+    };
+    const bool online = session.value("connected").toBool();
+    if (!online || changed(m_serial, serial) || changed(m_family, family) || changed(m_model, model)) {
+        QPointer<RemoteEngineBackend> self(this);
+        const auto generation = m_generation;
+        resetTelemetry(false);
+        if (!self || generation != m_generation) { return false; }
+        m_serial.clear();
+        m_model.clear();
+        m_family.clear();
+        const auto entries = m_cache.values();
+        for (const auto& entry : entries) {
+            if (entry.address.value("type") != "radioSession") {
+                retire(entry.address, entry.revision);
+                if (!self || generation != m_generation) { return false; }
+            }
+        }
+    }
+    if (online) {
+        if (!serial.isEmpty()) { m_serial = serial; }
+        if (!family.isEmpty()) { m_family = family; }
+        if (!model.isEmpty()) { m_model = model; }
+        if (!m_epoch) {
+            m_epoch = std::make_shared<ReceiveDataEpoch>();
+            m_lastTick = m_options.clockMs();
+            m_expiry.start();
+        }
+    }
+    return true;
+}
+
+void RemoteEngineBackend::setOverload(std::optional<FrontEndOverload> state)
+{
+    if (m_overload == state) { return; }
+    m_overload = state;
+    m_support.overload = state.has_value();
+    QPointer<RemoteEngineBackend> self(this);
+    const auto epoch = m_epoch;
+    if (m_snapshotReady) { refreshCapabilities(); }
+    if (self && m_epoch == epoch && m_overload == state) {
+        emit frontEndOverloadChanged(state.value_or(FrontEndOverload{}));
+    }
+}
+
+void RemoteEngineBackend::resetTelemetry(bool preserveSamples)
+{
+    m_expiry.stop();
+    if (m_epoch) { m_epoch->active = false; }
+    m_epoch.reset();
+    m_quietUntil = 0;
+    if (!preserveSamples) { m_observations.clear(); }
+    m_overloadRevision = 0;
+    const bool hadOverload = m_overload.has_value();
+    m_overload.reset();
+    m_support = {};
+    const QList<int> ids = m_instruments.keys();
+    m_instruments.clear();
+    QPointer<RemoteEngineBackend> self(this);
+    const auto generation = m_generation;
+    for (const int id : ids) {
+        emit meterRemoved(id);
+        if (!self || generation != m_generation || m_epoch) { return; }
+    }
+    if (hadOverload) { emit frontEndOverloadChanged({}); }
+}
+
+namespace {
+bool sameInstrument(const MeterDef& a, const MeterDef& b)
+{
+    return a.source == b.source && a.sourceIndex == b.sourceIndex && a.name == b.name
+        && a.unit == b.unit && a.low == b.low && a.high == b.high && a.description == b.description;
+}
+} // namespace
+
+void RemoteEngineBackend::updateMeter(int id, quint64 revision, const QJsonObject& value)
+{
+    if (!m_epoch || (!m_observations.contains(id) && m_observations.size() >= 64)) { return; }
+    const auto meter = remoteMeterFrom(id, value);
+    if (!meter) {
+        if (m_observations.contains(id)) {
+            retire({{"type", "meter"}, {"radioSession", kRadioSession}, {"id", QString::number(id)}}, revision);
+        }
+        return;
+    }
+    const qint64 now = m_options.clockMs();
+    const qint64 sampledAt = now - meter->ageMs;
+    ReceiveReceipt receipt = ReceiveReceipt::now();
+    receipt.monotonicNs -= meter->ageMs * 1'000'000LL;
+    receipt.utcMs -= meter->ageMs;
+    Observation next{*meter, revision, sampledAt, receipt, meter->value.has_value()};
+    auto prior = m_observations.find(id);
+    if (prior != m_observations.end() && sameInstrument(prior->meter.definition, meter->definition)
+        && prior->meter.value && meter->value) {
+        const bool numbered = prior->meter.observation > 0;
+        constexpr qint64 kHalfRange = qint64{1} << 52;
+        const qint64 distance = meter->observation - prior->meter.observation;
+        const bool advanced = meter->observation > 0
+            && ((distance > 0 && distance < kHalfRange) || distance < -kHalfRange);
+        const bool newSample = numbered ? advanced : meter->observation > 0 || prior->meter.value != meter->value;
+        if (!newSample || sampledAt < prior->sampledAt || revision == prior->revision) {
+            next = *prior;
+            next.revision = revision;
+            if (!newSample && prior->meter.observation == meter->observation
+                && sampledAt < next.sampledAt) {
+                next.sampledAt = sampledAt;
+                next.receipt = receipt;
+            }
+            if (m_staging) { next.pending = true; }
+        }
+    }
+    if (now < m_quietUntil || now - m_lastTick >= kFreshMs) {
+        next.pending = false;
+        next.sampledAt = now - kFreshMs;
+    }
+    m_observations.insert(id, next);
+    if (!m_staging) { reconcileMeters(); }
+}
+
+void RemoteEngineBackend::expireMeters()
+{
+    const qint64 now = m_options.clockMs();
+    if (now - m_lastTick >= kFreshMs) {
+        // The owner thread stalled. Drain the backlog before trusting arrivals.
+        m_quietUntil = now + m_expiry.interval();
+    }
+    m_lastTick = now;
+    reconcileMeters();
+}
+
+void RemoteEngineBackend::reconcileMeters()
+{
+    if (!m_epoch || m_staging) { return; }
+    const auto epoch = m_epoch;
+    const qint64 now = m_options.clockMs();
+    QPointer<RemoteEngineBackend> self(this);
+    QHash<int, int> routes;
+    QSet<int> eligible;
+    for (auto it = m_observations.cbegin(); it != m_observations.cend(); ++it) {
+        const MeterDef& def = it->meter.definition;
+        const int route = def.name == "LEVEL" ? def.sourceIndex : def.name == "PATEMP" ? -2 : -1;
+        if (route >= 0 && !cached("slice", QString::number(route))) { continue; }
+        if (routes.contains(route)) {
+            eligible.remove(routes.value(route));
+            continue;
+        }
+        routes.insert(route, it.key());
+        if (it->meter.value && now - it->sampledAt < kFreshMs) { eligible.insert(it.key()); }
+    }
+    m_support.supply = routes.contains(-1);
+    m_support.temperature = routes.contains(-2);
+    const auto ids = m_instruments.keys();
+    QList<int> withdrawn;
+    for (int id : ids) {
+        if (!eligible.contains(id)
+            || !sameInstrument(m_instruments.value(id).definition, m_observations.value(id).meter.definition)) {
+            m_instruments.take(id).epoch->active = false;
+            withdrawn.append(id);
+        }
+    }
+    for (int id : withdrawn) {
+        emit meterRemoved(id);
+        if (!self || !epoch->current()) { return; }
+    }
+    if (m_publishedSupport != m_support) {
+        refreshCapabilities();
+        if (!self || !epoch->current()) { return; }
+    }
+    for (int id : eligible) {
+        if (m_instruments.contains(id) || !m_observations.contains(id)) { continue; }
+        const MeterDef def = m_observations.value(id).meter.definition;
+        auto lease = std::make_shared<ReceiveDataEpoch>();
+        lease->session = epoch;
+        m_instruments.insert(id, Instrument{def, lease});
+        m_observations[id].pending = true;
+        emit meterDefined(def);
+        if (!self || !epoch->current()) { return; }
+    }
+    for (int id : eligible) {
+        const auto lease = m_instruments.value(id).epoch;
+        if (!lease || !lease->current() || !m_observations.contains(id)) { continue; }
+        const Observation sample = m_observations.value(id);
+        if (!sample.pending || !sample.meter.value || m_options.clockMs() - sample.sampledAt >= kFreshMs) {
+            continue;
+        }
+        m_observations[id].pending = false;
+        emit receiveMetersReady(ReceiveMeterBatch{{{quint16(id), *sample.meter.value, lease}},
+                                                 sample.receipt, epoch});
+        if (!self || !epoch->current()) { return; }
     }
 }
 
@@ -529,7 +894,10 @@ void RemoteEngineBackend::publishSlice(const Cached& slice)
     if (outstanding(key, QStringLiteral("slice.setNoiseBlanker"))) { delta.nb.reset(); }
     if (outstanding(key, QStringLiteral("slice.setNoiseReduction"))) { delta.nr.reset(); }
     if (outstanding(key, QStringLiteral("slice.setRit"))) { delta.ritOn.reset(); delta.ritFreq.reset(); }
+    QPointer<RemoteEngineBackend> self(this);
+    const auto generation = m_generation;
     emit sliceChanged(*sliceId, delta);
+    if (!self || generation != m_generation) { return; }
     // The AGC selectors offer only the running mode (v1 has no AGC-mode method).
     if (delta.agcMode && (slice.value.value(QStringLiteral("active")).toBool() || m_agcMode.isEmpty())
         && *delta.agcMode != m_agcMode) {
@@ -544,12 +912,16 @@ void RemoteEngineBackend::publishPan(const Cached& pan)
     if (!state) { return; }
     const QString panId = pan.address.value(QStringLiteral("id")).toString();
     const QString key = resourceKey(pan.address);
+    QPointer<RemoteEngineBackend> self(this);
+    const auto generation = m_generation;
     if (state->minimumBandwidthMhz && state->maximumBandwidthMhz) {
         emit panBandwidthLimitsChanged(panId, *state->minimumBandwidthMhz, *state->maximumBandwidthMhz);
+        if (!self || generation != m_generation) { return; }
     }
     if (!outstanding(key, QStringLiteral("panadapter.setCenter"))
         && !outstanding(key, QStringLiteral("panadapter.setBandwidth"))) {
         emit panCenterBandwidthChanged(panId, state->centerMhz, state->bandwidthMhz);
+        if (!self || generation != m_generation) { return; }
     }
     if (state->rfGain && !outstanding(key, QStringLiteral("panadapter.setRfGain"))) {
         emit panRfGainChanged(panId, *state->rfGain);
@@ -561,14 +933,17 @@ void RemoteEngineBackend::publishSession(const Cached& session)
     RadioDelta delta;
     delta.model = session.value.value(QStringLiteral("identity")).toObject()
                       .value(QStringLiteral("model")).toString();
+    QPointer<RemoteEngineBackend> self(this);
+    const auto generation = m_generation;
     emit radioChanged(delta);
+    if (!self || generation != m_generation) { return; }
     const QJsonObject speaker = session.value.value(QStringLiteral("receiveObservation")).toObject()
                                     .value(QStringLiteral("radioSpeaker")).toObject();
     if (speaker.value(QStringLiteral("known")).toBool() && speaker.value(QStringLiteral("enabled")).isBool()
         && !outstanding(resourceKey(session.address), QStringLiteral("radioSession.setRadioSpeaker"))) {
         emit radioSpeakerAudioReported(speaker.value(QStringLiteral("enabled")).toBool());
     }
-    if (m_snapshotReady) { refreshCapabilities(); }
+    if (self && generation == m_generation && m_snapshotReady) { refreshCapabilities(); }
 }
 
 void RemoteEngineBackend::refreshCapabilities()
@@ -576,7 +951,9 @@ void RemoteEngineBackend::refreshCapabilities()
     const auto session = m_cache.constFind(resourceKey(QStringLiteral("radioSession"), {}, kRadioSession));
     const QJsonObject caps = session == m_cache.constEnd()
         ? QJsonObject{} : session->value.value(QStringLiteral("capabilities")).toObject();
-    if (caps == m_capabilityJson && m_snapshotReady && !m_capabilityJson.isEmpty()) { return; }
+    if (caps == m_capabilityJson && m_support == m_publishedSupport
+        && m_snapshotReady && !m_capabilityJson.isEmpty()) { return; }
+    m_publishedSupport = m_support;
     m_capabilityJson = caps;
     emit capabilitiesChanged();
 }
@@ -744,8 +1121,10 @@ void RemoteEngineBackend::invokeExtension(const QString& ns, const QString& verb
 void RemoteEngineBackend::fail(const QString& reason)
 {
     if (m_phase == Phase::Idle) { return; }
+    QPointer<RemoteEngineBackend> self(this);
+    const auto generation = m_generation;
     emit connectionError(reason);
-    finish();
+    if (self && generation == m_generation) { finish(); }
 }
 
 void RemoteEngineBackend::finish()
@@ -768,7 +1147,11 @@ void RemoteEngineBackend::finish()
     }
     const bool wasConnected = m_connected;
     m_connected = false;
-    if (wasConnected) { emit disconnected(); }
+    m_cache.clear();
+    QPointer<RemoteEngineBackend> self(this);
+    const auto generation = m_generation;
+    resetTelemetry(false);
+    if (self && generation == m_generation && wasConnected) { emit disconnected(); }
 }
 
 void RemoteEngineBackend::disconnectRadio()

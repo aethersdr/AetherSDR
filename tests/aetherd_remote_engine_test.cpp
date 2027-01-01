@@ -7,6 +7,9 @@
 #include "core/backends/aetherd/RemoteEngineScheduler.h"
 #ifdef HAVE_WEBSOCKETS
 #include "core/backends/aetherd/RemoteEngineBackend.h"
+#include "core/control/ControlService.h"
+#include "core/control/ControlSession.h"
+#include <QJsonDocument>
 #endif
 
 #include <QCoreApplication>
@@ -15,6 +18,37 @@
 
 using namespace AetherSDR;
 using namespace AetherSDR::aetherd;
+
+#ifdef HAVE_WEBSOCKETS
+namespace AetherSDR::aetherd {
+struct RemoteEngineTestPeer {
+    using Backend = RemoteEngineBackend;
+    static void begin(Backend& backend, const QString& session = "test")
+    {
+        backend.m_sessionId = session;
+        backend.m_phase = Backend::Phase::Live;
+        backend.m_connected = true;
+        backend.subscribe();
+    }
+
+    static QJsonObject subscribe(Backend& backend)
+    {
+        const auto frame = backend.m_scheduler.takeNext();
+        if (!frame || frame->method != "resource.subscribe") { return {}; }
+        backend.m_pending.insert("sub", {Backend::Pending::Kind::Subscribe, {}, frame->method, frame->params});
+        return frame->params;
+    }
+
+    static void respond(Backend& backend, const QJsonObject& result, const QJsonObject& error = {})
+    {
+        backend.onResponse({{"id", "sub"}, {"result", result}, {"error", error}});
+    }
+
+    static void tick(Backend& backend) { backend.expireMeters(); }
+    static qsizetype count(Backend& backend) { return backend.m_observations.size(); }
+};
+} // namespace AetherSDR::aetherd
+#endif
 
 namespace {
 int failures = 0;
@@ -82,6 +116,205 @@ void telemetryMapping()
     overload["autoGain"] = QJsonObject{{"armed", true}, {"offsetDb", -1}};
     check(!overloadFrom(overload) && !overloadFrom({}), "malformed overload is never clean");
 }
+
+#ifdef HAVE_WEBSOCKETS
+void telemetryLifetime()
+{
+    using Peer = RemoteEngineTestPeer;
+    qint64 now = 0;
+    RemoteEngineBackend::Options options;
+    options.clockMs = [&] { return now; };
+    RemoteEngineBackend backend(options, nullptr);
+    QList<ReceiveMeterBatch> batches;
+    QHash<int, MeterDef> definitions;
+    int changes = 0;
+    FrontEndOverload overload;
+    QObject::connect(&backend, &IRadioBackend::meterDefined, [&](const MeterDef& def) {
+        definitions.insert(def.index, def);
+    });
+    QObject::connect(&backend, &IRadioBackend::meterRemoved, [&](int id) { definitions.remove(id); });
+    QObject::connect(&backend, &IRadioBackend::receiveMetersReady, [&](const ReceiveMeterBatch& batch) {
+        check(batch.current() && definitions.contains(batch.samples.first().id),
+              "live definition precedes a leased sample");
+        batches.append(batch);
+    });
+    QObject::connect(&backend, &IRadioBackend::capabilitiesChanged, [&] { ++changes; });
+    QObject::connect(&backend, &IRadioBackend::frontEndOverloadChanged,
+                     [&](const FrontEndOverload& state) { overload = state; });
+    Peer::begin(backend);
+    const auto selectors = Peer::subscribe(backend).value("resources").toArray();
+    check(selectors.size() == 5 && !selectors.at(3).toObject().contains("id")
+          && !selectors.at(4).toObject().contains("id"), "one wildcard plus singleton, even when idle");
+    const QJsonObject session{{"type", "radioSession"}, {"id", "radio-1"}};
+    const QJsonObject slice{{"type", "slice"}, {"radioSession", "radio-1"}, {"id", "0"}};
+    const QJsonObject meter{{"type", "meter"}, {"radioSession", "radio-1"}, {"id", "0"}};
+    const QJsonObject converter{{"type", "frontEndOverload"}, {"radioSession", "radio-1"}};
+    QJsonObject radio{{"id", "radio-1"}, {"connected", true}, {"family", "test"}};
+    const auto entry = [](const QJsonObject& address, int revision, const QJsonObject& value) {
+        return QJsonObject{{"resource", address}, {"revision", revision}, {"value", value}};
+    };
+    Peer::respond(backend, {{"sequence", 0}, {"resources", QJsonArray{
+        entry(meter, 2, reading(0)), entry(session, 1, radio)}}});
+    const auto event = [&](int sequence, const QJsonObject& address, int revision,
+                           const QJsonObject& value, bool remove = false) {
+        auto message = entry(address, revision, value);
+        message["v"] = 1;
+        message["sessionId"] = "test";
+        message["sequence"] = sequence;
+        message["event"] = remove ? "resource.removed" : "resource.changed";
+        if (remove) { message.remove("value"); }
+        backend.receiveTextForTest(QString::fromUtf8(QJsonDocument(message).toJson(QJsonDocument::Compact)));
+    };
+    check(batches.isEmpty(), "early level held until its slice exists");
+    now = 500;
+    event(3, slice, 3, {{"id", "0"}});
+    check(batches.size() == 1, "slice zero resolves the pending level");
+    if (batches.isEmpty()) { return; }
+    const auto first = batches.first();
+    now = 1000;
+    event(4, meter, 4, reading(0, -72, 1000));
+    event(5, meter, 3, {}, true);
+    now = 1499;
+    Peer::tick(backend);
+    check(first.samples.first().definition->current() && batches.size() == 1,
+          "older removal and repeated evidence cannot interrupt the live sample");
+    ++now;
+    Peer::tick(backend);
+    check(definitions.isEmpty() && !first.samples.first().definition->current(),
+          "waiting and age-only publications never renew a reading at 1500 ms");
+    event(6, meter, 5, reading(0, -72, 0, 2));
+    check(batches.size() == 2, "new evidence restores a steady level");
+    event(7, converter, 6, {{"level", "hot"}, {"autoGain", QJsonObject{{"armed", true}, {"offsetDb", 3}}}});
+    check(overload.level == FrontEndLevel::Hot && backend.capabilities().frontEndOverloadObservation
+        && !backend.capabilities().canTransmit, "observation is independent of transmit and control");
+    const int supportChanges = changes;
+    event(8, meter, 7, reading(0, -60, 0, 3));
+    check(supportChanges == changes, "samples do not republish capabilities");
+    const auto previous = batches.last();
+    event(9, meter, 8, {{"id", "1"}});
+    check(definitions.isEmpty() && !previous.samples.first().definition->current(),
+          "a newer mismatched reading invalidates only its own address");
+    event(10, meter, 9, reading(0, -80, 0, 4));
+    QJsonObject relative = reading(0, -43, 0, 5);
+    auto def = relative.value("definition").toObject();
+    def["unit"] = "dBFS";
+    relative["definition"] = def;
+    event(11, meter, 10, relative);
+    check(definitions.value(0).unit == "dBFS", "changed units retire the calibrated reading");
+    event(12, slice, 11, {}, true);
+    event(13, slice, 12, {{"id", "0"}});
+    check(definitions.isEmpty(), "slice ID reuse requires another sample");
+    event(14, meter, 13, reading(0, -61, 0, 6));
+    const auto lease = batches.last().lease;
+    radio["identity"] = QJsonObject{{"serial", "initial"}};
+    event(15, session, 14, radio);
+    check(lease->current(), "late identity details do not reset the radio");
+    radio["identity"] = QJsonObject{{"serial", "replacement"}};
+    event(16, session, 15, radio);
+    check(!lease->current() && overload.level == FrontEndLevel::Unobserved
+        && definitions.isEmpty(), "radio replacement on a live socket revokes every observation");
+    event(17, slice, 16, {{"id", "0"}});
+    for (int id = 0; id <= 64; ++id) {
+        auto address = meter;
+        address["id"] = QString::number(id);
+        event(18 + id, address, 17 + id, reading(id));
+    }
+    check(Peer::count(backend) == 64 && definitions.isEmpty(),
+          "ambiguous routes withheld and even pending observations capped at 64");
+    radio["connected"] = false;
+    event(100, session, 100, radio);
+    check(Peer::count(backend) == 0 && backend.isConnected(), "an idle engine keeps only the socket");
+    radio["connected"] = true;
+    event(101, session, 101, radio);
+    event(102, slice, 102, {{"id", "0"}});
+    QObject::connect(&backend, &IRadioBackend::meterDefined, &backend, [&] { backend.disconnectRadio(); });
+    const auto count = batches.size();
+    event(103, meter, 103, reading(0));
+    check(!backend.isConnected() && batches.size() == count, "disconnect during definition suppresses delivery");
+}
+
+void overflowRecovery()
+{
+    using namespace AetherSDR::control;
+    using Peer = RemoteEngineTestPeer;
+    ControlResourceStore store;
+    ControlService service(&store);
+    ControlSession slow(&store, 670, SessionAuthorization::Observer);
+    ControlSession fast(&store, 65536, SessionAuthorization::Observer);
+    const auto call = [&](ControlSession& client, const QString& method, const QJsonObject& params) {
+        QJsonObject request{{"v", 1}, {"id", "sub"}, {"method", method}, {"params", params}};
+        if (method != "hello") { request["sessionId"] = client.sessionId(); }
+        return service.handle(QJsonDocument(request).toJson(QJsonDocument::Compact), &client).message;
+    };
+    store.upsert({"radioSession", {}, "radio-1"}, {{"id", "radio-1"}, {"connected", true}});
+    store.upsert({"slice", "radio-1", "0"}, {{"id", "0"}});
+    const ResourceAddress address{"meter", "radio-1", "0"};
+    store.upsert(address, reading(0));
+    RemoteEngineBackend backend;
+    QList<ReceiveMeterBatch> batches;
+    QObject::connect(&backend, &IRadioBackend::receiveMetersReady,
+                     [&](const ReceiveMeterBatch& batch) { batches.append(batch); });
+    for (auto* client : {&slow, &fast}) {
+        call(*client, "hello", {{"versions", QJsonArray{1}}});
+    }
+    Peer::begin(backend, slow.sessionId());
+    const QJsonObject params = Peer::subscribe(backend);
+    call(fast, "resource.subscribe", params);
+    const auto feed = [&](const QJsonObject& message) {
+        backend.receiveTextForTest(QString::fromUtf8(QJsonDocument(message).toJson(QJsonDocument::Compact)));
+    };
+    feed(call(slow, "resource.subscribe", params));
+    check(batches.size() == 1, "server snapshot initializes receiver");
+    if (batches.isEmpty()) { return; }
+    store.upsert(address, reading(0, -80, 0, 2));
+    const ResourceAddress other{"meter", "radio-1", "1"};
+    store.upsert(other, reading(1, -70, 0, 3));
+    const auto overflow = slow.takePendingFrames();
+    check(overflow.size() == 1 && fast.takePendingFrames().size() == 2, "only the bounded slow client overflows");
+    if (overflow.isEmpty()) { return; }
+    backend.receiveTextForTest(QString::fromUtf8(overflow.first()));
+    check(!batches.first().current(), "overflow immediately revokes telemetry");
+    store.remove(other);
+    check(slow.takePendingFrames().isEmpty(), "server invalidates the subscription");
+    const auto replacement = Peer::subscribe(backend);
+    check(replacement == params && Peer::subscribe(backend).isEmpty(), "only one replacement subscription");
+    feed(call(slow, "resource.subscribe", replacement));
+    store.upsert(address, reading(0, -86, 0, 4));
+    for (const auto& frame : slow.takePendingFrames()) {
+        backend.receiveTextForTest(QString::fromUtf8(frame));
+    }
+    check(batches.size() == 3 && batches.last().samples.first().value == -86,
+          "the real first event after a new baseline reaches the correct receiver");
+}
+
+void subscriptionCompatibility()
+{
+    using Peer = RemoteEngineTestPeer;
+    RemoteEngineBackend backend;
+    Peer::begin(backend);
+    for (int count : {5, 4, 3}) {
+        const auto selectors = Peer::subscribe(backend).value("resources").toArray();
+        check(selectors.size() == count, "the fallback narrows a single subscription");
+        if (count == 5) {
+            Peer::respond(backend, {}, {{"code", "request.invalid_params"}, {"message", "unsupported resource type"},
+                          {"data", QJsonObject{{"type", "frontEndOverload"}}}});
+        } else if (count == 4) {
+            Peer::respond(backend, {}, {{"code", "transport.limit_exceeded"},
+                          {"message", "subscription baseline is too large; narrow selectors"}});
+        } else {
+            Peer::respond(backend, {{"sequence", 0}, {"resources", QJsonArray{}}});
+        }
+    }
+    check(backend.isConnected() && Peer::subscribe(backend).isEmpty(), "legacy engine remains connected");
+    for (const QString& code : QStringList{"auth.denied", "transport.limit_exceeded", "request.invalid_params"}) {
+        RemoteEngineBackend refused;
+        Peer::begin(refused);
+        Peer::subscribe(refused);
+        Peer::respond(refused, {}, {{"code", code}, {"message", "other"}});
+        check(!refused.isConnected() && Peer::subscribe(refused).isEmpty(), "unrelated refusals never fall back");
+    }
+}
+#endif
 
 void bucketSize()
 {
@@ -283,6 +516,11 @@ int main(int argc, char** argv)
 {
     QCoreApplication app(argc, argv);
     telemetryMapping();
+#ifdef HAVE_WEBSOCKETS
+    telemetryLifetime();
+    subscriptionCompatibility();
+    overflowRecovery();
+#endif
     bucketSize();
     bucketCharges();
     latestWins();

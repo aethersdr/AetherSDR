@@ -1,6 +1,8 @@
 #pragma once
 
 #include "core/TailscaleInterface.h"
+#include "core/ReceiveData.h"
+#include "core/backends/aetherd/RemoteEngineMapping.h"
 #include "core/backends/IRadioBackend.h"
 #include "core/backends/aetherd/RemoteEngineCredentials.h"
 #include "core/backends/aetherd/RemoteEngineScheduler.h"
@@ -116,7 +118,7 @@ private:
     void onText(const QString& text);
     void onResponse(const QJsonObject& message);
     void onEvent(const QJsonObject& message);
-    void applyBaseline(const QJsonArray& resources, bool replaceAll);
+    bool applyBaseline(const QJsonArray& resources);
     void applyResource(const QJsonObject& address, quint64 revision, const QJsonObject& value);
     void removeResource(const QJsonObject& address);
     void publishSlice(const Cached& slice);
@@ -136,6 +138,51 @@ private:
     bool submit(const QString& type, const QString& id, const QString& method, QJsonObject params);
     [[nodiscard]] bool outstanding(const QString& key, const QString& method) const;
     [[nodiscard]] const Cached* cached(const QString& type, const QString& id) const;
+
+    friend struct RemoteEngineTestPeer;
+    enum class Coverage { Core, Meters, All };
+    struct Observation {
+        RemoteMeter meter;
+        quint64 revision;
+        qint64 sampledAt;
+        ReceiveReceipt receipt;
+        bool pending;
+    };
+    struct Instrument {
+        MeterDef definition;
+        std::shared_ptr<ReceiveDataEpoch> epoch;
+    };
+    struct Support {
+        bool supply{};
+        bool temperature{};
+        bool overload{};
+        bool operator==(const Support&) const = default;
+    };
+
+    bool validAddress(const QJsonObject& address) const;
+    quint64 lastRevision(const QJsonObject& address) const;
+    void retire(const QJsonObject& address, quint64 revision);
+    void updateMeter(int index, quint64 revision, const QJsonObject& value);
+    void reconcileMeters();
+    void resetTelemetry(bool preserveSamples);
+    void setOverload(std::optional<FrontEndOverload> state);
+    bool updateRadioLifetime(const QJsonObject& session);
+    void expireMeters();
+
+    Coverage m_coverage{Coverage::All};
+    QTimer m_expiry;
+    qint64 m_lastTick{};
+    qint64 m_quietUntil{};
+    QHash<int, Observation> m_observations;
+    QHash<int, Instrument> m_instruments;
+    QHash<QString, quint64> m_retired;
+    std::shared_ptr<ReceiveDataEpoch> m_epoch;
+    std::optional<FrontEndOverload> m_overload;
+    quint64 m_overloadRevision{};
+    Support m_support;
+    Support m_publishedSupport;
+    QString m_family, m_serial, m_model;
+    bool m_staging{};
 
     Options m_options;
     std::unique_ptr<QWebSocket> m_socket;
