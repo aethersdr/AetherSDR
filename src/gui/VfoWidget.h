@@ -730,7 +730,7 @@ private:
     VfoDisplayDefaults::FrequencySize m_frequencySize{
         VfoDisplayDefaults::FrequencySize::Small};
     VfoDisplayDefaults::FlagStyle m_flagStyle{
-        VfoDisplayDefaults::FlagStyle::ChromePrism};
+        VfoDisplayDefaults::FlagStyle::ClearObsidian};
     int m_freqStackBaseWidth{0};
     int m_freqMhzDigits{2};
     int m_expandedWidth{WIDGET_W};
