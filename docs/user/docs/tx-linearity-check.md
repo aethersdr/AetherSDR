@@ -29,6 +29,8 @@ The other controls on the tab:
 - **Clear** forgets both runs, the two-tone result and the live figures, and ends a recording.
 - **Power** shows your output as a bar, with the watts and the peak of the last two seconds beside it. See [Output power](#output-power).
 
+For a first look with moving pictures, see [AetherTX: Linearity](./aethertx-linearity.md).
+
 ## Requirements
 
 - A FlexRadio with DAX IQ, and a panadapter on an antenna port that hears your transmitter.

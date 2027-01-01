@@ -389,7 +389,7 @@ int main(int argc, char** argv)
                && duplicateTxReading.txVitaSequenceGapsPerSecond == 0.0);
 
     DigitalVoiceWaveformProcess& process = DigitalVoiceWaveformProcess::instance();
-    process.stop();
+    process.stop(&app);
     AetherSDR::DigitalVoiceWaveformProcessTestAccess::resetTelemetry(process);
     AetherSDR::DigitalVoiceWaveformProcessTestAccess::armRxStartupWatchdog(process);
     DigitalVoiceWaveformMetrics txFirstMetrics;
@@ -413,13 +413,13 @@ int main(int argc, char** argv)
                && process.metrics().valid);
     AetherSDR::DigitalVoiceWaveformProcessTestAccess::resetTelemetry(process);
 
-    const bool started = process.startForRadio(QHostAddress());
+    const bool started = process.startForRadio(&app, AetherSDR::SessionCommandGuard::create(), QHostAddress(), {});
     report("startForRadio: null radio fails", !started);
     report("startForRadio: null radio sets failed state",
            process.state() == DigitalVoiceWaveformProcess::State::Failed);
     report("startForRadio: null radio stores useful error",
            process.lastError().contains(QStringLiteral("No connected radio address")));
-    process.stop();
+    process.stop(&app);
     report("stop: failed/not-running resets state",
            process.state() == DigitalVoiceWaveformProcess::State::Stopped);
 

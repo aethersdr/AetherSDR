@@ -133,6 +133,9 @@ public:
     // made by an older version not carried forward). Empty when clean.
     QString loadNotice() const;
 
+    // True when this session's load() made a new store with nothing to import.
+    bool createdNewStore() const { return m_createdNewStore; }
+
     // ── Session credential vault ─────────────────────────────────────────────
     // Credentials are NEVER stored in the database. When the XML import (or a
     // no-keychain build) encounters one, it lands here — in memory, for this
@@ -217,6 +220,7 @@ private:
     QString m_stationRenamedFrom;                // pending station-row move
     QMap<QString, QString> m_sessionCredentials; // keychain key -> secret
     QString m_loadNotice;
+    bool m_createdNewStore{false};
     LoadState m_loadState{LoadState::NotAttempted};
 
     mutable QMutex m_saveMutex;                  // serializes save()/import/feature-doc I/O

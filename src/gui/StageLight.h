@@ -13,6 +13,7 @@ namespace AetherSDR::stagelight {
 
 struct Palette {
     QColor ground, control, accent, bright, hot, peak, danger, ink, soft, muted, line, lineHi;
+    QColor glint;               // the light on a glass edge; invalid where the theme draws none
 };
 
 [[nodiscard]] Palette paletteFor(const QWidget* widget);
@@ -28,6 +29,10 @@ void drawLight(QPainter& p, const QPolygonF& line, const QBrush& brush, const QC
 // The same for an upright line, at a fraction of the cost.
 void drawLightBar(QPainter& p, const QPointF& foot, const QPointF& top, const QColor& color,
                   double width, double strength = 1.0);
+
+// A recess in a glass window: dark lip above, light caught below. Nothing
+// without a `glint`.
+void drawGlassLip(QPainter& p, const Palette& c, const QRectF& rect, double radius);
 
 // A line through a spectrum's many points, segment by segment: one stroke along
 // them costs several times as much. With an opaque color the joints don't show.

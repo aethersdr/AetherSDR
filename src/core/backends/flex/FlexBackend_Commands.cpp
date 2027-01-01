@@ -1,4 +1,6 @@
 #include "core/LogManager.h"
+#include "core/DigitalVoiceWaveformSettings.h"
+#include <variant>
 #include "FlexBackend.h"
 #include "FlexLanSession.h"
 #include "FlexWanSession.h"
@@ -31,6 +33,62 @@ FlexCommandSession::Options guardedOptions(const RadioControlFence& current)
     }
     return options;
 }
+}
+
+ReceiveDispatch FlexBackend::requestDigitalVoice(const DigitalVoiceRequest& request,
+                                                const RadioControlFence& current,
+                                                const RadioControlCompletion& completion)
+{
+    if (QThread::currentThread() != thread() || m_wanMode || request.controlledSlice < 0
+        || !current || !current.writeGuard() || !current.writeGuard()->current() || !current()) {
+        return ReceiveDispatch::Unsupported;
+    }
+
+    const auto session = connectionSession();
+    if (!session || request.owner != session->clientHandle) {
+        return ReceiveDispatch::Unsupported;
+    }
+
+    QString body;
+    if (const auto* header = std::get_if<DStarHeader>(&request.payload)) {
+        using Settings = DigitalVoiceWaveformSettings;
+        const auto valid = [](const QString& value, auto check) {
+            return value == value.trimmed().toUpper() && check(value);
+        };
+        if (!valid(header->myCall, Settings::isValidMyCall)
+            || !valid(header->suffix, Settings::isValidSuffix)
+            || !valid(header->urCall, Settings::isValidUrCall)
+            || !valid(header->rpt1, Settings::isValidRoutingField)
+            || !valid(header->rpt2, Settings::isValidRoutingField)
+            || !Settings::isValidMessage(header->message)) {
+            return ReceiveDispatch::Unsupported;
+        }
+        const auto encode = [](QString value) {
+            return value.replace(QLatin1Char(' '), QChar(0x7f));
+        };
+        body = QStringLiteral("set destination_rptr=%1 departure_rptr=%2 companion_call=%3 "
+                              "own_call1=%4 own_call2=%5 message=%6")
+                   .arg(encode(header->rpt2), encode(header->rpt1), encode(header->urCall),
+                        encode(header->myCall), encode(header->suffix), encode(header->message));
+    } else {
+        const auto& selection = std::get<DigitalVoiceSelection>(request.payload);
+        if ((selection.selectedSlice && *selection.selectedSlice < 0)
+            || (selection.active != (selection.selectedSlice == request.controlledSlice))) {
+            return ReceiveDispatch::Unsupported;
+        }
+        body = QStringLiteral("tx_select %1 %2")
+                   .arg(selection.selectedSlice ? QString::number(*selection.selectedSlice)
+                                                : QStringLiteral("none"))
+                   .arg(int(selection.active));
+    }
+    const QString owner = request.owner == 0 ? QString()
+        : QStringLiteral(" owner=0x%1").arg(request.owner, 8, 16, QLatin1Char('0'));
+    const QString command = QStringLiteral("slice waveform_cmd %1 ").arg(request.controlledSlice)
+        + body + owner;
+    FlexCommandSession::Options options = guardedOptions(current);
+    options.cancelGuardOnFailure = true;
+    return dispatchControl(command, completion, options, RadioControlReply::Kind::Refused)
+        ? ReceiveDispatch::Dispatched : ReceiveDispatch::Unsupported;
 }
 
 FlexCommandSession& FlexBackend::commandSession()

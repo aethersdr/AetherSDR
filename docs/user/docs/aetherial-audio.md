@@ -50,6 +50,9 @@ compact view of both chains (see [Using the docked applet](#using-the-docked-app
 
 *The AetherTX window: the transmit processing chain on the left, the selected stage's controls on the right.*
 
+New to AetherTX? The [AetherTX Guide](./aethertx-guide.md) explains each stage in
+plain words, with moving pictures. This page is the reference.
+
 ## Requirements
 
 AetherTX needs a computer microphone. AetherRX has no requirements: it
@@ -369,6 +372,11 @@ In AetherRX, the **OUT** strip below the EQ curve displays the post-EQ level,
 with its numeric readout at the end of the strip. In AetherTX it also sets the
 output gain: the handle is the gain, and the small mark under the strip is 0 dB.
 
+On radios that use your computer for graphic EQ, the **EQ** applet controls
+the first eight bands of the corresponding AetherRX or AetherTX EQ. You can
+edit those bands or switch the EQ off while disconnected. The change takes
+effect on the computer immediately.
+
 Toolbar controls:
 
 <img src="/img/screens/aethertx-eq.png" width="720" alt="AetherTX window with EQ selected in the stage column. Ref, Smoothing, Peak Hold, filter family and Reset controls run along the top, above a row of filter-shape buttons. The main area draws the EQ curve as a bright line with colored dots for its bands: a low cut, a dip at 320 Hz, a boost at 2.4 kHz and a high cut. Behind it are the spectra of the voice before and after, between dashed lines marked TX filter, over a frequency scale from 20 Hz to 20 kHz with the E-SSB, SSB and AM / FM ranges. The bands' frequency, gain and Q are listed beneath, above an output level strip with a gain handle." />
@@ -579,6 +587,11 @@ effect when you turn **PROC** on, also after the radio reconnects. Turning
 settings. A compressor you switch off here while the radio is disconnected stays
 off when it reconnects.
 
+If you use **PROC** on a Hermes-Lite 2 and then connect to a FlexRadio or a
+transmit-capable Icom, AetherSDR switches off the compressor that **PROC**
+controlled. The radio handles speech processing and your compressor settings
+stay available. If you enabled the compressor only in AetherTX, it stays on.
+
 <img src="/img/screens/aethertx-compressor.png" width="720" alt="AetherTX window with Compressor selected in the stage column. A Limiter button and a Ceiling slider sit at the top. The compressor's curve fills the center as a line of light, with the gain reduction as a lit wedge above its bend and as a large number, and two bars under the curve, Voice in and Voice out, whose lit loud part is narrower in the lower one. An input meter with the threshold handle is on the left, gain-reduction and output meters are on the right. Six knobs along the bottom read Ratio, Attack, Release, Knee, Drive and Phase." />
 
 *AetherTX with the Compressor stage selected.*
@@ -682,7 +695,7 @@ Dry/Wet 40 %, Output about −1 dB to match unity gain.
 
 Adds sparkle at the top and body at the bottom. **Even** generates even
 harmonics with asymmetric shaping (warmer); **Odd** generates odd harmonics
-with symmetric shaping (edgier, cuts through noise).
+with symmetric shaping (edgier).
 
 | Section | Knob | Range | What it does |
 |---|---|---|---|
@@ -741,7 +754,7 @@ keeps its own slider position:
 | Mode | Sends your voice from | Slider starts at |
 |---|---|---|
 | **Contest** (default) | 215 Hz with most filters, down to 165 Hz with a 50 Hz low cut | 75 % |
-| **DX** | 100 Hz | 33 % |
+| **DX** | 100 Hz | 60 % |
 | **Rag Chew** | 50 Hz | 20 % |
 
 Set the low cut of the radio's transmit filter at or below that figure;

@@ -1,3 +1,4 @@
+#include "FlexStatusTestSupport.h"
 #include "core/backends/flex/FlexBackend.h"
 // SmartSDR 4.3 NTP time sources (#6953): validation, the Flex capability and
 // wire text, `ntp_sources` status decode, RadioModel's subscription, list and
@@ -62,7 +63,7 @@ public:
     // connect has just retired.
     static void message(RadioModel& radio, const QString& line, bool previousSession = false)
     {
-        if (previousSession) { radio.beginStatusSession(); }
+        if (previousSession) { FlexStatusTestPeer::beginSession(radio); }
         emit static_cast<FlexBackend*>(radio.backend())->connection()->lineReceived(CommandParser::parseLine(line),
                                               radio.m_statusEpoch - (previousSession ? 1 : 0));
         QCoreApplication::sendPostedEvents();

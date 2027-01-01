@@ -153,7 +153,8 @@ SMeterSettingsDialog::SMeterSettingsDialog(const Settings& settings, const SMete
 
     // Face theme
     const QStringList themeNames{tr("Aether default"), tr("Classic warm"),
-                                 tr("Dark-room uplight"), tr("Graphite dark")};
+                                 tr("Dark-room uplight"), tr("Graphite dark"),
+                                 tr("Canon light")};
     QVector<Choice> choices;
     for (int i = 0; i < Codec::faceThemeItems().size(); ++i) {
         const QString id = Codec::faceThemeItems().at(i);

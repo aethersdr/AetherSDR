@@ -692,8 +692,9 @@ at the queued transport boundary. Unknown allocation outcomes retain bounded
 reservations; a late reply can clean only its original, still-owned allocation.
 These control-plane operations do not select DAX TX, change the global DAX input,
 or grant keying authority. Native RX and host EQ retain their local routes;
-sample formats, resamplers and DSP scheduling are unchanged. DAX/IQ status
-decoding above the seam and the remaining command-plane sites are still M4 work.
+sample formats, resamplers and DSP scheduling are unchanged. Flex status decoding and stream and pan creation reply parsing live in the
+backend. The model applies typed observations, including DAX/IQ ownership
+facts, and retains registration and transmit policy.
 The desktop adapter has not landed; UI code still consumes models directly, and that
 remains correct. The remote-engine backend ([`aetherd-remote-backend.md`](aetherd-remote-backend.md))
 is not that adapter: it is a radio family whose "radio" is a remote aetherd. New resource fields belong in the adapter and the versioned

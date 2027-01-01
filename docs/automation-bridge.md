@@ -1153,9 +1153,12 @@ QRhi software drivers (WARP, llvmpipe, etc.). QPainter builds
 (`AETHER_GPU_SPECTRUM=OFF`) and legacy native-pan windows start disabled.
 After a `repaintScheduling` call, windows that join later (for example a pan
 floated afterwards) start in the requested state instead, for the rest of the
-process. Disabling delivers any pending final update immediately.
+process. Disabling delivers any pending final update immediately, or for a
+minimized or hidden window once it is shown again.
 
-`get repaintstats [reset]` reports one entry per participating window:
+`get repaintstats [reset]` reports one entry per window, including those without
+a pan. These are never paced (`enabled` is false), only held while minimized or
+hidden. Each entry has
 `enabled`, `frameIntervalMs`, `requests`, `deferredRequests`,
 `updateDeliveries`, `updateDeliveriesPerSec`, `pending`, and `sinceSeconds`.
 These count QWidget update-request deliveries, not screen presentations,
@@ -1237,7 +1240,7 @@ cost a few integer adds per frame.
 | `wfUploadBytesPerSec` | waterfall texture upload volume |
 | `nativeWaterfall*` / `kiwiWaterfall*` | source-specific ingest rate and GUI-thread cost; `HiddenUpdates` identifies background Flex/Kiwi work |
 | `waterfallVisibleRows*` / `waterfallHistoryRows*` | viewport and retained compact-intensity-history write rates/cost (history is written only for the visible source) |
-| `dssLiveRows*` / `dssHistoryRows*` | 96-row live surface work, counted only in 3D mode; the 3D view keeps no history, so `dssHistoryRows*` stay 0. `dssHiddenLiveRowsPerSec` exposes the hidden-Flex live-ring warming (#4081) — hidden sources retain no deep history |
+| `dssLiveRows*` / `dssHistoryRows*` | live surface work (96 rows, up to 384 with 3D History), counted only in 3D mode; the 3D view keeps no history, so `dssHistoryRows*` stay 0. `dssHiddenLiveRowsPerSec` exposes the hidden-Flex live-ring warming (#4081) — hidden sources retain no deep history |
 | `waterfallAllocatedBytes` / `dssAllocatedBytes` | current plus cached Flex/Kiwi/profile storage; waterfall history is counted by actually allocated lazy chunks, not logical capacity |
 | `paintsPerSec` / `paintMsPerSec` | software-QPainter path — always 0 in a GPU build, where `SpectrumWidget::paintEvent()` is not compiled at all (see README ▸ GPU Spectrum Rendering); non-zero only in a build configured `-DAETHER_GPU_SPECTRUM=OFF` |
 | `renderScheduler` | shared panadapter repaint scheduler counters; `coalescedRequests` and `avgWidgetsPerFlush` show cross-pan request coalescing |
@@ -1752,10 +1755,10 @@ comparing screenshots.
    "wfAutoBlackRadioSide":false,"effectiveWfAutoBlackRadioSide":false,
    "wfColorGain":50,"wfLineDuration":100,
    "wfScrollbackEnabled":true,"wfScrollbackMinutes":20,
-   "backgroundImage":":/bg-default.jpg","backgroundOpacity":80,
+   "backgroundImage":":/bg-2027.jpg","backgroundOpacity":80,
    "backgroundFillColor":"#0a0a14",
    "freqGridSpacing":0,"freqScaleFontPt":8,"wfColorScheme":0,
-   "spectrumRenderMode":0,"dssFloorDepth":6,"dssGain":70,"dssRowSpan":100,
+   "spectrumRenderMode":0,"dssFloorDepth":6,"dssGain":70,"dssRowSpan":100,"dssTilt":58,"dssHistory":100,
    "kiwiWaterfallActive":false}]}
 ```
 
@@ -1772,7 +1775,8 @@ Field notes:
   intent when checking what a preference action copied, the effective value when
   checking what renders.
 - `backgroundImage` is `""` when the background is off entirely (the "Off"
-  button), `:/bg-default.jpg` for the bundled logo, otherwise a file path.
+  button), `:/bg-2027.jpg` for the default, `:/bg-silk-wave.jpg` for Silk Wave,
+  otherwise a file path.
 - `dssFloorDepth` and `noiseFloorPosition` are stored per display source;
   `kiwiWaterfallActive` says which one these resolved from, so a Flex-vs-Kiwi
   mismatch reads as a labelled difference rather than a mystery failure.

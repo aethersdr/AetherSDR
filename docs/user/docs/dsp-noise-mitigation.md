@@ -225,7 +225,7 @@ Unlike the radio's RNN (which runs on BigBend/Aurora FPGAs), RN2 runs on your PC
 
 **When to use:** quick cleanup with no setup; SSB voice in noisy conditions; FLEX-6000 radios without radio-side RNN. If it clips very weak signals, try DFNR or NR2.
 
-RN2 is also available on the transmit side, in AetherTX's Gate toolbar; the Noise Floor setting affects receive only.
+RN2 is also available on the transmit side, on AetherTX's **Tube** page; the Noise Floor setting affects receive only.
 
 ### NR4 — SpecBleach Spectral Denoiser
 **Purpose:** Advanced spectral noise reduction with psychoacoustic masking and a learned noise profile.

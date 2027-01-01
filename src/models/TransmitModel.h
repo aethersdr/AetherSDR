@@ -573,7 +573,7 @@ signals:
     // Keying and tune as INTENT rather than as a Flex command string.
     //
     // All backends receive these through RadioModel's coordinator and typed
-    // seam. Keying is never duplicated through commandReady.
+    // seam.
     void moxCommandIssued(bool on);
     // Immediate teardown/cancellation, distinct from a normal tail request.
     void pttReleaseCancelled();
@@ -671,9 +671,6 @@ signals:
     // Emitted when the radio reports the TX slice mode (e.g. "FDVU", "FDVL", "USB").
     // Value is empty string until the first transmit status is received.
     void txSliceModeChanged(const QString& mode);
-    // Retained for source compatibility and no-raw-command regression probes;
-    // model setters no longer emit wire text.
-    void commandReady(const QString& cmd);
     void controlRequested(const AetherSDR::TransmitControlRequest& request);
     void pttBlocked(const QString& message);
     // VOX on was refused by the VOX admission; nothing was sent.

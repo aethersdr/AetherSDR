@@ -4,15 +4,17 @@
 // full-height coloured curtains on phase-stable geometry. Outline vertices
 // (edge < 0) draw the retained traces.
 
-layout(location = 0) in float vLut;
-layout(location = 1) in float vDepth;
-layout(location = 2) in float vEdge;
-layout(location = 3) in float vBoundaryFade;
+layout(location = 0) centroid in float vLut;
+layout(location = 1) centroid in float vDepth;
+layout(location = 2) centroid in float vEdge;
+layout(location = 3) centroid in float vBoundaryFade;
 layout(location = 4) in float vFrequency;   // viewport units; leaves [0,1] when widened
-layout(location = 5) in float vLayerAlpha;
+layout(location = 5) centroid in float vLayerAlpha;
 layout(location = 6) in float vRibbonCoord;
 layout(location = 7) flat in float vOverlayLayer;
-layout(location = 8) in float vSideDistance;  // to the row silhouette, plot units
+layout(location = 8) centroid in float vSideDistance;  // to the row silhouette, plot units
+layout(location = 9) centroid in float vLight;
+layout(location = 10) centroid in float vSheen;
 
 layout(std140, binding = 0) uniform U {
     float rowOffset;
@@ -37,14 +39,16 @@ layout(std140, binding = 0) uniform U {
     float plotHeightPx;
     float rowSpanFactor;  // see dss_mesh.vert; 1.0 = classic clipped trapezoid
     float meshCols;       // mesh columns per row (>= texCols)
-    // std140 pads this 22-float scalar run out to bgFill's vec4 alignment.
+    float depthTail;
+    float backDepth;
     vec4  bgFill;
     vec4  shadowBands[8];
     vec4  shadowStyles[8];
     vec4  shadowMeta;
-    // Must match DssRenderer::kRows; SpectrumWidget enforces 104 with a
+    // Must match DssRenderer::kMaxRows; SpectrumWidget enforces 392 with a
     // static_assert so a C++ row-count change cannot silently overrun this UBO.
-    vec4  rowFrames[104];
+    vec4  rowFrames[392];
+    vec4  surfaceSheen;   // smooth style: sheen rgb, a > 0.5 = enabled
 };
 
 layout(binding = 2) uniform sampler2D paletteLut;  // 256x1 RGBA8, floor(0)->peak(1)
@@ -122,9 +126,14 @@ void main()
         // narrow exposed side strip of the neutral ridge; every interior
         // outline remains exact.
         float sideOutlineScale = smoothstep(0.0, 8.0, sideDistancePx);
+        // Rows behind the default back edge sit closer together. Fade their
+        // outlines by the same ratio, or they would add up to solid white.
+        float outlineSpacing = 1.0
+            - max(vDepth * backDepth - 1.0, 0.0) / max(depthTail, 0.0001);
         float outlineOpacity =
             (0.12 + 0.5 * fade) * vBoundaryFade
-            * flatOutlineScale * ribbonCoverage * sideOutlineScale;
+            * flatOutlineScale * ribbonCoverage * sideOutlineScale
+            * outlineSpacing * outlineSpacing;
         float a;
         if (vOverlayLayer > 0.5) {
             // Base is drawn first with opacity A*(1-t). Compensate the overlay
@@ -143,6 +152,15 @@ void main()
     }
 
     vec3 c = texture(paletteLut, vec2(clamp(vLut, 0.0, 1.0), 0.5)).rgb;
+    if (surfaceSheen.a > 0.5) {
+        // Lit, continuous surface: the palette keeps its hue and the light
+        // only shapes it. The front face sinks into the plot background.
+        // Strong signals add a little light of their own.
+        float signal = smoothstep(0.35, 1.0, vLut);
+        c *= clamp(vLight, 0.55, 1.45) * (1.0 + 0.15 * signal);
+        c += surfaceSheen.rgb * (0.10 * vSheen * (0.35 + 0.65 * fade));
+        c = mix(c, bgFill.rgb, mix(0.80, 0.45, signal) * smoothstep(0.0, 1.0, vEdge));
+    }
     c = mix(c, bgFill.rgb, clamp(vDepth * haze, 0.0, 1.0));
     c = mix(bgFill.rgb, c, vBoundaryFade);
     c = applySliceShadow(c, shadowFade);

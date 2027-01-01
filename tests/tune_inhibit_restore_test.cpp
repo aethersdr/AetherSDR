@@ -1,3 +1,4 @@
+#include "FlexStatusTestSupport.h"
 #include "FlexCommandTestSupport.h"
 // Inject the production command writer and status path; no socket, peer or RF.
 #include "TestSettingsProfile.h"
@@ -132,7 +133,7 @@ struct Fixture {
     }
     void band(int id, const char* name, bool acc, bool tx1, bool tx2, bool tx3)
     {
-        radio.handleStatusForTest(QStringLiteral("interlock band %1").arg(id), {
+        FlexStatusTestPeer::status(radio, QStringLiteral("interlock band %1").arg(id), {
             {"band_name", QLatin1String(name)}, {"acc_tx_enabled", acc ? "1" : "0"},
             {"tx1_enabled", tx1 ? "1" : "0"}, {"tx2_enabled", tx2 ? "1" : "0"},
             {"tx3_enabled", tx3 ? "1" : "0"}});
@@ -244,7 +245,7 @@ void ownershipAndChurn()
     lost.apply();
     lost.restore();
     check(lost.wire.isEmpty(), "disconnect discards restore ownership and old-session band observations");
-    lost.radio.handleStatusForTest("interlock band 9", {{"acc_tx_enabled", "1"}});
+    FlexStatusTestPeer::status(lost.radio, "interlock band 9", {{"acc_tx_enabled", "1"}});
     lost.apply();
     lost.restore();
     check(lost.wire == QStringList{"interlock bandset 9 acc_tx_enabled=0", "interlock bandset 9 acc_tx_enabled=1"},

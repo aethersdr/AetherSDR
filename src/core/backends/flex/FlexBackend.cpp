@@ -109,6 +109,10 @@ FlexBackend::FlexBackend(QObject* parent)
     connect(&m_statusIngress, &FlexStatusIngress::profileChanged, this, &IRadioBackend::profileChanged);
     connect(&m_statusIngress, &FlexStatusIngress::audioStreamChanged, this, &IRadioBackend::audioStreamChanged);
     connect(&m_statusIngress, &FlexStatusIngress::daxTxStreamChanged, this, &IRadioBackend::daxTxStreamChanged);
+    connect(&m_statusIngress, &FlexStatusIngress::clientHandleReceived, this, &FlexBackend::clientHandleReceived);
+    connect(&m_statusIngress, &FlexStatusIngress::radioMessageReceived, this, &FlexBackend::radioMessageReceived);
+    connect(&m_statusIngress, &FlexStatusIngress::tuneOutputAvailabilityChanged,
+            this, &FlexBackend::tuneOutputAvailabilityChanged);
     connect(&m_statusIngress, &FlexStatusIngress::fileUpdateReported, this, &FlexBackend::fileUpdateReported);
     connect(&m_statusIngress, &FlexStatusIngress::txBandChanged, this, &FlexBackend::txBandChanged);
     connect(&m_statusIngress, &FlexStatusIngress::streamStatusObserved, this, &FlexBackend::streamStatusObserved);
@@ -972,6 +976,7 @@ RadioCapabilities FlexBackend::capabilities() const
     caps.canReboot = true;   // SmartSDR "radio reboot" (#4448 F3)
     caps.hasRemoteOnControl = true;
     caps.canUpgradeFirmware = true;
+    caps.digitalVoiceControl = DigitalVoiceControl::DStar;
     caps.waveformControl = WaveformControl{{WaveformAction::Uninstall,
         WaveformAction::RemoveContainer, WaveformAction::Restart, WaveformAction::Unregister}};
     caps.fileTransferControl = FileTransferControl{{FileTransferPurpose::Firmware,
@@ -1024,6 +1029,9 @@ RadioCapabilities FlexBackend::capabilities() const
     // SmartSDR's compander command is the authoritative DEXP path used by
     // TransmitModel::setDexp/setDexpLevel.
     caps.hasDownwardExpander = true;
+    using Processing = RadioCapabilities::WsprProcessingControl;
+    caps.wsprProcessingControl = Processing{{Processing::Field::Processor,
+        Processing::Field::Expander, Processing::Field::Vox, Processing::Field::TxEq}};
     caps.hasAgcThreshold = true;
     const QString firmware = m_firmwareVersionProvider ? m_firmwareVersionProvider() : QString();
     qsizetype versionEnd = 0;
@@ -1638,16 +1646,6 @@ void FlexBackend::setPanCenter(const QString& panId, double hz, PanCenterIntent)
     // the same intent its own way.
     sendSlice(QStringLiteral("display pan set %1 center=%2")
                   .arg(panId).arg(hz / 1.0e6, 0, 'f', 6));
-}
-
-void FlexBackend::sendSliceWaveformCommand(int sliceId, const QString& command)
-{
-    if (sliceId < 0 || command.trimmed().isEmpty()) {
-        return;
-    }
-    sendSlice(QStringLiteral("slice waveform_cmd %1 %2")
-                  .arg(sliceId)
-                  .arg(command));
 }
 
 void FlexBackend::sendTx(const QString& command, const TxCoordinator::Command& fence)

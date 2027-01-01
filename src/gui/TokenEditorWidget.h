@@ -58,7 +58,7 @@ signals:
     void tokenChanged(const QString& key);
 
     // Emitted when the operator hits OK while the active theme is one
-    // of the built-in bundled themes ("Default Dark" / "Default Light")
+    // of the built-in bundled themes
     // — the parent dialog runs the Save As flow on the user's behalf,
     // then invokes completeDeferredCommit() to apply the buffered
     // edits to the new user copy.

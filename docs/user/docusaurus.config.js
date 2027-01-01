@@ -46,6 +46,8 @@ const config = {
     locales: ['en'],
   },
 
+  clientModules: ['./src/clientModules/movingPictures.js'],
+
   presets: [
     [
       'classic',

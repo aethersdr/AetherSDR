@@ -1,5 +1,5 @@
 #include "FlexTransmitServiceStatusTestSupport.h"
-#include "FlexSetupStatusTestSupport.h"
+#include "FlexStatusTestSupport.h"
 // #6244 — DvkModel against the SmartSDR API wiki (TCPIP-dvk) and lines
 // captured from a FLEX-8600 on fw 4.2.20. Status lines go through the real
 // CommandParser, so quoted names with spaces are covered end to end.

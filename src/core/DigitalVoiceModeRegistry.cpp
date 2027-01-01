@@ -108,9 +108,9 @@ bool DigitalVoiceModeRegistry::claimSlice(DigitalVoiceModeId id,
 bool DigitalVoiceModeRegistry::claimSlice(DigitalVoiceModeId id,
                                           int sliceId,
                                           const QString& previousMode,
-                                          QString* error)
+                                          QString* error, quint64 instance)
 {
-    return transferSlice(id, sliceId, previousMode, nullptr, error);
+    return transferSlice(id, sliceId, previousMode, nullptr, error, instance);
 }
 
 bool DigitalVoiceModeRegistry::transferSlice(
@@ -118,7 +118,7 @@ bool DigitalVoiceModeRegistry::transferSlice(
     int sliceId,
     const QString& previousMode,
     std::optional<DigitalVoiceSliceClaim>* displaced,
-    QString* error)
+    QString* error, quint64 instance)
 {
     bool changed = false;
     {
@@ -131,7 +131,7 @@ bool DigitalVoiceModeRegistry::transferSlice(
             }
             return false;
         }
-        const bool moved = m_claim.has_value() && m_claim->sliceId != sliceId;
+        const bool moved = m_claim && (m_claim->sliceId != sliceId || m_claim->instance != instance);
         if (moved && displaced == nullptr) {
             if (error) {
                 *error = QStringLiteral("Digital voice is already active on slice %1")
@@ -152,7 +152,7 @@ bool DigitalVoiceModeRegistry::transferSlice(
             restoreMode = m_claim->previousMode;
         }
         changed = !m_claim.has_value() || moved || m_claim->mode != id;
-        m_claim = DigitalVoiceSliceClaim{id, sliceId, restoreMode};
+        m_claim = DigitalVoiceSliceClaim{id, sliceId, restoreMode, instance};
     }
     if (changed) {
         emit activeSliceChanged(sliceId);
@@ -160,11 +160,11 @@ bool DigitalVoiceModeRegistry::transferSlice(
     return true;
 }
 
-void DigitalVoiceModeRegistry::releaseSlice(int sliceId)
+void DigitalVoiceModeRegistry::releaseSlice(int sliceId, quint64 instance)
 {
     {
         QMutexLocker locker(&m_mutex);
-        if (!m_claim.has_value() || m_claim->sliceId != sliceId) {
+        if (!m_claim || m_claim->sliceId != sliceId || m_claim->instance != instance) {
             return;
         }
         m_claim.reset();

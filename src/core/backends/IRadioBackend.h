@@ -58,6 +58,7 @@
 #include "core/backends/NtpSourceRequest.h"
 #include "core/backends/WaveformEnvRequest.h"
 #include "core/backends/WaveformSession.h"
+#include "core/backends/DigitalVoiceControl.h"
 #include "core/backends/MemoryRequest.h"
 #include "core/backends/SliceLifecycleRequest.h"
 #include "core/backends/RestoredRadioState.h"
@@ -177,6 +178,22 @@ struct MemoryRecallDetails {
 
 // Owned by the model, borrowed by a backend. See backends/OfflineHealthSource.h.
 class IOfflineHealthSource;
+
+// Stable routing policy. Live counts, per-display write authority and
+// persistence remain separate from how a backend publishes its receivers.
+struct ReceiverTopology {
+    enum class Capacity { Backend, RadioReports };
+    enum class PanIds { Mapped, Published };
+    enum class SliceCreation { FirstDelta, Observation };
+    enum class Identity { ConnectedSerial, ChassisReport };
+    enum class Pacing { Local, Radio };
+
+    Capacity capacity{Capacity::Backend};
+    PanIds panIds{PanIds::Mapped};
+    SliceCreation sliceCreation{SliceCreation::FirstDelta};
+    Identity identity{Identity::ConnectedSerial};
+    Pacing pacing{Pacing::Local};
+};
 
 class IRadioBackend : public QObject {
     Q_OBJECT
@@ -311,6 +328,10 @@ public:
         }
         return ReceiveDispatch::Unsupported;
     }
+    virtual ReceiveDispatch requestDigitalVoice(const DigitalVoiceRequest&,
+                                                const RadioControlFence&,
+                                                const RadioControlCompletion&)
+    { return ReceiveDispatch::Unsupported; }
     virtual ReceiveDispatch requestWaveform(const WaveformRequest&,
         const RadioControlCompletion&, const FileTransferGuard&, const RadioControlFence&)
     { return ReceiveDispatch::Unsupported; }
@@ -474,6 +495,11 @@ public:
 
     // Runs for every transport after the model accepts the handshake.
     virtual void onRadioSessionEstablished() {}
+
+    virtual ReceiverTopology receiverTopology() const { return {}; }
+    // Published displays with a local spectrum producer supply its numeric
+    // frame index. Radio-generated waterfalls have no such index.
+    virtual int publishedPanFrameIndex(const QString&) const { return -1; }
 
     // ---- intents DOWN: canonical core-profile verbs (grow per burndown) ----
     // The backend translates each to its vendor wire protocol.
@@ -849,6 +875,18 @@ public:
     {
         Q_UNUSED(on);
     }
+
+    // Owner-thread routing only. These declarations confer no keying permission.
+    struct TxRoutingPolicy {
+        enum class StateSource { Backend, Interlock };
+        enum class TimeoutScope { All, LocalClient };
+        enum class DaxSelection { Unsupported, ClientStream };
+
+        StateSource stateSource{StateSource::Backend};
+        TimeoutScope timeoutScope{TimeoutScope::All};
+        DaxSelection daxSelection{DaxSelection::Unsupported};
+    };
+    virtual TxRoutingPolicy txRoutingPolicy() const { return {}; }
 
     // TX keying intent. The decision to allow keying is made ABOVE this seam by
     // the engine guard (RFC §6, single-holder lock + capability check); the

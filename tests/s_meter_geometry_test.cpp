@@ -1,5 +1,6 @@
 ﻿#include "TestSettingsProfile.h"
 #include "core/AppSettings.h"
+#include "core/ThemeManager.h"
 #include "gui/AnalogMeterFaceTheme.h"
 #include "models/RadioSwrValidityFilter.h"
 #include "gui/SMeterGeometry.h"
@@ -1158,6 +1159,22 @@ int main(int argc, char** argv)
            "physical face cache rebuilds for detached-window resize");
 
     meter.setFaceTheme(AetherSDR::AnalogMeterFaceTheme::AetherDefault);
+
+    // Aether default automatically follows the active app theme: Canon Light
+    // under AetherSDR 2027 and the original orange-glow face under AetherSDR 2026.
+    {
+        auto& tm = AetherSDR::ThemeManager::instance();
+        const QString savedTheme = tm.activeTheme();
+        expect(tm.setActiveTheme(QStringLiteral("AetherSDR 2027")),
+               "AetherSDR 2027 loads for S-meter default check");
+        const QImage face2027 = render(meter, QSize(280, 140));
+        expect(tm.setActiveTheme(QStringLiteral("AetherSDR 2026")),
+               "AetherSDR 2026 loads for S-meter default check");
+        const QImage face2026 = render(meter, QSize(280, 140));
+        expect(imageDigest(face2027) != imageDigest(face2026),
+               "Aether default S-meter swaps between Canon Light (2027) and classic orange glow (2026)");
+        tm.setActiveTheme(savedTheme);
+    }
 
     const QImage rx = render(meter, QSize(280, 140));
     expect(changedPixelCount(rx) > 500, "RX face renders visible scale content");

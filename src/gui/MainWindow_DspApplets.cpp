@@ -63,6 +63,7 @@
 #include <QAudioDevice>
 #include <QMediaDevices>
 #include <QMessageBox>
+#include <QScopedValueRollback>
 #include <QStatusBar>
 #include <QTimer>
 
@@ -1252,14 +1253,6 @@ void MainWindow::wireDspApplets()
     });
 }
 
-// Speech processor on a host-modulating backend. PROC and NOR/DX/DX+ map to
-// `transmit set speech_processor_*`, which reach nothing without a Flex command
-// plane, so they drive the ClientComp already in AudioEngine's TX chain — the
-// same instance the Aetherial strip edits, so two compressors never run in
-// series. Level presets overwrite the strip's settings, so they apply only
-// when the operator's level differs from the one last applied
-// (procCompressorStep).
-
 bool MainWindow::hostModulatesTxAudio() const
 {
     // The same capability pair MainWindow_Session.cpp tests before opening the
@@ -1301,15 +1294,12 @@ void MainWindow::applySpeechProcessorToClientComp(bool operatorIntent)
     }
     m_procAppliedLevel = step.appliedLevel;
 
-    // OPERATOR INTENT ONLY claims the shared compressor.
-    //
-    // The observe path reaches here too, from the 20 Hz mirror below reporting a
-    // STRIP-originated enable. That must not count: claiming ownership from it
-    // would arm the family-swap unwind against settings this code never made, so
-    // the operator's own strip compressor would be switched off the next time
-    // they connected a Flex. See core/HostVoiceChainPolicy.h.
-    if (operatorIntent)
-        m_hostVoiceChainOwned = true;
+    // Only an explicit PROC edit claims the shared compressor. The 20 Hz
+    // mirror also sees changes made in the strip, which must survive a
+    // switch to a radio with its own speech processor.
+    if (operatorIntent) {
+        m_hostCompressorOwned = true;
+    }
 
     // The strip's own compressor tile reads its checked state from the engine,
     // so it has to be told the object underneath it changed.
@@ -1317,68 +1307,88 @@ void MainWindow::applySpeechProcessorToClientComp(bool operatorIntent)
         m_appletPanel->clientCompTxApplet()->refreshEnableFromEngine();
 }
 
-// 8-band graphic EQ on a host-modulating backend: drives ClientEq (TX via
-// TxVoiceProcessor, RX via processMixedRxAudioData) since `eq TXsc/RXsc` has no
-// receiver. Bands use ClientEq slots 0..7, shared with the Aetherial strip, so
-// this writes only on an actual EQ-applet change. Q 1.4 = one octave between
-// -3 dB points, matching the 63/125/250… spacing.
 void MainWindow::applyGraphicEqToClientEq(bool transmit)
 {
-    // Flex is excluded: there the sliders reach the radio's own 8-band hardware
-    // EQ through the command plane, and mapping them onto ClientEq as well would
-    // equalize twice for one slider movement.
-    if (!m_audio || m_radioModel.usesFlexCommandPlane())
-        return;
+    if (!m_audio) { return; }
+    using Path = GraphicEqRequest::Path;
+    const auto path = transmit ? Path::Transmit : Path::Receive;
     ClientEq* eq = transmit ? m_audio->clientEqTx() : m_audio->clientEqRx();
-    if (!eq)
-        return;
+    if (!eq || !m_radioModel.applyClientGraphicEq(path, *eq)) { return; }
 
-    const auto& model = m_radioModel.equalizerModel();
-    const bool enabled = transmit ? model.txEnabled() : model.rxEnabled();
-
-    // Centres in Hz, matching EqualizerModel::Band order exactly. Kept here as
-    // numbers rather than parsed from bandKey() so a protocol-string change
-    // cannot silently retune the filters.
-    static constexpr float kCentresHz[EqualizerModel::BandCount] = {
-        63.0f, 125.0f, 250.0f, 500.0f, 1000.0f, 2000.0f, 4000.0f, 8000.0f
-    };
-
-    for (int i = 0; i < EqualizerModel::BandCount; ++i) {
-        const auto band = static_cast<EqualizerModel::Band>(i);
-        const int gainDb = transmit ? model.txBand(band) : model.rxBand(band);
-        ClientEq::BandParams p;
-        p.freqHz = kCentresHz[i];
-        p.gainDb = static_cast<float>(gainDb);
-        p.q = 1.4f;
-        p.type = ClientEq::FilterType::Peak;
-        // A 0 dB band still runs, and must: leaving it disabled would make the
-        // slider's return to centre a different operation from never having
-        // moved it, and the two have to sound identical.
-        p.enabled = true;
-        eq->setBand(i, p);
-    }
-    if (eq->activeBandCount() < EqualizerModel::BandCount)
-        eq->setActiveBandCount(EqualizerModel::BandCount);
-    eq->setEnabled(enabled);
-
-    // The graphic EQ now owns slots 0..7 of a shared object. Both the
-    // connect-time re-push and the family-swap unwind key off this — see
-    // core/HostVoiceChainPolicy.h for why neither may act without it.
-    //
-    // Unconditional here, unlike the compressor's operator-intent gate above:
-    // every path into this function is already operator intent. On a
-    // host-modulating backend EqualizerModel only moves when a slider does
-    // (there is no `eq` status to observe), and the one caller that is not a
-    // slider — the connect edge — is itself gated on this flag.
-    m_hostVoiceChainOwned = true;
+    auto& binding = transmit ? m_txGraphicEq : m_rxGraphicEq;
+    binding.owned = true;
+    binding.pending = false;
 
     // The strip's own EQ tile reads its checked state from the engine.
     if (m_appletPanel) {
         auto* tile = transmit ? m_appletPanel->clientEqTxApplet()
                               : m_appletPanel->clientEqRxApplet();
-        if (tile)
-            tile->refreshEnableFromEngine();
+        if (tile) { tile->refreshEnableFromEngine(); }
     }
+}
+
+void MainWindow::saveHostGraphicEq()
+{
+    const auto caps = m_radioModel.backendCapabilities();
+    const bool connected = m_radioModel.isConnected();
+    const bool host = caps.hostModulates && caps.canTransmit;
+    using Path = GraphicEqRequest::Path;
+    const bool tx = graphicEqPersistAllowed(connected, host, m_txGraphicEq.fromRadio)
+        && !caps.ownsGraphicEq(Path::Transmit);
+    const bool rx = graphicEqPersistAllowed(connected, host, m_rxGraphicEq.fromRadio)
+        && !caps.ownsGraphicEq(Path::Receive);
+    if (!tx && !rx) { return; }
+    auto state = m_radioModel.equalizerModel().state();
+    if (!tx || !rx) {
+        // Preserve the other half of a mixed radio/client layout.
+        const bool preserveTx = !tx;
+        state.copyPath(EqualizerModel::loadPersistedState(), preserveTx);
+    }
+    EqualizerModel::savePersistedState(state);
+}
+
+void MainWindow::syncGraphicEqOwnership(const RadioCapabilities& caps)
+{
+    using Path = GraphicEqRequest::Path;
+    const bool host = caps.hostModulates && caps.canTransmit;
+    auto& model = m_radioModel.equalizerModel();
+    auto state = model.state();
+    bool reload = false;
+    bool repush = false;
+    for (bool transmit : {false, true}) {
+        auto& binding = transmit ? m_txGraphicEq : m_rxGraphicEq;
+        if (caps.ownsGraphicEq(transmit ? Path::Transmit : Path::Receive)) {
+            binding.fromRadio = true;
+            binding.pending = false;
+            if (binding.owned && m_audio) {
+                ClientEq* eq = transmit ? m_audio->clientEqTx() : m_audio->clientEqRx();
+                if (eq) { eq->setEnabled(false); }
+                binding.owned = false;
+                if (m_appletPanel) {
+                    auto* tile = transmit ? m_appletPanel->clientEqTxApplet()
+                                          : m_appletPanel->clientEqRxApplet();
+                    if (tile) { tile->refreshEnableFromEngine(); }
+                }
+            }
+        } else if (graphicEqReloadRequired(true, host, binding.fromRadio)) {
+            state.copyPath(EqualizerModel::loadPersistedState(), transmit);
+            binding.fromRadio = false;
+            binding.pending = state.hasLayout(transmit);
+            reload = true;
+        }
+    }
+    if (reload) {
+        QScopedValueRollback<bool> guard(m_graphicEqReloading, true);
+        model.restoreState(state);
+    }
+    for (bool transmit : {false, true}) {
+        auto& binding = transmit ? m_txGraphicEq : m_rxGraphicEq;
+        if (!binding.fromRadio && hostVoiceChainRepushAllowed(true, host, binding.owned || binding.pending)) {
+            applyGraphicEqToClientEq(transmit);
+            repush = true;
+        }
+    }
+    if (repush) { saveHostGraphicEq(); }
 }
 
 void MainWindow::wireHostModulatedVoiceChain()
@@ -1390,8 +1400,8 @@ void MainWindow::wireHostModulatedVoiceChain()
     {
         const EqualizerModel::State restored = EqualizerModel::loadPersistedState();
         m_radioModel.equalizerModel().restoreState(restored);
-        m_restoredGraphicEqPending = restoredGraphicEqHoldsLayout(
-            restored.anyBandNonZero(), restored.anyEnabled());
+        m_txGraphicEq.pending = restored.hasLayout(true);
+        m_rxGraphicEq.pending = restored.hasLayout(false);
     }
 
     // The graphic EQ. Bound on BOTH state signals rather than on a capability
@@ -1408,17 +1418,16 @@ void MainWindow::wireHostModulatedVoiceChain()
             applyGraphicEqToClientEq(false);
     });
 
-    // Operator -> settings, in the EqApplet object and never in the strip's
-    // ClientEq keys. Not on a Flex, whose EQ the radio keeps, nor while the
-    // model still holds a Flex's values.
-    connect(&m_radioModel.equalizerModel(), &EqualizerModel::operatorEdited,
-            this, [this] {
-        if (graphicEqPersistAllowed(m_radioModel.isConnected(),
-                                    hostModulatesTxAudio(),
-                                    m_graphicEqFromRadio)) {
-            EqualizerModel::savePersistedState(m_radioModel.equalizerModel().state());
-        }
+    // An offline edit stays pending until its state signal writes ClientEq.
+    // An idle radio can still own the path, so keep its settings separate.
+    connect(&m_radioModel.equalizerModel(), &EqualizerModel::controlRequested,
+            this, [this](const GraphicEqRequest& edit) {
+        if (m_radioModel.isConnected()) { return; }
+        auto& binding = edit.path == GraphicEqRequest::Path::Transmit ? m_txGraphicEq : m_rxGraphicEq;
+        if (!binding.fromRadio) { binding.pending = true; }
     });
+    connect(&m_radioModel.equalizerModel(), &EqualizerModel::operatorEdited,
+            this, &MainWindow::saveHostGraphicEq);
 
     // Operator -> DSP.
     //
@@ -1442,44 +1451,19 @@ void MainWindow::wireHostModulatedVoiceChain()
     // ── Connection edges ────────────────────────────────────────────────────
     connect(&m_radioModel, &RadioModel::connectionStateChanged,
             this, [this](bool connected) {
-        const bool hostModulates = hostModulatesTxAudio();
-
+        const auto caps = m_radioModel.backendCapabilities();
+        const bool hostModulates = caps.hostModulates && caps.canTransmit;
+        if (connected) { syncGraphicEqOwnership(caps); }
         if (connected && hostModulates) {
-            // After a Flex the model holds the radio's EQ: the saved layout comes
-            // back silently first, and licenses the re-push as at startup.
-            if (graphicEqReloadRequired(connected, hostModulates,
-                                        m_graphicEqFromRadio)) {
-                const EqualizerModel::State saved = EqualizerModel::loadPersistedState();
-                m_graphicEqReloading = true;
-                m_radioModel.equalizerModel().restoreState(saved);
-                m_graphicEqReloading = false;
-                m_restoredGraphicEqPending = restoredGraphicEqHoldsLayout(
-                    saved.anyBandNonZero(), saved.anyEnabled());
-                m_graphicEqFromRadio = false;
-            }
-            // Re-push on connect, since the capability was unknown before. Only
-            // what the operator set or what was restored
-            // (hostVoiceChainRepushAllowed; core/HostVoiceChainPolicy.h): an
-            // unconditional push would overwrite the saved strip with defaults.
-            const bool restoredEq = m_restoredGraphicEqPending;
-            m_restoredGraphicEqPending = false;
             // PROC does not persist: a restored graphic EQ alone must leave the
             // strip's compressor as the operator saved it.
             const ProcConnectStep procStep = procOnConnect(
-                connected, hostModulates, m_hostVoiceChainOwned, m_procMovedWhileAway,
+                connected, hostModulates, m_hostCompressorOwned, m_procMovedWhileAway,
                 m_radioModel.transmitModel().speechProcessorLevel(), m_procAppliedLevel);
             m_procMovedWhileAway = false;
             m_procAppliedLevel = procStep.appliedLevel;
             if (procStep.repush) {
                 applySpeechProcessorToClientComp(true);
-            }
-            if (hostVoiceChainRepushAllowed(connected, hostModulates,
-                                            m_hostVoiceChainOwned || restoredEq)) {
-                applyGraphicEqToClientEq(true);
-                applyGraphicEqToClientEq(false);
-                // Sliders moved while disconnected are saved once they apply.
-                EqualizerModel::savePersistedState(
-                    m_radioModel.equalizerModel().state());
             }
             m_hostVoiceChainTimer.start();
             return;
@@ -1492,34 +1476,12 @@ void MainWindow::wireHostModulatedVoiceChain()
             m_procMovedWhileAway = false;   // that radio takes the move
         }
 
-        // A Flex writes its own EQ into the model, so the layout restored from
-        // settings is no longer what the model holds: it must not be re-pushed.
-        if (connected && m_radioModel.usesFlexCommandPlane()) {
-            m_restoredGraphicEqPending = false;
-            m_graphicEqFromRadio = true;
-        }
-
-        // Unwind on a family swap: after host-modulated EQ/PROC on an HL2, a
-        // later Flex session's applies all return early, but ClientEq/ClientComp
-        // stay ENABLED, double-equalizing with the radio's hardware EQ. Bounded
-        // by ownership (m_hostVoiceChainOwned) so a plain Flex session never
-        // loses the operator's strip. Bypass, not clear, so settings survive.
-        // Fires once per HL2→Flex transition; a deliberate re-enable mid-Flex
-        // session is left alone.
-        if (m_audio
-            && hostVoiceChainUnwindRequired(connected, hostModulates,
-                                            m_radioModel.usesFlexCommandPlane(),
-                                            m_hostVoiceChainOwned)) {
-            if (auto* eqTx = m_audio->clientEqTx())   eqTx->setEnabled(false);
-            if (auto* eqRx = m_audio->clientEqRx())   eqRx->setEnabled(false);
-            if (auto* comp = m_audio->clientCompTx()) comp->setEnabled(false);
-            // Out of circuit and no longer ours: a second Flex connect must not
-            // disable them again after the operator has switched them back on.
-            m_hostVoiceChainOwned = false;
-            if (m_appletPanel) {
-                if (auto* t = m_appletPanel->clientEqTxApplet())   t->refreshEnableFromEngine();
-                if (auto* t = m_appletPanel->clientEqRxApplet())   t->refreshEnableFromEngine();
-                if (auto* t = m_appletPanel->clientCompTxApplet()) t->refreshEnableFromEngine();
+        if (m_audio && hostVoiceChainUnwindRequired(connected, hostModulates,
+                caps.speechProcessorControl.has_value(), m_hostCompressorOwned)) {
+            if (auto* comp = m_audio->clientCompTx()) { comp->setEnabled(false); }
+            m_hostCompressorOwned = false;
+            if (m_appletPanel && m_appletPanel->clientCompTxApplet()) {
+                m_appletPanel->clientCompTxApplet()->refreshEnableFromEngine();
             }
         }
     });
@@ -1532,31 +1494,30 @@ void MainWindow::wireHostModulatedVoiceChain()
     // connection edge above rather than running for the process lifetime.
     m_hostVoiceChainTimer.setInterval(50);
     connect(&m_hostVoiceChainTimer, &QTimer::timeout, this, [this] {
-        if (!m_audio || !hostModulatesTxAudio())
-            return;
+        if (!m_audio || !m_radioModel.isConnected()) { return; }
+        const auto caps = m_radioModel.backendCapabilities();
+        if (!caps.hostModulates || !caps.canTransmit) { return; }
 
         // Mirror the shared ClientEq enables back onto the graphic EQ, so an
         // EQ toggled in the Aetherial strip, the chain tiles or the CEQ applet
         // does not leave the EQ applet's ON button lying. Only while the
         // graphic EQ may own the ClientEq bands; the reload guard keeps the
         // silent restore from writing the bands back into ClientEq.
-        if (graphicEqMirrorAllowed(hostModulatesTxAudio(), m_hostVoiceChainOwned)) {
-            EqualizerModel& eqModel = m_radioModel.equalizerModel();
-            EqualizerModel::State mirrored = eqModel.state();
-            if (const ClientEq* eqTx = m_audio->clientEqTx())
-                mirrored.txEnabled = eqTx->isEnabled();
-            if (const ClientEq* eqRx = m_audio->clientEqRx())
-                mirrored.rxEnabled = eqRx->isEnabled();
-            if (mirrored != eqModel.state()) {
-                m_graphicEqReloading = true;
-                eqModel.restoreState(mirrored);
-                m_graphicEqReloading = false;
-                if (graphicEqPersistAllowed(m_radioModel.isConnected(),
-                                            hostModulatesTxAudio(),
-                                            m_graphicEqFromRadio)) {
-                    EqualizerModel::savePersistedState(mirrored);
-                }
-            }
+        using Path = GraphicEqRequest::Path;
+        EqualizerModel& eqModel = m_radioModel.equalizerModel();
+        auto mirrored = eqModel.state();
+        if (graphicEqMirrorAllowed(caps.hostModulates, m_txGraphicEq.owned,
+                                   caps.ownsGraphicEq(Path::Transmit))) {
+            if (const ClientEq* tx = m_audio->clientEqTx()) { mirrored.txEnabled = tx->isEnabled(); }
+        }
+        if (graphicEqMirrorAllowed(caps.hostModulates, m_rxGraphicEq.owned,
+                                   caps.ownsGraphicEq(Path::Receive))) {
+            if (const ClientEq* rx = m_audio->clientEqRx()) { mirrored.rxEnabled = rx->isEnabled(); }
+        }
+        if (mirrored != eqModel.state()) {
+            QScopedValueRollback<bool> guard(m_graphicEqReloading, true);
+            eqModel.restoreState(mirrored);
+            saveHostGraphicEq();
         }
 
         ClientComp* comp = m_audio->clientCompTx();

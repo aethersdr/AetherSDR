@@ -7,6 +7,7 @@
 #include <QThread>
 #include <QPointer>
 
+#include <atomic>
 #include <cmath>
 #include <limits>
 
@@ -15,8 +16,15 @@ namespace AetherSDR {
 // Note: antenna-list splitting now lives in FlexSliceStatus::decodeValues
 // (aetherd RFC 2.3); SliceModel receives the already-split QStringList.
 
+// Numeric slice slots can be reused before a retired QObject is destroyed.
+static quint64 nextDigitalVoiceInstance()
+{
+    static std::atomic<quint64> next{1};
+    return next.fetch_add(1, std::memory_order_relaxed);
+}
+
 SliceModel::SliceModel(int id, QObject* parent)
-    : QObject(parent), m_id(id)
+    : QObject(parent), m_id(id), m_digitalVoiceInstance(nextDigitalVoiceInstance())
 {
     m_lockedFeedbackTimer.setSingleShot(true);
     m_lockedFeedbackTimer.setInterval(kLockedFeedbackMs);
@@ -26,7 +34,16 @@ SliceModel::SliceModel(int id, QObject* parent)
 
 SliceModel::~SliceModel()
 {
-    DigitalVoiceModeRegistry::instance().releaseSlice(m_id);
+    DigitalVoiceModeRegistry::instance().releaseSlice(m_id, m_digitalVoiceInstance);
+}
+
+void SliceModel::retireDigitalVoiceClaim()
+{
+    // m_modeBeforeDigitalVoice stays: a slice kept across a reconnect can come
+    // back in the digital voice mode and still has to return to the operator's.
+    const quint64 retired = m_digitalVoiceInstance;
+    m_digitalVoiceInstance = nextDigitalVoiceInstance();
+    DigitalVoiceModeRegistry::instance().releaseSlice(m_id, retired);
 }
 
 void SliceModel::setLockedFeedbackActive(bool on)
@@ -216,7 +233,7 @@ void SliceModel::setMode(const QString& mode)
                 : m_modeBeforeDigitalVoice;
             QString error;
             if (!DigitalVoiceModeRegistry::instance().claimSlice(
-                    requestedMode.value(), m_id, previousMode, &error)) {
+                    requestedMode.value(), m_id, previousMode, &error, m_digitalVoiceInstance)) {
                 qWarning().noquote()
                     << "SliceModel: restored digital-voice mode rejected:" << error;
             }
@@ -232,17 +249,17 @@ void SliceModel::setMode(const QString& mode)
         std::optional<DigitalVoiceSliceClaim> displaced;
         QString error;
         if (!DigitalVoiceModeRegistry::instance().transferSlice(
-                requestedMode.value(), m_id, previousMode, &displaced, &error)) {
+                requestedMode.value(), m_id, previousMode, &displaced, &error, m_digitalVoiceInstance)) {
             qWarning().noquote() << "SliceModel: digital-voice mode rejected:" << error;
             return;
         }
         if (displaced.has_value()) {
             emit digitalVoiceSliceDisplaced(
-                displaced->sliceId, displaced->previousMode);
+                displaced->sliceId, displaced->previousMode, displaced->instance);
         }
         m_modeBeforeDigitalVoice = previousMode;
     } else if (DigitalVoiceModeRegistry::modeForRadioMode(m_mode).has_value()) {
-        DigitalVoiceModeRegistry::instance().releaseSlice(m_id);
+        DigitalVoiceModeRegistry::instance().releaseSlice(m_id, m_digitalVoiceInstance);
         m_modeBeforeDigitalVoice.clear();
     }
 
@@ -2069,10 +2086,10 @@ void SliceModel::applyChanges(const SliceDelta& d)
                 // unanswered), or another client's. The mode is the radio's to
                 // report, so it stands. Whoever activates the mode applies this
                 // report again to claim the slice.
-                registry.releaseSlice(m_id);
+                registry.releaseSlice(m_id, m_digitalVoiceInstance);
                 if (!previousMode.has_value()) { m_modeBeforeDigitalVoice = restoreMode; }
             } else if (!registry.claimSlice(
-                    incomingMode.value(), m_id, restoreMode, &error)) {
+                    incomingMode.value(), m_id, restoreMode, &error, m_digitalVoiceInstance)) {
                 qWarning().noquote()
                     << "SliceModel: radio reported conflicting digital-voice slice:"
                     << error;
@@ -2090,7 +2107,7 @@ void SliceModel::applyChanges(const SliceDelta& d)
                 m_modeBeforeDigitalVoice = restoreMode;
             }
         } else if (previousMode.has_value()) {
-            DigitalVoiceModeRegistry::instance().releaseSlice(m_id);
+            DigitalVoiceModeRegistry::instance().releaseSlice(m_id, m_digitalVoiceInstance);
             m_modeBeforeDigitalVoice.clear();
         }
 
@@ -2727,6 +2744,8 @@ void SliceModel::invalidateFrequencyObservation()
 {
     const QPointer<SliceModel> alive(this);
     ++m_receiveSessionGeneration;
+    retireDigitalVoiceClaim();
+    if (!alive) { return; }
     m_dspParameters.clear();
     m_dspParameterRevisions.clear();
     ++m_dspParametersRevision;

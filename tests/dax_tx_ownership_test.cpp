@@ -1,3 +1,4 @@
+#include "FlexStatusTestSupport.h"
 #include "FlexCommandTestSupport.h"
 // Socket-free production bridge/model/backend/audio paths. Inject decoded
 // statuses and command replies; no firmware peer, device, listener or RF.
@@ -157,14 +158,14 @@ struct Fixture {
         QMap<QString, QString> fields{{QStringLiteral("client_handle"), owner},
                                     {QStringLiteral("tx"), tx ? QStringLiteral("1") : QStringLiteral("0")}};
         if (!legacy) { fields.insert(QStringLiteral("type"), QStringLiteral("dax_tx")); }
-        model.handleStatusForTest(QStringLiteral("%1 0x%2")
+        FlexStatusTestPeer::status(model, QStringLiteral("%1 0x%2")
             .arg(legacy ? QStringLiteral("tx_audio_stream") : QStringLiteral("stream"))
             .arg(id, 0, 16), fields);
     }
     void partial(const QMap<QString, QString>& fields)
-    { model.handleStatusForTest(QStringLiteral("stream 0x4a000001"), fields); }
+    { FlexStatusTestPeer::status(model, QStringLiteral("stream 0x4a000001"), fields); }
     void removed()
-    { model.handleStatusForTest(QStringLiteral("stream 0x4a000001 removed"), {}); }
+    { FlexStatusTestPeer::status(model, QStringLiteral("stream 0x4a000001 removed"), {}); }
     void reply(size_t index, int code = 0)
     {
         const FlexBackend::CommandReply callback = writes.at(index).reply;
@@ -474,7 +475,7 @@ void createOrderingAndGuardRefresh()
     active.stream(false);
     active.action(QStringLiteral("take"));
     const DaxTxRequestGuard activeGuard = active.writes.front().guard;
-    active.model.handleStatusForTest(QStringLiteral("interlock"),
+    FlexStatusTestPeer::status(active.model, QStringLiteral("interlock"),
         {{QStringLiteral("state"), QStringLiteral("TRANSMITTING")},
          {QStringLiteral("tx_client_handle"), QStringLiteral("0x87654321")}});
     check(!activeGuard.permits() && !active.snapshot().value("pending").toBool(),
@@ -523,7 +524,7 @@ void creationKeepsTheNotedRequests()
             if (!statusFirst) { f.stream(true, QStringLiteral("0x12345678"), kStream + 1); }
             check(input.valid() && waiting.valid() && f.model.daxTxStreamReady()
                   && f.model.daxTxStreamId() == kStream + 1, "the stream is confirmed for the original requests");
-            f.model.handleStatusForTest(QStringLiteral("stream 0x4a000002 removed"), {});
+            FlexStatusTestPeer::status(f.model, QStringLiteral("stream 0x4a000002 removed"), {});
             check(!input.valid() && !waiting.valid(), "losing the stream still ends both");
             f.model.releaseWsprTransmit(input);
         }
@@ -536,12 +537,12 @@ void creationAndBusy()
     f.action(QStringLiteral("take"));
     const auto create = DaxTxOwnershipTestAccess::takeCreateReply(f.model);
     check(bool(create), "explicit take can request local stream creation without selecting a foreign stream");
-    f.model.handleStatusForTest(QStringLiteral("stream 0x4a000001 removed"), {});
+    FlexStatusTestPeer::status(f.model, QStringLiteral("stream 0x4a000001 removed"), {});
     if (create) { create(0, QStringLiteral("0x4a000001")); }
     check(f.writes.empty() && !f.model.daxTxStreamReady(), "a create ACK after removal cannot republish or take the retired ID");
     Fixture busy;
     busy.stream(true);
-    busy.model.handleStatusForTest(QStringLiteral("interlock"),
+    FlexStatusTestPeer::status(busy.model, QStringLiteral("interlock"),
         {{QStringLiteral("state"), QStringLiteral("TRANSMITTING")},
          {QStringLiteral("tx_client_handle"), QStringLiteral("0x87654321")}});
     check(!busy.action(QStringLiteral("release")).value("ok").toBool() && busy.writes.empty(),
@@ -1571,7 +1572,7 @@ void chainIsPublishedFromTheModel()
 
     // Keyed with transmit dax=0 on the engine's low-latency route: both
     // readers must pass the engine's route in, or the flag reads as a fault.
-    f.model.handleStatusForTest(QStringLiteral("interlock"),
+    FlexStatusTestPeer::status(f.model, QStringLiteral("interlock"),
         {{QStringLiteral("state"), QStringLiteral("TRANSMITTING")},
          {QStringLiteral("tx_client_handle"), QStringLiteral("0x12345678")}});
     const QJsonObject keyedState = f.model.daxTxChainState();
@@ -1591,7 +1592,7 @@ void chainIsPublishedFromTheModel()
                           .value("tx_chain").toObject()),
           "and so does the Slice Troubleshooting report");
 
-    f.model.handleStatusForTest(QStringLiteral("transmit"), {{QStringLiteral("dax"), QStringLiteral("0")}});
+    FlexStatusTestPeer::status(f.model, QStringLiteral("transmit"), {{QStringLiteral("dax"), QStringLiteral("0")}});
     auto& tx = f.model.transmitModel();
     QObject::disconnect(&tx, &TransmitModel::controlRequested, nullptr, nullptr);
     quint64 ticket = 0;
@@ -1615,9 +1616,9 @@ void chainIsPublishedFromTheModel()
           "a rejected DAX request cannot become a radio-confirmed setting");
     check(!source(true).value("ok").toBool(true) && !source(false).value("ok").toBool(true),
           "both reports require the radio DAX flag for WSPR on a low-latency engine default");
-    f.model.handleStatusForTest(QStringLiteral("transmit"), {{QStringLiteral("dax"), QStringLiteral("1")}});
+    FlexStatusTestPeer::status(f.model, QStringLiteral("transmit"), {{QStringLiteral("dax"), QStringLiteral("1")}});
     check(source(true).value("ok").toBool(), "a radio DAX-on report satisfies WSPR's source stage");
-    f.model.handleStatusForTest(QStringLiteral("transmit"), {{QStringLiteral("dax"), QStringLiteral("0")}});
+    FlexStatusTestPeer::status(f.model, QStringLiteral("transmit"), {{QStringLiteral("dax"), QStringLiteral("0")}});
     f.model.releaseTransmitDax(RadioModel::DaxTxFlagHolder::Wspr);
     check(source(true).value("ok").toBool(), "releasing the producer restores low-latency route diagnostics");
     DaxTxOwnershipTestAccess::disconnect(f.model);
