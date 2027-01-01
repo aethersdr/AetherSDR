@@ -400,6 +400,9 @@ bool TxLinearityPanel::event(QEvent* event)
 
 void TxLinearityPanel::hideEvent(QHideEvent* event)
 {
+    if (!m_compact && m_model) {
+        m_model->finishRun();   // only this window shows that a run records
+    }
     reportVisible(false);
     m_powerTimer->stop();
     QWidget::hideEvent(event);

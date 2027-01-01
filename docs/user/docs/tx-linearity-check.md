@@ -134,7 +134,7 @@ The live view gives no pass or fail. The ARRL limits are for two steady tones, a
 
 The report shows both runs with their settings, what changed from A to B, both spectra on top of each other, the two-tone products against their limits, and every figure in columns. **Text** shows the same as text, and **Copy** copies it.
 
-Pressing the other run's button also finishes a run. So do closing the last linearity view and disconnecting. Record a run again to replace it; a run without a transmission replaces nothing. If you change a setting while a run records, the report says so. The runs are kept until you press **Clear** or close AetherSDR.
+Pressing the other run's button also finishes a run. So do closing the Linearity window and disconnecting. Record a run again to replace it; a run without a transmission replaces nothing. If you change a setting while a run records, the report says so. The runs are kept until you press **Clear** or close AetherSDR.
 
 Talk for about the same time, and say the same words, in both runs. Average power includes the pauses between words.
 
