@@ -82,15 +82,17 @@ jobs:
     container: ghcr.io/aethersdr/aethersdr-ci:latest
     env:
       # Dependencies bring in the app libraries and waveform helper. Retain
-      # the six small tests whose first-party inputs are absent from the
+      # the seven small tests whose first-party inputs are absent from the
       # default production graph: the opt-in DeepFist asset downloader, the
       # DeepCW decoder, the CTR2 firmware reference codec, the in-app
       # updater's swap state machine (src/updater/UpdateSwap.cpp, otherwise
       # built only for Windows; src/updater/main_win.cpp is Windows-only and
-      # stays outside this Linux scan), and the AX.25 session/replay WAV
-      # loaders (tools/Ax25SessionWav.cpp and tools/Ax25ReplayWav.cpp,
-      # otherwise built only by their EXCLUDE_FROM_ALL diagnostic tools).
-      # The coverage check guards this list.
+      # stays outside this Linux scan), the AX.25 session/replay WAV loaders
+      # (tools/Ax25SessionWav.cpp and tools/Ax25ReplayWav.cpp, otherwise
+      # built only by their EXCLUDE_FROM_ALL diagnostic tools), and the
+      # path-forecast container logic (tools/path-forecast-agent/forecast.cpp
+      # and tools/path-forecast-agent/history.cpp, otherwise built only by
+      # the standalone container build). The coverage check guards this list.
       # This Linux configuration takes the defaults, which since the RADE V2
       # flip means ENABLE_RADE_V2=ON and no RADE V1 build, so rade_demod_wav
       # is not declared at all -- listing it would fail this check before it
@@ -105,6 +107,7 @@ jobs:
         rade_v2_decode_wav rade_v2_loopback
         deepfist_model_assets_test ctr2_hid_reference_test deepcw_ctc_test
         update_swap_test ax25_session_wav_test ax25_replay_wav_test
+        path_forecast_agent_test
 
     strategy:
       matrix:
