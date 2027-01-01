@@ -164,6 +164,8 @@ aether_add_test_desktop_object(aether_test_phone_cw_applet src/gui/PhoneCwApplet
 aether_add_test_desktop_object(aether_test_kiwi_public_receiver_picker src/gui/KiwiPublicReceiverPicker.cpp)
 aether_add_test_desktop_object(aether_test_tx_applet src/gui/TxApplet.cpp)
 aether_add_test_desktop_object(aether_test_memory_browse_panel src/gui/MemoryBrowsePanel.cpp)
+# The glass both this panel and the overlay menu draw; tests take the two together.
+target_sources(aether_test_memory_browse_panel PRIVATE src/gui/PanMenuGlass.cpp src/gui/VfoFlagGlass.cpp)
 aether_add_test_desktop_object(aether_test_atu_pre_tune_dialog src/gui/AtuPreTuneDialog.cpp)
 aether_add_test_desktop_object(aether_test_adaptive_filter_controls src/gui/AdaptiveFilterControls.cpp)
 aether_add_test_desktop_object(aether_test_smart_mtr_widget src/gui/SmartMtrWidget.cpp)

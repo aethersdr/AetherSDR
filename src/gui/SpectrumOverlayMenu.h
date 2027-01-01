@@ -1,5 +1,6 @@
 #pragma once
 
+#include "PanMenuGlass.h"
 #include "models/RadioModel.h"
 
 #include <QWidget>
@@ -229,6 +230,7 @@ public:
 
 protected:
     bool eventFilter(QObject* obj, QEvent* event) override;
+    void paintEvent(QPaintEvent* event) override;
     void wheelEvent(QWheelEvent* event) override { event->accept(); }
     void mousePressEvent(QMouseEvent* event) override { event->accept(); }
     void mouseReleaseEvent(QMouseEvent* event) override { event->accept(); }
@@ -389,6 +391,7 @@ private:
     static constexpr int kBtnMemoryBrowse = 5;
     static constexpr int kBtnDax = 6;
 
+    panmenu::GlassCard m_card;
     QPushButton* m_toggleBtn{nullptr};
     QVector<QPushButton*> m_menuBtns;
     bool m_expanded{true};
