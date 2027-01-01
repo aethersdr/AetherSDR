@@ -49,7 +49,7 @@ To close the window, click **✕**, or press **Esc**. Your settings are saved as
 
 ## Find your way around
 
-<picture><source srcset="/img/aethertx/start-tour.png" media="(prefers-reduced-motion: reduce)" /><img src="/img/aethertx/start-tour.webp" width="720" alt="The pointer clicks each name in the left column in turn: Tube, EQ, Multiband, CFC, Compressor, Exciter, Reverb, AetherVoice, Final Output and Linearity. The right side shows that stage&#x27;s page each time." /></picture>
+<picture><source srcset="/img/aethertx/start-tour.png" media="(prefers-reduced-motion: reduce)" /><img src="/img/aethertx/start-tour.webp" width="720" alt="The pointer clicks each name in the left column in turn: Tube, EQ, Multiband, CFC, Compressor, Exciter, Reverb, AetherVoice and Final Output. The right side shows that stage&#x27;s page each time." /></picture>
 
 *Click a name to open its page. **Pause** under a moving picture stops it.*
 

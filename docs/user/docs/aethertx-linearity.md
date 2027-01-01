@@ -26,9 +26,9 @@ The pictures on this page were made with test signals, not with a real transmitt
 
 ## Tell it where to listen
 
-<picture><source srcset="/img/aethertx/lin-setup.png" media="(prefers-reduced-motion: reduce)" /><img src="/img/aethertx/lin-setup.webp" width="720" alt="The pointer opens the Linearity page, opens the Sampler input list at the bottom right and picks RX_A. The empty picture changes to two bright walls, the edges of the transmit filter, with the words Transmit to see your signal." /></picture>
+<picture><source srcset="/img/aethertx/lin-setup.png" media="(prefers-reduced-motion: reduce)" /><img src="/img/aethertx/lin-setup.webp" width="620" alt="In the Linearity window the pointer opens the Sampler input list at the bottom right and picks RX_A. The empty picture changes to two bright walls, the edges of the transmit filter, with the words Transmit to see your signal." /></picture>
 
-*Linearity → Sampler input → RX_A.*
+*Tools → Linearity... → Sampler input → RX_A.*
 
 1. Open **Tools → Linearity...**.
 2. **TX output** is the antenna you transmit on.
@@ -44,7 +44,7 @@ Never connect a transmitter or an amplifier directly to a receive port. Read [Se
 
 ## Watch yourself talk
 
-<picture><source srcset="/img/aethertx/lin-live.png" media="(prefers-reduced-motion: reduce)" /><img src="/img/aethertx/lin-live.webp" width="720" alt="The picture shows a transmission. A light blue block between two walls is the voice. White slopes outside the walls are the spill, with minus 42 dB on the left and minus 54 dB on the right. The power bar below reads 10 watts." /></picture>
+<picture><source srcset="/img/aethertx/lin-live.png" media="(prefers-reduced-motion: reduce)" /><img src="/img/aethertx/lin-live.webp" width="620" alt="The picture shows a transmission. A light blue block between two walls is the voice. White slopes outside the walls are the spill, with minus 42 dB on the left and minus 54 dB on the right. The power bar below reads 10 watts." /></picture>
 
 *Light blue is you. White is what your neighbors hear of you. (Test signal.)*
 
@@ -64,7 +64,7 @@ Transmit and talk. This view never keys the radio by itself.
 
 Was it better before you changed something? Don't guess; record both.
 
-<picture><source srcset="/img/aethertx/lin-runs.png" media="(prefers-reduced-motion: reduce)" /><img src="/img/aethertx/lin-runs.webp" width="720" alt="The pointer clicks Run A, the button counts seconds during a transmission, and a second click ends it with a tick. The same follows with Run B, whose spill is lower. Then the pointer goes to Report." /></picture>
+<picture><source srcset="/img/aethertx/lin-runs.png" media="(prefers-reduced-motion: reduce)" /><img src="/img/aethertx/lin-runs.webp" width="620" alt="The pointer clicks Run A, the button counts seconds during a transmission, and a second click ends it with a tick. The same follows with Run B, whose spill is lower. Then the pointer goes to Report." /></picture>
 
 *Run A, change one thing, Run B, Report. (Test signals.)*
 
@@ -95,7 +95,7 @@ The button keys the radio at once, for up to 10 seconds, at its **Tune** power. 
 
 :::
 
-<picture><source srcset="/img/aethertx/lin-twotone.png" media="(prefers-reduced-motion: reduce)" /><img src="/img/aethertx/lin-twotone.webp" width="720" alt="The pointer clicks Two-tone test. A large red Stop button appears and the time counts down. Two tall light blue bars are the tones, with shorter white bars beside them for IMD3 at minus 41.5 and IMD5 at minus 73.6 dB. The pointer clicks Stop, and the line above reads Within the ARRL limits." /></picture>
+<picture><source srcset="/img/aethertx/lin-twotone.png" media="(prefers-reduced-motion: reduce)" /><img src="/img/aethertx/lin-twotone.webp" width="620" alt="The pointer clicks Two-tone test. A large red Stop button appears and the time counts down. Two tall light blue bars are the tones, with shorter white bars beside them for IMD3 at minus 41.5 and IMD5 at minus 73.6 dB. The pointer clicks Stop, and the line above reads Within the ARRL limits." /></picture>
 
 *One click starts it, Stop ends it. (Test signal; no radio was keyed.)*
 
@@ -107,9 +107,9 @@ The radio makes the tones itself. They don't pass through AetherTX, so this test
 
 ## The small version
 
-<picture><source srcset="/img/aethertx/open-lin-applet.png" media="(prefers-reduced-motion: reduce)" /><img src="/img/aethertx/open-lin-applet.webp" width="320" alt="The pointer opens the applet drawer with the arrow and clicks LIN. The Linearity applet appears in the panel." /></picture>
+<picture><source srcset="/img/aethertx/open-lin-applet.png" media="(prefers-reduced-motion: reduce)" /><img src="/img/aethertx/open-lin-applet.webp" width="320" alt="The pointer opens the applet drawer with the arrow and clicks LIN. The Linearity applet appears in the panel, with the picture and the power meter. The pointer then goes to the gear in its title bar." /></picture>
 
-*The arrow at the end of the applet buttons → LIN.*
+*The arrow at the end of the applet buttons → LIN. The gear opens the window.*
 
 The **Linearity** applet shows the same picture and the power meter in the main window, so that you can keep an eye on them while you operate. Everything else is in the Linearity window: click the gear in the applet's title bar to open it. The power meter follows the source you chose there under **Power**.
 
