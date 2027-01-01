@@ -5916,6 +5916,7 @@ void MainWindow::buildUI()
         return transfer && transfer->isBusy();
     });
     m_dvkPanel = new DvkPanel(m_voiceKeyer->bound(), splitter);
+    new GlassGround(m_dvkPanel, nullptr, nullptr);
     splitter->addWidget(m_dvkPanel);
     connect(m_dvkPanel, &DvkPanel::settingsRequested, this, [this] {
         showVoiceKeyerSourceMenu(m_dvkPanel->settingsMenuAnchor());
