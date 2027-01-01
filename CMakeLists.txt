@@ -1319,6 +1319,7 @@ set(CORE_SOURCES
     src/core/backends/aetherd/RemoteEngineCredentials.cpp
     src/core/backends/aetherd/RemoteEngineMapping.cpp
     src/core/backends/aetherd/RemoteEngineScheduler.cpp
+    src/core/control/RemoteDisplayCodec.cpp
     src/core/backends/aetherd/RemoteEngineStore.cpp      # paired engines: settings + keychain token
     src/core/backends/aetherd/RemoteEngineDiscovery.cpp  # AETHERD-DISCOVER 1 on UDP 4996
     src/core/dsp/FftwPlannerLock.cpp # the one process-global FFTW planner lock (#5895)

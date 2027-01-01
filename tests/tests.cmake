@@ -602,6 +602,18 @@ set_target_properties(shared_capture_policy_test PROPERTIES AUTOMOC OFF)
 add_test(NAME shared_capture_policy_test COMMAND shared_capture_policy_test)
 
 # ── AetherD control protocol tests ───────────────────────────────────────────
+# Paired remote display codec and cross-language vectors. Socket-free.
+add_executable(remote_display_codec_test tests/remote_display_codec_test.cpp
+    src/core/control/RemoteDisplayCodec.cpp src/core/control/SpectrumFrameTap.cpp)
+target_include_directories(remote_display_codec_test PRIVATE src)
+target_link_libraries(remote_display_codec_test PRIVATE Qt6::Core)
+add_test(NAME remote_display_codec_test COMMAND remote_display_codec_test
+    ${CMAKE_CURRENT_SOURCE_DIR}/tests/remote_display_vectors.txt)
+if(Python3_Interpreter_FOUND)
+    add_test(NAME remote_display_decoder_test
+        COMMAND ${Python3_EXECUTABLE} -B ${CMAKE_CURRENT_SOURCE_DIR}/tests/remote_display_decoder_test.py)
+endif()
+
 # AetherD control protocol v1: transport-neutral envelope validation and
 # fail-closed structural limits. QtCore only; no daemon/socket/model dependency.
 add_executable(control_protocol_codec_test
