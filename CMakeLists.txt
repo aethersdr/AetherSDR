@@ -1748,6 +1748,7 @@ set(MODEL_SOURCES
     src/models/RadioModel_DigitalVoice.cpp
     src/models/RadioModel_DisplayObservations.cpp
     src/models/RadioModel_PanControls.cpp
+    src/models/HeadlessPanSizing.cpp
     src/models/RadioModel_AudioControls.cpp
     src/models/RadioModel_TxCoordinator.cpp
     src/models/RadioModel_TxTimeout.cpp

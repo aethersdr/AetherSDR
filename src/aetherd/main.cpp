@@ -343,6 +343,7 @@ int main(int argc, char* argv[])
     }
     AetherSDR::RadioSession radioSession;
     radioSession.setSessionId(1);
+    radioSession.radioModel().enableHeadlessPanSizing();
     std::unique_ptr<AetherSDR::control::RadioConnectionTarget> connectionTarget;
     std::unique_ptr<AetherSDR::control::SliceFrequencyTarget> frequencyTarget;
     std::unique_ptr<AetherSDR::control::ReceiveControlTarget> receiveTarget;

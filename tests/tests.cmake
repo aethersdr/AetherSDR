@@ -11397,6 +11397,11 @@ add_test(NAME icom_family_test COMMAND icom_family_test)
 
 # Socket-free shared dimension routing: real family declarations, Flex encoder,
 # native analyzer dispatch, fixed-geometry local result, and the GUI call site.
+add_executable(headless_pan_sizing_test tests/headless_pan_sizing_test.cpp)
+target_include_directories(headless_pan_sizing_test PRIVATE src tests)
+target_link_libraries(headless_pan_sizing_test PRIVATE aethercore Qt6::Core Qt6::Network)
+add_test(NAME headless_pan_sizing_test COMMAND headless_pan_sizing_test)
+
 add_executable(pan_dimension_routing_test tests/pan_dimension_routing_test.cpp)
 target_include_directories(pan_dimension_routing_test PRIVATE src tests)
 target_compile_definitions(pan_dimension_routing_test PRIVATE

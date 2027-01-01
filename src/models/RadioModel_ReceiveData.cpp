@@ -1,4 +1,5 @@
 #include "models/RadioModel.h"
+#include "models/HeadlessPanSizing.h"
 #include "models/PanadapterModel.h"
 #include <QDateTime>
 #include <QPointer>
@@ -62,6 +63,7 @@ void RadioModel::wireBackendReceiveData()
     connect(m_backend.get(), &IRadioBackend::receiveSpectrumReady, this,
             [model, generation](const ReceiveSpectrumFrame& frame) {
         if (!model || generation != model->m_backendReceiverGeneration || !frame.current()) { return; }
+        if (model->m_headlessSizing) { model->m_headlessSizing->spectrum(frame); }
         model->m_lastSpectrumMs = QDateTime::currentMSecsSinceEpoch();
         emit model->panFeedSpectrumReady(frame.streamId, frame.binsDbm, frame.emittedNs, frame.decodeScale);
     });
@@ -70,6 +72,7 @@ void RadioModel::wireBackendReceiveData()
         if (!model || generation != model->m_backendReceiverGeneration || !row.current()) { return; }
         emit model->panFeedWaterfallAutoBlackLevel(row.streamId, row.autoBlack);
         if (!model || generation != model->m_backendReceiverGeneration || !row.current()) { return; }
+        if (model->m_headlessSizing) { model->m_headlessSizing->waterfall(row); }
         emit model->panFeedWaterfallRowReady(row.streamId, row.intensity, row.lowMhz,
                                            row.highMhz, row.timecode, row.emittedNs);
     });

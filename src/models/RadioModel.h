@@ -125,6 +125,8 @@ struct TuneOutputControlState {
     QString reason;
 };
 
+class HeadlessPanSizing;
+
 // RadioModel is the central data model for a connected radio.
 // It owns the backend, processes incoming status messages,
 // and exposes the radio's current state to the GUI via Qt properties/signals.
@@ -149,6 +151,7 @@ public:
     explicit RadioModel(QObject* parent = nullptr);
     AprsDigipeaterModel* aprsDigipeater();
     ~RadioModel() override;
+    void enableHeadlessPanSizing();
 
     // Compatibility stream for consumers still using the in-process audio path.
     PanadapterStream* panStream()   { return m_panStream; }
@@ -3023,6 +3026,9 @@ private:
     mutable QString m_antennaAliasRadioKey;
     mutable QMap<QString, QString> m_antennaAliases;
 
+    friend class HeadlessPanSizing;
+    friend class HeadlessPanSizingTestAccess;
+    std::unique_ptr<HeadlessPanSizing> m_headlessSizing;
     QMap<QString, PanadapterModel*> m_panadapters;  // panId → model
     QMap<QString, PanadapterModel*> m_stalePanadapters;  // previous session, kept alive for UI reuse
     // #3977: eviction bookkeeping, all cleared on disconnect (handles are
