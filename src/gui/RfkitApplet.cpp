@@ -137,9 +137,9 @@ QString activeStateStyle(const QString& state, const QString& bg,
 QString neutralBtnStyle(const QString& widget = QStringLiteral("QPushButton"))
 {
     return QStringLiteral(
-        "%1 { background: {{color.background.2}}; border: 1px solid {{color.background.2}}; "
+        "%1 { background: {{color.tile.key|color.background.2}}; border: 1px solid {{color.tile.keyEdge|color.background.2}}; "
         "border-radius: 3px; color: {{color.text.primary}}; font-size: 10px; font-weight: bold; }"
-        "%1:hover { background: {{color.background.1}}; }"
+        "%1:hover { background: {{color.tile.keyHover|color.background.1}}; }"
         "%1:disabled { background: {{color.background.0}}; border: 1px solid {{color.border.subtle}}; "
         "color: {{color.text.disabled}}; }").arg(widget);
 }
@@ -346,9 +346,9 @@ RfkitApplet::RfkitApplet(QWidget* parent)
         tr("Switches the amplifier between operate and standby. The label shows the current "
            "state, not the action."));
     theme.applyStyleSheet(m_operateBtn, makeStateBtnStyle({
-        activeStateStyle(QStringLiteral("operate"), QStringLiteral("{{color.background.0}}"),
-                         QStringLiteral("{{color.accent.success}}"),
-                         QStringLiteral("{{color.accent.success}}")),
+        activeStateStyle(QStringLiteral("operate"), QStringLiteral("{{color.tile.good|color.background.0}}"),
+                         QStringLiteral("{{color.tile.goodEdge|color.accent.success}}"),
+                         QStringLiteral("{{color.tile.goodInk|color.accent.success}}")),
     }));
     connect(m_operateBtn, &QPushButton::clicked, this, [this]() {
         // Asks; the label only moves when the device's own readback confirms
@@ -375,12 +375,12 @@ RfkitApplet::RfkitApplet(QWidget* parent)
     // range the amplifier tunes in; amber while the amplifier reports a tune in
     // progress.
     theme.applyStyleSheet(m_tuneBtn, makeStateBtnStyle({
-        activeStateStyle(QStringLiteral("drive"), QStringLiteral("{{color.background.1}}"),
-                         QStringLiteral("{{color.accent}}"),
-                         QStringLiteral("{{color.text.primary}}")),
-        activeStateStyle(QStringLiteral("tuning"), QStringLiteral("{{color.background.0}}"),
-                         QStringLiteral("{{color.accent.warning}}"),
-                         QStringLiteral("{{color.accent.warning}}")),
+        activeStateStyle(QStringLiteral("drive"), QStringLiteral("{{color.tile.on|color.background.1}}"),
+                         QStringLiteral("{{color.tile.onEdge|color.accent}}"),
+                         QStringLiteral("{{color.tile.onInk|color.text.primary}}")),
+        activeStateStyle(QStringLiteral("tuning"), QStringLiteral("{{color.tile.warn|color.background.0}}"),
+                         QStringLiteral("{{color.tile.warnEdge|color.accent.warning}}"),
+                         QStringLiteral("{{color.tile.warnInk|color.accent.warning}}")),
     }));
     m_tuneBtn->hide();
     connect(m_tuneBtn, &QPushButton::clicked, this, [this]() {
@@ -399,9 +399,9 @@ RfkitApplet::RfkitApplet(QWidget* parent)
            "while the amplifier is reporting an error."));
     // Red and enabled while the amplifier reports an error; disabled otherwise.
     theme.applyStyleSheet(m_resetErrorBtn, makeStateBtnStyle({
-        activeStateStyle(QStringLiteral("fault"), QStringLiteral("{{color.background.0}}"),
-                         QStringLiteral("{{color.accent.danger}}"),
-                         QStringLiteral("{{color.accent.danger}}")),
+        activeStateStyle(QStringLiteral("fault"), QStringLiteral("{{color.tile.danger|color.background.0}}"),
+                         QStringLiteral("{{color.tile.dangerEdge|color.accent.danger}}"),
+                         QStringLiteral("{{color.tile.dangerInk|color.accent.danger}}")),
     }));
     // Enabled only while the amplifier is reporting an error (see refreshControls).
     // An error latch exists to protect the hardware, so the operator confirms the
@@ -454,16 +454,16 @@ RfkitApplet::RfkitApplet(QWidget* parent)
     auto* antLabel = new QLabel(QStringLiteral("ANT"), this);
     theme.applyStyleSheet(antLabel, telemetryLabelStyle());
     const QString antBtnStyle = makeStateBtnStyle({
-        activeStateStyle(QStringLiteral("active"), QStringLiteral("{{color.background.1}}"),
-                         QStringLiteral("{{color.accent}}"),
-                         QStringLiteral("{{color.text.primary}}")),
+        activeStateStyle(QStringLiteral("active"), QStringLiteral("{{color.tile.on|color.background.1}}"),
+                         QStringLiteral("{{color.tile.onEdge|color.accent}}"),
+                         QStringLiteral("{{color.tile.onInk|color.text.primary}}")),
     });
     // EXT is a read-only QLabel, so its state styles select QLabel, not QPushButton.
     const QString indicator = QStringLiteral("QLabel");
     const QString extIndicatorStyle = makeStateBtnStyle({
-        activeStateStyle(QStringLiteral("active"), QStringLiteral("{{color.background.1}}"),
-                         QStringLiteral("{{color.accent}}"),
-                         QStringLiteral("{{color.text.primary}}"), indicator),
+        activeStateStyle(QStringLiteral("active"), QStringLiteral("{{color.tile.on|color.background.1}}"),
+                         QStringLiteral("{{color.tile.onEdge|color.accent}}"),
+                         QStringLiteral("{{color.tile.onInk|color.text.primary}}"), indicator),
     }, indicator);
     auto* antRow = new QHBoxLayout;
     antRow->setSpacing(6);

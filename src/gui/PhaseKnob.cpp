@@ -1,4 +1,5 @@
 #include "PhaseKnob.h"
+#include "TileGlass.h"
 
 #include <QAccessible>
 #include <QAccessibleWidget>
@@ -148,23 +149,24 @@ void PhaseKnob::paintEvent(QPaintEvent*)
 
     // Dark background circle
     p.setPen(Qt::NoPen);
-    p.setBrush(QColor(0x10, 0x10, 0x1c));
+    p.setBrush(AetherSDR::tileglass::color(this, "well", QColor(0x10, 0x10, 0x1c)));
     p.drawEllipse(center, radius, radius);
 
     // Outer ring
-    p.setPen(QPen(QColor(0x40, 0x50, 0x60), 1.5));
+    p.setPen(QPen(AetherSDR::tileglass::color(this, "lineHi", QColor(0x40, 0x50, 0x60)), 1.5));
     p.setBrush(Qt::NoBrush);
     p.drawEllipse(center, radius, radius);
 
     // Crosshair lines (vertical + horizontal through center)
-    p.setPen(QPen(QColor(0x30, 0x40, 0x50), 0.5));
+    const QColor line = AetherSDR::tileglass::color(this, "line", QColor(0x30, 0x40, 0x50));
+    p.setPen(QPen(line, 0.5));
     p.drawLine(QPointF(center.x(), center.y() - radius),
                QPointF(center.x(), center.y() + radius));
     p.drawLine(QPointF(center.x() - radius, center.y()),
                QPointF(center.x() + radius, center.y()));
 
     // Mid-radius ring (gain = 1.0 reference)
-    p.setPen(QPen(QColor(0x30, 0x40, 0x50), 0.5, Qt::DotLine));
+    p.setPen(QPen(line, 0.5, Qt::DotLine));
     p.drawEllipse(center, radius * 0.5f, radius * 0.5f);
 
     // Dot position: phase sets angle (0 = top/12 o'clock), gain sets distance
@@ -175,17 +177,18 @@ void PhaseKnob::paintEvent(QPaintEvent*)
     const float dotY = center.y() + dotRadius * std::sin(angle);
 
     // Faint line from center to dot
-    p.setPen(QPen(QColor(0x00, 0xb4, 0xd8, 60), 1.0));
+    const QColor dot = AetherSDR::tileglass::color(this, "accent", QColor(0x00, 0xb4, 0xd8));
+    p.setPen(QPen(AetherSDR::tileglass::faded(dot, 60 / 255.0), 1.0));
     p.drawLine(center, QPointF(dotX, dotY));
 
     // Dot — slightly larger while dragging for affordance
     p.setPen(Qt::NoPen);
-    p.setBrush(QColor(0x00, 0xb4, 0xd8));
+    p.setBrush(dot);
     const float dotSize = m_dragging ? 5.0f : 4.0f;
     p.drawEllipse(QPointF(dotX, dotY), dotSize, dotSize);
 
     // Center dot
-    p.setBrush(QColor(0x50, 0x60, 0x70));
+    p.setBrush(AetherSDR::tileglass::color(this, "muted", QColor(0x50, 0x60, 0x70)));
     p.drawEllipse(center, 2, 2);
 }
 

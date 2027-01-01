@@ -1,3 +1,4 @@
+#include "TestSettingsProfile.h"
 #include "gui/FilterPassbandWidget.h"
 
 #include <QApplication>
@@ -36,6 +37,7 @@ static void drag(FilterPassbandWidget& widget, int x, int dx, int dy)
 
 int main(int argc, char** argv)
 {
+    const TestSettingsProfile profile(QStringLiteral("filter-passband-widget-test"));
     QApplication app(argc, argv);
     FilterPassbandWidget widget;
     widget.resize(200, 80);

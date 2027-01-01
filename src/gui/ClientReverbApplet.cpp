@@ -3,6 +3,7 @@
 #include "core/AudioEngine.h"
 #include "core/ClientReverb.h"
 #include "core/ThemeManager.h"
+#include "TileGlass.h"
 
 #include <QGraphicsOpacityEffect>
 #include <QHBoxLayout>
@@ -40,11 +41,13 @@ protected:
         QPainter p(this);
         p.setRenderHint(QPainter::Antialiasing, true);
         const QRectF r = rect();
-        p.fillRect(r, QColor("#0a1420"));
+        if (!tileglass::drawWell(p, this, r)) {
+            p.fillRect(r, QColor("#0a1420"));
+        }
 
         // Background grid + axes.
-        const QColor gridColor("#1e3040");
-        const QColor axisColor("#2a4458");
+        const QColor gridColor = tileglass::color(this, "line", QColor("#1e3040"));
+        const QColor axisColor = tileglass::color(this, "lineHi", QColor("#2a4458"));
         p.setPen(QPen(gridColor, 1.0));
         for (float n : { 0.25f, 0.50f, 0.75f }) {
             const float x = r.left() + n * r.width();
@@ -126,7 +129,7 @@ protected:
                 path.lineTo(x, midY + dryAmp * std::sin(freq * t));
             }
             QLinearGradient grad(xStart, 0, dryEnd, 0);
-            QColor cyan("#4db8d4");
+            const QColor cyan = tileglass::color(this, "accent", QColor("#4db8d4"));
             QColor cyanFade = cyan;
             cyanFade.setAlpha(0);
             grad.setColorAt(0.0, cyan);
@@ -155,7 +158,7 @@ ClientReverbApplet::ClientReverbApplet(QWidget* parent) : QWidget(parent)
 
 void ClientReverbApplet::buildUI()
 {
-    setStyleSheet("QWidget { background: transparent; }");
+    ThemeManager::instance().applyStyleSheet(this, "QWidget { background: transparent; }");
 
     auto* outer = new QVBoxLayout(this);
     outer->setContentsMargins(4, 4, 4, 4);

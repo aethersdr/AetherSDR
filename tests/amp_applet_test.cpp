@@ -234,7 +234,7 @@ void testDefaultPlaceholder()
     // The placeholder is drawn like Vdd and Vac without a connection: in the
     // disabled tone. The first reading switches it to the normal one.
     auto& theme = AetherSDR::ThemeManager::instance();
-    const QString disabledTone = theme.color(QStringLiteral("color.text.disabled")).name();
+    const QString disabledTone = theme.color(button, QStringLiteral("color.text.disabled")).name();
     report("the placeholder is drawn in the disabled tone",
            button->styleSheet().contains(disabledTone, Qt::CaseInsensitive),
            disabledTone);
@@ -493,7 +493,7 @@ void testRadioFallbackDropsHarmonicLoadTemp()
     // must not stay on screen after the direct connection drops: HL goes back
     // to its dash, holding its place.
     const QString disabledTone = AetherSDR::ThemeManager::instance()
-        .color(QStringLiteral("color.text.disabled")).name();
+        .color(hl, QStringLiteral("color.text.disabled")).name();
     report("a live HL reading is not in the disabled tone",
            !hl->styleSheet().contains(disabledTone, Qt::CaseInsensitive));
     applet.setDirectConnected(false);

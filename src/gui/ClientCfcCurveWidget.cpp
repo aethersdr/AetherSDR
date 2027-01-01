@@ -1,4 +1,5 @@
 #include "ClientCfcCurveWidget.h"
+#include "TileGlass.h"
 
 #include "core/ThemeManager.h"
 
@@ -147,7 +148,9 @@ void ClientCfcCurveWidget::paintEvent(QPaintEvent*)
 {
     QPainter p(this);
     p.setRenderHint(QPainter::Antialiasing, true);
-    p.fillRect(rect(), token(this, "color.background.0"));
+    if (!tileglass::drawWell(p, this, rect())) {
+        p.fillRect(rect(), token(this, "color.background.0"));
+    }
     const QRectF r = plotRect();
 
     // Grid: decades and the voice-band marks, and every 10 dB.

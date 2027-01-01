@@ -7,6 +7,7 @@
 #include <QList>
 #include <QPainter>
 #include <QPen>
+#include <QWidget>
 
 #include <algorithm>
 #include <cmath>
@@ -34,6 +35,14 @@ Palette paletteFor(const QWidget* widget)
     const QString glint = ThemeManager::instance().value(widget, QStringLiteral("color.canon.glass.glint"));
     c.glint = glint.isEmpty() ? QColor() : QColor(glint);
     return c;
+}
+
+QFont sized(const QWidget* w, int px, QFont::Weight weight)
+{
+    QFont font = w->font();
+    font.setPixelSize(px);
+    font.setWeight(weight);
+    return font;
 }
 
 QColor withAlpha(QColor color, double alpha)

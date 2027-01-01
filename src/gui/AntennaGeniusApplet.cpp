@@ -539,7 +539,7 @@ QMenu* AntennaGeniusApplet::newPortMenu(QPushButton* button, const QString& obje
     menu->setAttribute(Qt::WA_DeleteOnClose);
     ThemeManager::instance().applyStyleSheet(menu, QStringLiteral(
         "QMenu { background: {{color.background.1}}; color: {{color.text.primary}}; "
-        "border: 1px solid {{color.toggle.border}}; }"
+        "border: 1px solid {{color.tile.keyEdge|color.toggle.border}}; }"
         "QMenu::item:selected { background: {{color.background.2}}; }"));
     return menu;
 }
@@ -819,22 +819,22 @@ void AntennaGeniusApplet::refreshPortHeader(int portId, bool announceChanges)
     ui.bandButton->setToolTip(hint.isEmpty() ? bandTip : bandTip + QStringLiteral(". ") + hint);
     ui.bandButton->setAccessibleDescription(hint.isEmpty() ? bandName : bandName + QStringLiteral(". ") + hint);
     applyStyleIfChanged(ui.bandButton, QStringLiteral(
-        "QPushButton { background: {{color.background.1}}; "
-        "border: 1px solid {{color.toggle.border}}; border-radius: 3px; padding: 0px; "
+        "QPushButton { background: {{color.tile.key|color.background.1}}; "
+        "border: 1px solid {{color.tile.keyEdge|color.toggle.border}}; border-radius: 3px; padding: 0px; "
         "font-size: 11px; font-weight: bold; color: {{%1}}; }"
-        "QPushButton:hover:enabled { background: {{color.background.2}}; }").arg(token));
+        "QPushButton:hover:enabled { background: {{color.tile.keyHover|color.background.2}}; }").arg(token));
 
     // The port's band source, and whether the device detects it.
     {
         QSignalBlocker b(ui.autoButton);
         applyStyleIfChanged(ui.autoButton, QStringLiteral(
-            "QPushButton { background: {{color.toggle.background}}; "
-            "border: 1px solid {{color.toggle.border}}; border-radius: 3px; padding: 2px; "
-            "font-size: 10px; font-weight: bold; color: {{color.toggle.foreground}}; }"
-            "QPushButton:hover { background: {{color.background.2}}; }"
+            "QPushButton { background: {{color.tile.key|color.toggle.background}}; "
+            "border: 1px solid {{color.tile.keyEdge|color.toggle.border}}; border-radius: 3px; padding: 2px; "
+            "font-size: 10px; font-weight: bold; color: {{color.tile.keyInk|color.toggle.foreground}}; }"
+            "QPushButton:hover { background: {{color.tile.keyHover|color.background.2}}; }"
             "QPushButton:checked { background: {{%1}}; "
             "border-color: {{color.toggle.%2.border.checked}}; color: {{%3}}; }"
-            "QPushButton:disabled { color: {{color.toggle.foreground.disabled}}; }")
+            "QPushButton:disabled { color: {{color.tile.off|color.toggle.foreground.disabled}}; }")
                 .arg(fillToken(portId), portTribe(portId), onFillToken(this, portId)));
         ui.autoButton->setChecked(connected && ps.autoMode);
         ui.autoButton->setEnabled(connected);
@@ -944,11 +944,11 @@ void AntennaGeniusApplet::updatePortDisplay(int portId, bool announceChanges)
                 ? QStringLiteral("color.toggle.warning.foreground.checked")
                 : onFillToken(this, portId);
             applyStyleIfChanged(btn, QStringLiteral(
-                "QPushButton { background: {{color.toggle.background}}; "
-                "border: 1px solid {{color.toggle.border}}; %1 padding: 0px 0px 9px 0px; "
+                "QPushButton { background: {{color.tile.key|color.toggle.background}}; "
+                "border: 1px solid {{color.tile.keyEdge|color.toggle.border}}; %1 padding: 0px 0px 9px 0px; "
                 "font-size: %2px; font-weight: bold; color: {{%3}}; }"
-                "QPushButton:hover { background: {{color.background.2}}; }"
-                "QPushButton:disabled { color: {{color.toggle.foreground.disabled}}; }"
+                "QPushButton:hover { background: {{color.tile.keyHover|color.background.2}}; }"
+                "QPushButton:disabled { color: {{color.tile.off|color.toggle.foreground.disabled}}; }"
                 "QPushButton:checked { background: {{color.toggle.%4.background.checked}}; "
                 "border-color: {{color.toggle.%4.border.checked}}; "
                 "color: {{%5}}; }")

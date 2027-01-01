@@ -98,6 +98,10 @@ protected:
     float norm() const { return m_norm; }
     // Where 0 sits on a range that has it inside, else the start.
     float originNorm() const;
+    // The knob drawn in light, as on AetherTX's pages: also how a docked knob
+    // looks on a theme whose applets are glass. `lit` is false for a dormant
+    // one; `main` is a page's large control (LightKnob).
+    void paintLight(bool lit, bool main);
 
 private:
     friend class ClientCompKnobAccessible;

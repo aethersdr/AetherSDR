@@ -31,25 +31,25 @@ namespace {
 
 constexpr const char* kSectionStyle =
     "QWidget { background: transparent; }"
-    "QLabel { color: #8090a0; font-size: 11px; }"
-    "QPushButton { background: #1a2a3a; border: 1px solid #205070;"
-    "  border-radius: 3px; padding: 2px 8px; font-size: 11px; font-weight: bold; color: #c8d8e8; }"
-    "QPushButton:hover { background: #204060; }";
+    "QLabel { color: {{color.tile.muted|#8090a0}}; font-size: 11px; }"
+    "QPushButton { background: {{color.tile.key|#1a2a3a}}; border: 1px solid {{color.tile.keyEdge|#205070}};"
+    "  border-radius: 3px; padding: 2px 8px; font-size: 11px; font-weight: bold; color: {{color.tile.keyInk|#c8d8e8}}; }"
+    "QPushButton:hover { background: {{color.tile.keyHover|#204060}}; }";
 
 const QString kGreenToggle =
-    "QPushButton { background: #1a2a3a; border: 1px solid #205070; border-radius: 3px;"
-    " color: #c8d8e8; font-size: 11px; font-weight: bold; padding: 2px 8px; }"
-    "QPushButton:hover { background: #204060; }"
-    "QPushButton:checked { background: #006040; color: #00ff88; border: 1px solid #00a060; }";
+    "QPushButton { background: {{color.tile.key|#1a2a3a}}; border: 1px solid {{color.tile.keyEdge|#205070}}; border-radius: 3px;"
+    " color: {{color.tile.keyInk|#c8d8e8}}; font-size: 11px; font-weight: bold; padding: 2px 8px; }"
+    "QPushButton:hover { background: {{color.tile.keyHover|#204060}}; }"
+    "QPushButton:checked { background: {{color.tile.good|#006040}}; color: {{color.tile.goodInk|#00ff88}}; border: 1px solid {{color.tile.goodEdge|#00a060}}; }";
 
 constexpr const char* kDimLabel =
-    "QLabel { color: #8090a0; font-size: 11px; }";
+    "QLabel { color: {{color.tile.muted|#8090a0}}; font-size: 11px; }";
 
 constexpr const char* kInsetStyle =
-    "QLineEdit { font-size: 10px; background: #0a0a18; border: 1px solid #1e2e3e;"
-    " border-radius: 3px; padding: 0px 2px; color: #c8d8e8; }";
+    "QLineEdit { font-size: 10px; background: {{color.tile.well|#0a0a18}}; border: 1px solid {{color.tile.line|#1e2e3e}};"
+    " border-radius: 3px; padding: 0px 2px; color: {{color.tile.ink|#c8d8e8}}; }";
 
-const QString kStatusLabel = "QLabel { color: #506070; font-size: 11px; }";
+const QString kStatusLabel = "QLabel { color: {{color.tile.off|#506070}}; font-size: 11px; }";
 
 } // namespace
 
@@ -70,7 +70,7 @@ TciApplet::TciApplet(QWidget* parent) : QWidget(parent)
 
 void TciApplet::buildUI()
 {
-    setStyleSheet(kSectionStyle);
+    ThemeManager::instance().applyStyleSheet(this, kSectionStyle);
 
     auto* outer = new QVBoxLayout(this);
     outer->setContentsMargins(0, 0, 0, 0);
@@ -84,12 +84,12 @@ void TciApplet::buildUI()
         row->setContentsMargins(4, 1, 4, 1);
         row->setSpacing(4);
         auto* chLabel = new QLabel(QString("RX%1:").arg(i + 1));
-        chLabel->setStyleSheet(kDimLabel);
+        ThemeManager::instance().applyStyleSheet(chLabel, kDimLabel);
         chLabel->setFixedWidth(40);
         row->addWidget(chLabel);
 
         m_rxStatus[i] = new QLabel(QStringLiteral("\u2014"));
-        m_rxStatus[i]->setStyleSheet(kStatusLabel);
+        ThemeManager::instance().applyStyleSheet(m_rxStatus[i], kStatusLabel);
         m_rxStatus[i]->setFixedWidth(40);
         m_rxStatus[i]->setTextFormat(Qt::RichText);  // slice letter may be HTML (#2606)
         row->addWidget(m_rxStatus[i]);
@@ -125,12 +125,12 @@ void TciApplet::buildUI()
         row->setContentsMargins(4, 1, 4, 1);
         row->setSpacing(4);
         auto* txLabel = new QLabel("TX:");
-        txLabel->setStyleSheet(kDimLabel);
+        ThemeManager::instance().applyStyleSheet(txLabel, kDimLabel);
         txLabel->setFixedWidth(40);
         row->addWidget(txLabel);
 
         m_txStatus = new QLabel(QStringLiteral("\u2014"));
-        m_txStatus->setStyleSheet(kStatusLabel);
+        ThemeManager::instance().applyStyleSheet(m_txStatus, kStatusLabel);
         m_txStatus->setFixedWidth(40);
         m_txStatus->setTextFormat(Qt::RichText);  // slice letter may be HTML (#2606)
         row->addWidget(m_txStatus);
@@ -281,11 +281,11 @@ void TciApplet::buildUI()
     enableRow->setSpacing(4);
 
     auto* portLabel = new QLabel("Port:");
-    portLabel->setStyleSheet(kDimLabel);
+    ThemeManager::instance().applyStyleSheet(portLabel, kDimLabel);
     enableRow->addWidget(portLabel);
 
     m_tciPort = new QLineEdit(settings.value("TciPort", "50001").toString());
-    m_tciPort->setStyleSheet(kInsetStyle);
+    ThemeManager::instance().applyStyleSheet(m_tciPort, kInsetStyle);
     m_tciPort->setFixedWidth(46);
     m_tciPort->setAlignment(Qt::AlignCenter);
     m_tciPort->setObjectName(QStringLiteral("tciPort"));
@@ -303,7 +303,7 @@ void TciApplet::buildUI()
     m_tciEnable->setObjectName(QStringLiteral("tciEnable"));
     m_tciEnable->setAccessibleName(tr("TCI server enable"));
     m_tciEnable->setAccessibleDescription(tr("Start or stop the TCI server"));
-    m_tciEnable->setStyleSheet(kGreenToggle);
+    ThemeManager::instance().applyStyleSheet(m_tciEnable, kGreenToggle);
     m_tciEnable->setFixedSize(76, 22);
     {
         QSignalBlocker b(m_tciEnable);
@@ -350,7 +350,7 @@ void TciApplet::buildUI()
                     m_tciEnable->setChecked(false);
                     m_tciEnable->setText("Disabled");
                     m_tciStatus->setText("(port in use)");
-                    m_tciStatus->setStyleSheet(
+                    ThemeManager::instance().applyStyleSheet(m_tciStatus,
                         "QLabel { color: #cc3333; font-size: 10px; }");
                     ss.setValue("AutoStartTCI", "False");
                     ss.save();
@@ -393,9 +393,9 @@ void TciApplet::updateTciStatus()
                 .arg(m_tciServer->port())
                 .arg(n)
                 .arg(n == 1 ? "" : "s"));
-        m_tciStatus->setStyleSheet(
-            n > 0 ? "QLabel { color: #00b4d8; font-size: 10px; }"
-                  : "QLabel { color: #8090a0; font-size: 10px; }");
+        ThemeManager::instance().applyStyleSheet(m_tciStatus,
+            n > 0 ? "QLabel { color: {{color.tile.accent|#00b4d8}}; font-size: 10px; }"
+                  : "QLabel { color: {{color.tile.muted|#8090a0}}; font-size: 10px; }");
     }
 }
 

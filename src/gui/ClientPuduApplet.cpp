@@ -22,23 +22,23 @@ namespace {
 
 const QString kEnableStyle =
     "QPushButton {"
-    "  background: #1a2a3a; border: 1px solid #205070; border-radius: 3px;"
-    "  color: #c8d8e8; font-size: 11px; font-weight: bold; padding: 2px 10px;"
+    "  background: {{color.tile.key|#1a2a3a}}; border: 1px solid {{color.tile.keyEdge|#205070}}; border-radius: 3px;"
+    "  color: {{color.tile.keyInk|#c8d8e8}}; font-size: 11px; font-weight: bold; padding: 2px 10px;"
     "}"
-    "QPushButton:hover { background: #204060; }"
+    "QPushButton:hover { background: {{color.tile.keyHover|#204060}}; }"
     "QPushButton:checked {"
-    "  background: #006040; color: #00ff88; border: 1px solid #00a060;"
+    "  background: {{color.tile.good|#006040}}; color: {{color.tile.goodInk|#00ff88}}; border: 1px solid {{color.tile.goodEdge|#00a060}};"
     "}";
 
 const QString kModeStyle = QStringLiteral(
     "QPushButton {"
-    "  background: #1a2a3a; border: 1px solid #2a4458; border-radius: 3px;"
-    "  color: #8aa8c0; font-size: 11px; font-weight: bold;"
+    "  background: {{color.tile.key|#1a2a3a}}; border: 1px solid {{color.tile.keyEdge|#2a4458}}; border-radius: 3px;"
+    "  color: {{color.tile.keyInk|#8aa8c0}}; font-size: 11px; font-weight: bold;"
     "  padding: 3px 14px; min-width: 26px;"
     "}"
-    "QPushButton:hover { background: #24384e; }"
+    "QPushButton:hover { background: {{color.tile.keyHover|#24384e}}; }"
     "QPushButton:checked {"
-    "  background: #3a2a0e; color: #f2c14e; border: 1px solid #f2c14e;"
+    "  background: {{color.tile.on|#3a2a0e}}; color: {{color.tile.onInk|#f2c14e}}; border: 1px solid {{color.tile.onEdge|#f2c14e}};"
     "}");
 
 // "|─── text ───|" group label: horizontal line, centred text, horizontal line.
@@ -49,10 +49,11 @@ QWidget* makeBracketLabel(const QString& text)
     h->setContentsMargins(0, 0, 0, 0);
     h->setSpacing(4);
 
+    const QString line = QStringLiteral("QFrame { color: {{color.tile.off|#4a5a6a}}; }");
     auto* leftLine = new QFrame;
     leftLine->setFrameShape(QFrame::HLine);
     leftLine->setFrameShadow(QFrame::Plain);
-    leftLine->setStyleSheet("QFrame { color: #4a5a6a; }");
+    ThemeManager::instance().applyStyleSheet(leftLine, line);
 
     auto* lbl = new QLabel(text);
     AetherSDR::ThemeManager::instance().applyStyleSheet(lbl, "QLabel { color: {{color.text.primary}}; font-weight: bold; "
@@ -62,7 +63,7 @@ QWidget* makeBracketLabel(const QString& text)
     auto* rightLine = new QFrame;
     rightLine->setFrameShape(QFrame::HLine);
     rightLine->setFrameShadow(QFrame::Plain);
-    rightLine->setStyleSheet("QFrame { color: #4a5a6a; }");
+    ThemeManager::instance().applyStyleSheet(rightLine, line);
 
     h->addWidget(leftLine, 1);
     h->addWidget(lbl);
@@ -97,7 +98,7 @@ void ClientPuduApplet::savePuduSettings() const
 
 void ClientPuduApplet::buildUI()
 {
-    setStyleSheet("QWidget { background: transparent; }");
+    ThemeManager::instance().applyStyleSheet(this, "QWidget { background: transparent; }");
 
     auto* outer = new QVBoxLayout(this);
     outer->setContentsMargins(4, 4, 4, 4);
@@ -119,7 +120,7 @@ void ClientPuduApplet::buildUI()
 
         m_modeA = new QPushButton("Even");
         m_modeA->setCheckable(true);
-        m_modeA->setStyleSheet(kModeStyle);
+        ThemeManager::instance().applyStyleSheet(m_modeA, kModeStyle);
         m_modeA->setFixedHeight(22);
         m_modeA->setToolTip(
             "Aphex-lineage asymmetric shaping — predominantly even "
@@ -129,7 +130,7 @@ void ClientPuduApplet::buildUI()
 
         m_modeB = new QPushButton("Odd");
         m_modeB->setCheckable(true);
-        m_modeB->setStyleSheet(kModeStyle);
+        ThemeManager::instance().applyStyleSheet(m_modeB, kModeStyle);
         m_modeB->setFixedHeight(22);
         m_modeB->setToolTip(
             "Behringer-lineage symmetric tanh shaping — pure odd "

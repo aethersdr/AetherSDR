@@ -104,11 +104,11 @@ void announceCombo(QComboBox* combo, const QString& previous)
 void styleButton(QPushButton* button)
 {
     ThemeManager::instance().applyStyleSheet(button,
-        "QPushButton { background: {{color.background.1}};"
-        " border: 1px solid {{color.border.subtle}}; border-radius: 3px;"
-        " color: {{color.text.primary}}; font-size: 10px; font-weight: bold; padding: 2px 4px; }"
-        "QPushButton:hover { background: {{color.background.2}}; }"
-        "QPushButton:disabled { color: {{color.control.unavailable}}; }");
+        "QPushButton { background: {{color.tile.key|color.background.1}};"
+        " border: 1px solid {{color.tile.keyEdge|color.border.subtle}}; border-radius: 3px;"
+        " color: {{color.tile.keyInk|color.text.primary}}; font-size: 10px; font-weight: bold; padding: 2px 4px; }"
+        "QPushButton:hover { background: {{color.tile.keyHover|color.background.2}}; }"
+        "QPushButton:disabled { color: {{color.tile.off|color.control.unavailable}}; }");
 }
 } // namespace
 

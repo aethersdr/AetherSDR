@@ -27,10 +27,10 @@ public:
         setFixedSize(22, 22);
         setCursor(Qt::PointingHandCursor);
         setToolTip("Reset all bands to 0 dB");
-        AetherSDR::ThemeManager::instance().applyStyleSheet(this, "QPushButton { background-color: {{color.background.1}}; border: 1px solid {{color.background.2}}; "
+        AetherSDR::ThemeManager::instance().applyStyleSheet(this, "QPushButton { background-color: {{color.tile.key|color.background.1}}; border: 1px solid {{color.tile.keyEdge|color.background.2}}; "
             "border-radius: 3px; }"
-            "QPushButton:hover { background-color: {{color.background.1}}; }"
-            "QPushButton:pressed { background-color: {{color.accent}}; }");
+            "QPushButton:hover { background-color: {{color.tile.keyHover|color.background.1}}; }"
+            "QPushButton:pressed { background-color: {{color.tile.on|color.accent}}; }");
     }
 
 protected:
@@ -65,17 +65,17 @@ protected:
 // ── Style constants ──────────────────────────────────────────────────────────
 
 static const QString kBtnBase =
-    "QPushButton { background-color: #1a2a3a; color: #c8d8e8; "
-    "border: 1px solid #205070; border-radius: 3px; font-size: 11px; "
+    "QPushButton { background-color: {{color.tile.key|#1a2a3a}}; color: {{color.tile.keyInk|#c8d8e8}}; "
+    "border: 1px solid {{color.tile.keyEdge|#205070}}; border-radius: 3px; font-size: 11px; "
     "font-weight: bold; padding: 2px 4px; }";
 
 static const QString kGreenActive =
-    "QPushButton:checked { background-color: #006040; color: #00ff88; "
-    "border: 1px solid #00a060; }";
+    "QPushButton:checked { background-color: {{color.tile.good|#006040}}; color: {{color.tile.goodInk|#00ff88}}; "
+    "border: 1px solid {{color.tile.goodEdge|#00a060}}; }";
 
 static const QString kBlueActive =
-    "QPushButton:checked { background-color: #0070c0; color: #ffffff; "
-    "border: 1px solid #0090e0; }";
+    "QPushButton:checked { background-color: {{color.tile.on|#0070c0}}; color: {{color.tile.onInk|#ffffff}}; "
+    "border: 1px solid {{color.tile.onEdge|#0090e0}}; }";
 
 // Vertical EQ band slider: thin groove, accent handle. Sizes are local;
 // colours use color.slider.* tokens (fill token on the handle, since this
@@ -87,7 +87,7 @@ static constexpr const char* kVSliderStyle =
     "QSlider::sub-page:vertical { background: {{color.slider.background}}; border: none; border-radius: 2px; }"
     "QSlider::add-page:vertical { background: {{color.slider.background}}; border: none; border-radius: 2px; }"
     "QSlider::handle:vertical { height: 10px; width: 16px; margin: 0 -6px;"
-    "background: {{color.slider.foreground}}; border-radius: 5px; }";
+    "background: {{color.tile.ink|color.slider.foreground}}; border-radius: 5px; }";
 
 // Drag-popup formatter for EQ band sliders.  Matches the file-scope
 // free-function shape used by the other applets (percentText, panText)
@@ -140,7 +140,7 @@ void EqApplet::buildUI()
         m_onBtn->setFixedSize(36, 22);
         m_onBtn->setAccessibleName("Equalizer enable");
         m_onBtn->setAccessibleDescription("Toggle equalizer on or off");
-        m_onBtn->setStyleSheet(kBtnBase + kGreenActive);
+        ThemeManager::instance().applyStyleSheet(m_onBtn, kBtnBase + kGreenActive);
         connect(m_onBtn, &QPushButton::toggled, this, [this](bool on) {
             if (!m_updatingFromModel && m_model) {
                 if (m_showTx)
@@ -175,7 +175,7 @@ void EqApplet::buildUI()
         m_rxBtn->setFixedSize(36, 22);
         m_rxBtn->setAccessibleName("RX equalizer");
         m_rxBtn->setAccessibleDescription("Show receive equalizer bands");
-        m_rxBtn->setStyleSheet(kBtnBase + kBlueActive);
+        ThemeManager::instance().applyStyleSheet(m_rxBtn, kBtnBase + kBlueActive);
         row->addWidget(m_rxBtn);
 
         m_txBtn = new QPushButton("TX");
@@ -184,7 +184,7 @@ void EqApplet::buildUI()
         m_txBtn->setFixedSize(36, 22);
         m_txBtn->setAccessibleName("TX equalizer");
         m_txBtn->setAccessibleDescription("Show transmit equalizer bands");
-        m_txBtn->setStyleSheet(kBtnBase + kBlueActive);
+        ThemeManager::instance().applyStyleSheet(m_txBtn, kBtnBase + kBlueActive);
         row->addWidget(m_txBtn);
 
         // RX/TX are mutually exclusive

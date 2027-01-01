@@ -59,6 +59,8 @@ public:
     // second call replaces the first (previous is returned).
     QWidget* setContent(QWidget* content);
     QWidget* content() const { return m_content; }
+    // Everything under the title bar.
+    QWidget* bodyWidget() const { return m_body; }
 
     // Child widgets stack in a QVBoxLayout body in insertion order; leaf widgets
     // and nested ContainerWidgets are treated alike (ContainerManager tracks the

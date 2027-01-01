@@ -7,6 +7,7 @@
 #include "core/ClientReverb.h"
 #include "core/ClientCfc.h"
 #include "core/ClientMultiband.h"
+#include "TileGlass.h"
 
 #include <QAction>
 #include <QApplication>
@@ -57,29 +58,29 @@ constexpr int   kArrowTip      = 3;
 const char*     kMimeFormat  = "application/x-aethersdr-chain-stage";
 constexpr qreal kRadius      = 5.0;
 
-inline QColor kBgBox() { return AetherSDR::ThemeManager::instance().color("color.background.0"); }
-inline QColor kBgEndpoint() { return AetherSDR::ThemeManager::instance().color("color.background.1"); }
-inline QColor kBgActive() { return AetherSDR::ThemeManager::instance().color("color.background.1"); }
-inline QColor kBorderIdle() { return AetherSDR::ThemeManager::instance().color("color.background.1"); }
-inline QColor kBorderActive() { return AetherSDR::ThemeManager::instance().color("color.accent.dim"); }
-inline QColor kBorderGrey() { return AetherSDR::ThemeManager::instance().color("color.background.1"); }
+inline QColor kBgBox(const QWidget* w) { return AetherSDR::ThemeManager::instance().color(w, "color.background.0"); }
+inline QColor kBgEndpoint(const QWidget* w) { return AetherSDR::ThemeManager::instance().color(w, "color.background.1"); }
+inline QColor kBgActive(const QWidget* w) { return AetherSDR::ThemeManager::instance().color(w, "color.background.1"); }
+inline QColor kBorderIdle(const QWidget* w) { return AetherSDR::tileglass::color(w, "line", AetherSDR::ThemeManager::instance().color(w, "color.background.1")); }
+inline QColor kBorderActive(const QWidget* w) { return AetherSDR::tileglass::color(w, "accent", AetherSDR::ThemeManager::instance().color(w, "color.accent.dim")); }
+inline QColor kBorderGrey(const QWidget* w) { return AetherSDR::tileglass::color(w, "line", AetherSDR::ThemeManager::instance().color(w, "color.background.1")); }
 // MIC endpoint "ready" state — matches RxApplet's SQL-button green
 // so users recognise the visual language across the sidebar.
-inline QColor kBgMicReady() { return AetherSDR::ThemeManager::instance().color("color.accent.success"); }
-inline QColor kBorderMicReady() { return AetherSDR::ThemeManager::instance().color("color.accent.success"); }
-inline QColor kTextMicReady() { return AetherSDR::ThemeManager::instance().color("color.accent.success"); }
+inline QColor kBgMicReady(const QWidget* w) { return AetherSDR::ThemeManager::instance().color(w, "color.accent.success"); }
+inline QColor kBorderMicReady(const QWidget* w) { return AetherSDR::ThemeManager::instance().color(w, "color.accent.success"); }
+inline QColor kTextMicReady(const QWidget* w) { return AetherSDR::tileglass::color(w, "goodInk", AetherSDR::ThemeManager::instance().color(w, "color.accent.success")); }
 // TX endpoint "active" state — red, pulsing via setTxActive().
 // Two shades lerped by the pulse factor give a breathing effect.
-inline QColor kBgTxActiveDim() { return AetherSDR::ThemeManager::instance().color("color.background.tx"); }
-inline QColor kBgTxActiveHot() { return AetherSDR::ThemeManager::instance().color("color.accent.danger"); }
-inline QColor kBorderTxActive() { return AetherSDR::ThemeManager::instance().color("color.accent.danger"); }
-inline QColor kTextTxActive() { return AetherSDR::ThemeManager::instance().color("color.accent.danger"); }
-inline QColor kConnector() { return AetherSDR::ThemeManager::instance().color("color.background.1"); }
-inline QColor kTextLabel() { return AetherSDR::ThemeManager::instance().color("color.text.primary"); }
-inline QColor kTextDim() { return AetherSDR::ThemeManager::instance().color("color.background.3"); }
-inline QColor kLedActive() { return AetherSDR::ThemeManager::instance().color("color.accent.success"); }
-inline QColor kLedBypass() { return AetherSDR::ThemeManager::instance().color("color.background.1"); }
-inline QColor kDropIndicator() { return AetherSDR::ThemeManager::instance().color("color.accent.dim"); }
+inline QColor kBgTxActiveDim(const QWidget* w) { return AetherSDR::ThemeManager::instance().color(w, "color.background.tx"); }
+inline QColor kBgTxActiveHot(const QWidget* w) { return AetherSDR::ThemeManager::instance().color(w, "color.accent.danger"); }
+inline QColor kBorderTxActive(const QWidget* w) { return AetherSDR::ThemeManager::instance().color(w, "color.accent.danger"); }
+inline QColor kTextTxActive(const QWidget* w) { return AetherSDR::tileglass::color(w, "dangerInk", AetherSDR::ThemeManager::instance().color(w, "color.accent.danger")); }
+inline QColor kConnector(const QWidget* w) { return AetherSDR::tileglass::color(w, "lineHi", AetherSDR::ThemeManager::instance().color(w, "color.background.1")); }
+inline QColor kTextLabel(const QWidget* w) { return AetherSDR::tileglass::color(w, "ink", AetherSDR::ThemeManager::instance().color(w, "color.text.primary")); }
+inline QColor kTextDim(const QWidget* w) { return AetherSDR::tileglass::color(w, "off", AetherSDR::ThemeManager::instance().color(w, "color.background.3")); }
+inline QColor kLedActive(const QWidget* w) { return AetherSDR::ThemeManager::instance().color(w, "color.accent.success"); }
+inline QColor kLedBypass(const QWidget* w) { return AetherSDR::tileglass::color(w, "lineHi", AetherSDR::ThemeManager::instance().color(w, "color.background.1")); }
+inline QColor kDropIndicator(const QWidget* w) { return AetherSDR::tileglass::color(w, "accent", AetherSDR::ThemeManager::instance().color(w, "color.accent.dim")); }
 
 // User-facing short label for each stage.  Kept 4 chars or fewer so
 // it fits inside the narrow boxes when the chain is crowded.
@@ -386,7 +387,14 @@ void ClientChainWidget::paintEvent(QPaintEvent*)
 
     QPainter p(this);
     p.setRenderHint(QPainter::Antialiasing, true);
-    p.fillRect(rect(), AetherSDR::ThemeManager::instance().color("color.background.0"));
+    const bool glass = tileglass::active(this);
+    if (!glass) {
+        p.fillRect(rect(), AetherSDR::ThemeManager::instance().color("color.background.0"));
+    }
+    // A glass key, lit for a stage that works on the audio.
+    const auto key = [this](const char* token, const QRectF& box) {
+        return ThemeManager::instance().brush(this, QLatin1String(token), box.toRect());
+    };
 
     if (m_boxes.isEmpty()) return;
 
@@ -408,12 +416,12 @@ void ClientChainWidget::paintEvent(QPaintEvent*)
         head.lineTo(tip.x() - u.x() * kArrowTip - perp.x() * kArrowTip,
                     tip.y() - u.y() * kArrowTip - perp.y() * kArrowTip);
         head.closeSubpath();
-        p.setBrush(kConnector());
+        p.setBrush(kConnector(this));
         p.setPen(Qt::NoPen);
         p.drawPath(head);
     };
 
-    p.setPen(QPen(kConnector(), 2.0));
+    p.setPen(QPen(kConnector(this), 2.0));
     for (int i = 0; i + 1 < m_boxes.size(); ++i) {
         const QRectF a = m_boxes[i].rect;
         const QRectF b = m_boxes[i + 1].rect;
@@ -431,7 +439,7 @@ void ClientChainWidget::paintEvent(QPaintEvent*)
                 from = QPointF(a.right(), a.center().y());
                 to   = QPointF(b.left() - 1, b.center().y());
             }
-            p.setPen(QPen(kConnector(), 2.0));
+            p.setPen(QPen(kConnector(this), 2.0));
             p.drawLine(from, to);
             drawArrowHead(to, from);
         } else {
@@ -451,7 +459,7 @@ void ClientChainWidget::paintEvent(QPaintEvent*)
                 : QPointF(b.left(),  b.center().y());
             const qreal turnX = turnRight ? aEdge.x() + kTurnOffset
                                           : aEdge.x() - kTurnOffset;
-            p.setPen(QPen(kConnector(), 2.0));
+            p.setPen(QPen(kConnector(this), 2.0));
             p.drawLine(aEdge,                       QPointF(turnX, aEdge.y()));
             p.drawLine(QPointF(turnX, aEdge.y()),   QPointF(turnX, bEdge.y()));
             p.drawLine(QPointF(turnX, bEdge.y()),   bEdge);
@@ -479,29 +487,29 @@ void ClientChainWidget::paintEvent(QPaintEvent*)
             const bool micReady = firstEndpoint && m_micInputReady;
             const bool txActive = lastEndpoint && m_txActive;
 
-            QBrush bodyBrush(kBgEndpoint());
-            QColor borderCol = kBorderGrey();
-            QColor textCol   = kTextLabel();
+            QBrush bodyBrush = glass ? key("color.tile.key", b.rect) : QBrush(kBgEndpoint(this));
+            QColor borderCol = kBorderGrey(this);
+            QColor textCol   = kTextLabel(this);
 
             if (micReady) {
-                bodyBrush = kBgMicReady();
-                borderCol = kBorderMicReady();
-                textCol   = kTextMicReady();
+                bodyBrush = glass ? key("color.tile.good", b.rect) : QBrush(kBgMicReady(this));
+                borderCol = kBorderMicReady(this);
+                textCol   = kTextMicReady(this);
             } else if (txActive) {
                 // Smooth 1 Hz breathing: pulse factor sweeps
                 // sin(2πt) rescaled to 0..1.  Lerp the body fill
                 // between dim-red and hot-red so it "glows."
                 const float pulse = 0.5f + 0.5f *
                     std::sin(m_txPulsePhase * 2.0f * 3.14159265f);
-                const int r = static_cast<int>(kBgTxActiveDim().red()   +
-                    pulse * (kBgTxActiveHot().red()   - kBgTxActiveDim().red()));
-                const int g = static_cast<int>(kBgTxActiveDim().green() +
-                    pulse * (kBgTxActiveHot().green() - kBgTxActiveDim().green()));
-                const int bl = static_cast<int>(kBgTxActiveDim().blue() +
-                    pulse * (kBgTxActiveHot().blue()  - kBgTxActiveDim().blue()));
+                const int r = static_cast<int>(kBgTxActiveDim(this).red()   +
+                    pulse * (kBgTxActiveHot(this).red()   - kBgTxActiveDim(this).red()));
+                const int g = static_cast<int>(kBgTxActiveDim(this).green() +
+                    pulse * (kBgTxActiveHot(this).green() - kBgTxActiveDim(this).green()));
+                const int bl = static_cast<int>(kBgTxActiveDim(this).blue() +
+                    pulse * (kBgTxActiveHot(this).blue()  - kBgTxActiveDim(this).blue()));
                 bodyBrush = QColor(r, g, bl);
-                borderCol = kBorderTxActive();
-                textCol   = kTextTxActive();
+                borderCol = kBorderTxActive(this);
+                textCol   = kTextTxActive(this);
             }
 
             p.setBrush(bodyBrush);
@@ -517,9 +525,10 @@ void ClientChainWidget::paintEvent(QPaintEvent*)
         const bool bypassed    = b.isVoice ? !isVoiceOn() : isStageBypassed(b.stage);
 
         // Body.
-        p.setBrush(bypassed ? kBgBox() : kBgActive());
-        p.setPen(QPen(implemented ? (bypassed ? kBorderIdle() : kBorderActive())
-                                  : kBorderGrey(), 1.0));
+        p.setBrush(glass ? key(bypassed ? "color.tile.clear" : "color.tile.on", b.rect)
+                         : QBrush(bypassed ? kBgBox(this) : kBgActive(this)));
+        p.setPen(QPen(implemented ? (bypassed ? kBorderIdle(this) : kBorderActive(this))
+                                  : kBorderGrey(this), 1.0));
         p.drawRoundedRect(b.rect, kRadius, kRadius);
 
         // LED dot (top-right) — green when active, dim when bypassed,
@@ -527,7 +536,7 @@ void ClientChainWidget::paintEvent(QPaintEvent*)
         // box size without crowding the label.
         if (implemented) {
             const QPointF led(b.rect.right() - 4, b.rect.top() + 4);
-            p.setBrush(bypassed ? kLedBypass() : kLedActive());
+            p.setBrush(bypassed ? kLedBypass(this) : kLedActive(this));
             p.setPen(Qt::NoPen);
             p.drawEllipse(led, 1.8, 1.8);
         }
@@ -535,7 +544,7 @@ void ClientChainWidget::paintEvent(QPaintEvent*)
         // Label — unimplemented stages paint in dim text; the "soon"
         // secondary caption no longer fits in a 20 px box, so we drop
         // it and rely on the greyed-out appearance + tooltip instead.
-        p.setPen(implemented ? kTextLabel() : kTextDim());
+        p.setPen(implemented ? kTextLabel(this) : kTextDim(this));
         p.drawText(b.rect, Qt::AlignCenter, b.isVoice ? QStringLiteral("VOICE") : stageLabel(b.stage));
     }
 
@@ -553,7 +562,7 @@ void ClientChainWidget::paintEvent(QPaintEvent*)
                               (lr.center().y() + rr.center().y()) * 0.5);
             // Use the "after" box's row so the indicator visually
             // precedes where the new stage will go.
-            p.setPen(QPen(kDropIndicator(), 3.0));
+            p.setPen(QPen(kDropIndicator(this), 3.0));
             p.drawLine(QPointF(mid.x(), rr.top() - 2),
                        QPointF(mid.x(), rr.bottom() + 2));
         }
@@ -603,15 +612,15 @@ void ClientChainWidget::mouseMoveEvent(QMouseEvent* ev)
     {
         QPainter pp(&pix);
         pp.setRenderHint(QPainter::Antialiasing, true);
-        pp.setBrush(kBgActive());
-        pp.setPen(QPen(kBorderActive(), 1.0));
+        pp.setBrush(kBgActive(this));
+        pp.setPen(QPen(kBorderActive(this), 1.0));
         pp.drawRoundedRect(QRectF(0, 0, pix.width() - 1, pix.height() - 1),
                            kRadius, kRadius);
         QFont f = pp.font();
         f.setPixelSize(9);
         f.setBold(true);
         pp.setFont(f);
-        pp.setPen(kTextLabel());
+        pp.setPen(kTextLabel(this));
         pp.drawText(pix.rect(), Qt::AlignCenter, stageLabel(b.stage));
     }
     drag->setPixmap(pix);

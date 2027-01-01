@@ -26,15 +26,15 @@ namespace {
 
 constexpr const char* kSectionStyle =
     "QWidget { background: transparent; }"
-    "QLabel { color: #8090a0; font-size: 11px; }"
-    "QPushButton { background: #1a2a3a; border: 1px solid #205070;"
-    "  border-radius: 3px; padding: 2px 8px; font-size: 11px; font-weight: bold; color: #c8d8e8; }"
-    "QPushButton:hover { background: #204060; }";
+    "QLabel { color: {{color.tile.muted|#8090a0}}; font-size: 11px; }"
+    "QPushButton { background: {{color.tile.key|#1a2a3a}}; border: 1px solid {{color.tile.keyEdge|#205070}};"
+    "  border-radius: 3px; padding: 2px 8px; font-size: 11px; font-weight: bold; color: {{color.tile.keyInk|#c8d8e8}}; }"
+    "QPushButton:hover { background: {{color.tile.keyHover|#204060}}; }";
 
 constexpr const char* kDimLabel =
-    "QLabel { color: #8090a0; font-size: 11px; }";
+    "QLabel { color: {{color.tile.muted|#8090a0}}; font-size: 11px; }";
 
-const QString kStatusLabel = "QLabel { color: #506070; font-size: 11px; }";
+const QString kStatusLabel = "QLabel { color: {{color.tile.off|#506070}}; font-size: 11px; }";
 
 } // namespace
 
@@ -49,7 +49,7 @@ DaxApplet::~DaxApplet() = default;
 
 void DaxApplet::buildUI()
 {
-    setStyleSheet(kSectionStyle);
+    ThemeManager::instance().applyStyleSheet(this, kSectionStyle);
 
     auto* outer = new QVBoxLayout(this);
     outer->setContentsMargins(0, 0, 0, 0);
@@ -69,7 +69,7 @@ void DaxApplet::buildUI()
     winNote->setObjectName(QStringLiteral("daxWindowsNote"));
     winNote->setAccessibleName(tr("DAX driver not shipped on Windows"));
     winNote->setWordWrap(true);
-    winNote->setStyleSheet(
+    ThemeManager::instance().applyStyleSheet(winNote,
         "QLabel { color: #d0a040; font-size: 11px; padding: 4px 6px; }");
     outer->addWidget(winNote);
 #else
@@ -82,13 +82,13 @@ void DaxApplet::buildUI()
         row->setContentsMargins(4, 1, 4, 1);
         row->setSpacing(4);
         auto* chLabel = new QLabel(QString("DAX %1:").arg(i + 1));
-        chLabel->setStyleSheet(kDimLabel);
+        ThemeManager::instance().applyStyleSheet(chLabel, kDimLabel);
         chLabel->setFixedWidth(40);
         row->addWidget(chLabel);
 
         m_daxRxStatus[i] = new QLabel(QStringLiteral("\u2014"));
         m_daxRxStatus[i]->setObjectName(QStringLiteral("daxRxStatus%1").arg(i+1));
-        m_daxRxStatus[i]->setStyleSheet(kStatusLabel);
+        ThemeManager::instance().applyStyleSheet(m_daxRxStatus[i], kStatusLabel);
         m_daxRxStatus[i]->setFixedWidth(40);
         m_daxRxStatus[i]->setTextFormat(Qt::RichText);  // slice letter may be HTML (#2606)
         row->addWidget(m_daxRxStatus[i]);
@@ -124,12 +124,12 @@ void DaxApplet::buildUI()
     txRow->setContentsMargins(4, 1, 4, 1);
     txRow->setSpacing(4);
     auto* txLabel = new QLabel("TX:");
-    txLabel->setStyleSheet(kDimLabel);
+    ThemeManager::instance().applyStyleSheet(txLabel, kDimLabel);
     txLabel->setFixedWidth(40);
     txRow->addWidget(txLabel);
 
     m_daxTxStatus = new QLabel(QStringLiteral("\u2014"));
-    m_daxTxStatus->setStyleSheet(kStatusLabel);
+    ThemeManager::instance().applyStyleSheet(m_daxTxStatus, kStatusLabel);
     m_daxTxStatus->setFixedWidth(40);
     m_daxTxStatus->setTextFormat(Qt::RichText);  // slice letter may be HTML (#2606)
     txRow->addWidget(m_daxTxStatus);
@@ -196,7 +196,7 @@ void DaxApplet::buildBridgeUI(QVBoxLayout* outer)
         "QPushButton:checked { background: {{color.toggle.success.background.checked}};"
         " color: {{color.toggle.success.foreground.checked}};"
         " border-color: {{color.toggle.success.border.checked}}; }"
-        "QPushButton:disabled { color: {{color.control.unavailable}}; }"));
+        "QPushButton:disabled { color: {{color.tile.off|color.control.unavailable}}; }"));
 #if defined(Q_OS_MACOS) || defined(HAVE_PIPEWIRE)
     const bool autoStart = AppSettings::instance().value("AutoStartDAX", "False").toString() == "True";
     setDaxEnabled(autoStart);
@@ -246,7 +246,7 @@ void DaxApplet::buildOwnershipUI(QVBoxLayout* outer)
         "QPushButton:checked { background: {{color.toggle.accent.background.checked}};"
         " color: {{color.canon.cyan}}; border-color: {{color.canon.cyan}}; }"
         "QPushButton:focus { border: 1px solid {{color.canon.aqua}}; }"
-        "QPushButton:disabled { color: {{color.control.unavailable}};"
+        "QPushButton:disabled { color: {{color.tile.off|color.control.unavailable}};"
         " border-color: {{color.canon.line}}; }"));
     auto* row = new QHBoxLayout;
     row->addWidget(new QLabel(tr("TX stream:"), section));

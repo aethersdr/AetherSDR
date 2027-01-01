@@ -184,7 +184,7 @@ Kat500Applet::Kat500Applet(QWidget* parent) : CanonApplet(parent)
     setObjectName("Kat500Applet");
     setAccessibleName(tr("Elecraft KAT500 tuner"));
     setCloseButtonVisible(false);
-    theme::setContainer(this, QStringLiteral("canon/kat500"));
+    theme::setContainer(this, QStringLiteral("canon/applet"));
     setMinimumWidth(238);
     m_clock.start();
     const QJsonObject prefs = preferences();
@@ -589,7 +589,7 @@ Kat500Applet::Kat500Applet(QWidget* parent) : CanonApplet(parent)
     applyCanonSheet(bodyWidget(), [this] {
         m_swrGauge->setTickMarkColor(ThemeManager::instance().color(this, "color.canon.muted"));
         return checkRules() + QStringLiteral(
-            "QWidget#katContent, QWidget#katViewport, QScrollArea#katScroll { background: {{color.canon.ground}}; border: none; }"
+            "QWidget#katContent, QWidget#katViewport, QScrollArea#katScroll { background: {{color.tile.clear|color.canon.ground}}; border: none; }"
             "QLabel, QCheckBox { color: {{color.canon.muted}}; font-size: 10px; }"
             "QCheckBox[katRelay=true] { spacing: 2px; }"
             "QLabel[katPill=true] { font-size: 9px; font-weight: bold; background: {{color.canon.nested}}; "
@@ -598,9 +598,9 @@ Kat500Applet::Kat500Applet(QWidget* parent) : CanonApplet(parent)
             "QLabel[katTone=warn] { color: {{color.accent.warning}}; }"
             "QLabel[katTone=error] { color: {{color.accent.danger}}; }"
             "QPushButton { padding: 0 4px; font-size: 10px; font-weight: bold; "
-            "color: {{color.canon.inkSoft}}; background: {{color.canon.control}}; "
+            "color: {{color.canon.inkSoft}}; background: {{color.tile.key|color.canon.control}}; "
             "border-radius: 3px; border: 1px solid {{color.canon.lineHi}}; } "
-            "QPushButton:hover { background: {{color.canon.nested}}; color: {{color.canon.aqua}}; } "
+            "QPushButton:hover { background: {{color.tile.keyHover|color.canon.nested}}; color: {{color.canon.aqua}}; } "
             "QSpinBox { font-size: 10px; min-height: 18px; color: {{color.canon.inkSoft}}; "
             "background: {{color.canon.nested}}; border: 1px solid {{color.canon.inkSoft}}; border-radius: 3px; } "
             "QSpinBox:focus { border-color: {{color.canon.cyan}}; } "
@@ -612,15 +612,15 @@ Kat500Applet::Kat500Applet(QWidget* parent) : CanonApplet(parent)
             "QPushButton[katTone=live] { color: {{color.canon.inkSoft}}; } "
             "QPlainTextEdit { font-size: 10px; font-family: monospace; color: {{color.canon.inkSoft}}; } "
             "QPushButton:checked:enabled { background: "
-            "{{color.accessory.key.meffa.active.background}}; color: "
-            "{{color.accessory.key.meffa.active.foreground}}; } QPushButton#katBypass:checked:enabled { "
-            "background: {{color.accessory.key.standby.background}}; color: "
-            "{{color.accessory.key.standby.foreground}}; } QPushButton:disabled { color: "
-            "{{color.text.secondary}}; background: {{color.background.2}}; } "
-            "QPushButton:checked:disabled { background: {{color.accessory.key.meffa.active.background}}; "
-            "color: {{color.text.secondary}}; border-color: {{color.accessory.key.meffa.active.border}}; } "
-            "QPushButton#katBypass:checked:disabled { background: {{color.accessory.key.standby.background}}; "
-            "color: {{color.text.secondary}}; border-color: {{color.accessory.key.standby.foreground}}; }"
+            "{{color.tile.good|color.accessory.key.meffa.active.background}}; color: "
+            "{{color.tile.goodInk|color.accessory.key.meffa.active.foreground}}; } QPushButton#katBypass:checked:enabled { "
+            "background: {{color.tile.warn|color.accessory.key.standby.background}}; color: "
+            "{{color.tile.warnInk|color.accessory.key.standby.foreground}}; } QPushButton:disabled { color: "
+            "{{color.text.secondary}}; background: {{color.tile.clear|color.background.2}}; } "
+            "QPushButton:checked:disabled { background: {{color.tile.good|color.accessory.key.meffa.active.background}}; "
+            "color: {{color.text.secondary}}; border-color: {{color.tile.goodEdge|color.accessory.key.meffa.active.border}}; } "
+            "QPushButton#katBypass:checked:disabled { background: {{color.tile.warn|color.accessory.key.standby.background}}; "
+            "color: {{color.text.secondary}}; border-color: {{color.tile.warnEdge|color.accessory.key.standby.foreground}}; }"
             "QPushButton[katSignalToggle=true] { background: {{color.canon.nested}}; border-color: {{color.canon.lineHi}}; }"
             "QPushButton[katSignalToggle=true]:checked { background: {{color.canon.nested}}; "
             "color: {{color.accent.warning}}; border-color: {{color.canon.lineHi}}; }"

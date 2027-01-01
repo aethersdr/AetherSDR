@@ -1,4 +1,5 @@
 #include "ClockAlignmentWidget.h"
+#include "TileGlass.h"
 
 #include "core/ThemeManager.h"
 
@@ -33,17 +34,17 @@ namespace {
 // runtime theme switch repaints correctly — same idiom as WaveformWidget.
 // Accessors, never cached across paints. Token mapping documented in
 // docs/theming/canonical-tokens.md.
-inline QColor cEnvelope() { return AetherSDR::ThemeManager::instance().color("color.text.primary"); }
-inline QColor cExpected() { return AetherSDR::theme::withAlpha("color.accent", 200); }
-inline QColor cConfSuccess() { return AetherSDR::ThemeManager::instance().color("color.accent.success"); }
-inline QColor cConfWarning() { return AetherSDR::ThemeManager::instance().color("color.accent.warning"); }
-inline QColor cConfInactive() { return AetherSDR::ThemeManager::instance().color("color.meter.bar.fill"); }
-inline QColor cSymbol() { return AetherSDR::ThemeManager::instance().color("color.text.secondary"); }
-inline QColor cEdgeMarker() { return AetherSDR::ThemeManager::instance().color("color.text.secondary"); }
-inline QColor cGrid() { return AetherSDR::theme::withAlpha("color.background.1", 150); }
-inline QColor cInsetBg() { return AetherSDR::ThemeManager::instance().color("color.background.0"); }
-inline QColor cInsetBorder() { return AetherSDR::ThemeManager::instance().color("color.border.subtle"); }
-inline QColor cEmptyText() { return AetherSDR::ThemeManager::instance().color("color.text.disabled"); }
+inline QColor cEnvelope(const QWidget* w) { return AetherSDR::ThemeManager::instance().color(w, "color.text.primary"); }
+inline QColor cExpected(const QWidget* w) { return AetherSDR::theme::withAlpha(w, "color.accent", 200); }
+inline QColor cConfSuccess(const QWidget* w) { return AetherSDR::ThemeManager::instance().color(w, "color.accent.success"); }
+inline QColor cConfWarning(const QWidget* w) { return AetherSDR::ThemeManager::instance().color(w, "color.accent.warning"); }
+inline QColor cConfInactive(const QWidget* w) { return AetherSDR::ThemeManager::instance().color(w, "color.meter.bar.fill"); }
+inline QColor cSymbol(const QWidget* w) { return AetherSDR::ThemeManager::instance().color(w, "color.text.secondary"); }
+inline QColor cEdgeMarker(const QWidget* w) { return AetherSDR::ThemeManager::instance().color(w, "color.text.secondary"); }
+inline QColor cGrid(const QWidget* w) { return AetherSDR::theme::withAlpha(w, "color.background.1", 150); }
+inline QColor cInsetBg(const QWidget* w) { return AetherSDR::ThemeManager::instance().color(w, "color.background.0"); }
+inline QColor cInsetBorder(const QWidget* w) { return AetherSDR::ThemeManager::instance().color(w, "color.border.subtle"); }
+inline QColor cEmptyText(const QWidget* w) { return AetherSDR::ThemeManager::instance().color(w, "color.text.disabled"); }
 
 constexpr int kInnerPad = 3;       // gap between the inset border and content
 constexpr int kSymbolLaneH = 14;   // decoded-symbol glyph lane
@@ -111,25 +112,27 @@ void ClockAlignmentWidget::paintEvent(QPaintEvent* /*event*/)
 
     // Resolve palette once per paint (a runtime theme change triggers a fresh
     // paintEvent, so these re-resolve; they are never cached across paints).
-    const QColor insetBgCol = cInsetBg();
-    const QColor insetBorderCol = cInsetBorder();
-    const QColor envelopeCol = cEnvelope();
-    const QColor expectedCol = cExpected();
-    const QColor gridCol = cGrid();
-    const QColor edgeCol = cEdgeMarker();
-    const QColor symbolCol = cSymbol();
-    const QColor confSuccessCol = cConfSuccess();
-    const QColor confWarningCol = cConfWarning();
-    const QColor confInactiveCol = cConfInactive();
+    const QColor insetBgCol = cInsetBg(this);
+    const QColor insetBorderCol = cInsetBorder(this);
+    const QColor envelopeCol = cEnvelope(this);
+    const QColor expectedCol = cExpected(this);
+    const QColor gridCol = cGrid(this);
+    const QColor edgeCol = cEdgeMarker(this);
+    const QColor symbolCol = cSymbol(this);
+    const QColor confSuccessCol = cConfSuccess(this);
+    const QColor confWarningCol = cConfWarning(this);
+    const QColor confInactiveCol = cConfInactive(this);
 
     // Inset surface: fill then a 1 px border (style-guide inset pattern).
-    p.fillRect(full, insetBgCol);
-    p.setPen(QPen(insetBorderCol, 1));
-    p.setBrush(Qt::NoBrush);
-    p.drawRect(full.adjusted(0, 0, -1, -1));
+    if (!tileglass::drawWell(p, this, full)) {
+        p.fillRect(full, insetBgCol);
+        p.setPen(QPen(insetBorderCol, 1));
+        p.setBrush(Qt::NoBrush);
+        p.drawRect(full.adjusted(0, 0, -1, -1));
+    }
 
     if (m_frames.isEmpty()) {
-        p.setPen(cEmptyText());
+        p.setPen(cEmptyText(this));
         p.drawText(full, Qt::AlignCenter, QStringLiteral("no signal"));
         return;
     }

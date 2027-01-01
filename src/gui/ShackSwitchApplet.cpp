@@ -23,58 +23,58 @@ namespace AetherSDR {
 // ── Styling ─────────────────────────────────────────────────────────────────
 
 static constexpr const char* kCardStyle =
-    "QWidget { background: #0d1e30; border: 1px solid #1c2a40; border-radius: 4px; }";
+    "QWidget { background: {{color.tile.field|#0d1e30}}; border: 1px solid {{color.tile.line|#1c2a40}}; border-radius: 4px; }";
 
 static constexpr const char* kLabelMuted =
-    "QLabel { color: #6b8099; font-size: 10px; font-weight: bold; letter-spacing: 0.06em; }";
+    "QLabel { color: {{color.tile.muted|#6b8099}}; font-size: 10px; font-weight: bold; letter-spacing: 0.06em; }";
 
 static constexpr int kSelectionRefusalMessageMs = 2500;
 
 static constexpr const char* kStatusStyle =
-    "QLabel { color: #6b8099; font-size: 10px; }";
+    "QLabel { color: {{color.tile.muted|#6b8099}}; font-size: 10px; }";
 
 static const QString kABtnNeutral =
-    "QPushButton { background: #0b1220; border: 1px solid #1c2a40; border-radius: 3px; "
-    "padding: 3px 6px; font-size: 10px; font-weight: bold; color: #6b8099; min-width: 18px; }"
-    "QPushButton:hover { background: #0e1a2e; }";
+    "QPushButton { background: {{color.tile.key|#0b1220}}; border: 1px solid {{color.tile.keyEdge|#1c2a40}}; border-radius: 3px; "
+    "padding: 3px 6px; font-size: 10px; font-weight: bold; color: {{color.tile.muted|#6b8099}}; min-width: 18px; }"
+    "QPushButton:hover { background: {{color.tile.keyHover|#0e1a2e}}; }";
 
 static const QString kABtnActive =
-    "QPushButton { background: #041e2a; border: 1px solid #00d8ef; border-radius: 3px; "
-    "padding: 3px 6px; font-size: 10px; font-weight: bold; color: #00d8ef; min-width: 18px; }";
+    "QPushButton { background: {{color.tile.on|#041e2a}}; border: 1px solid {{color.tile.onEdge|#00d8ef}}; border-radius: 3px; "
+    "padding: 3px 6px; font-size: 10px; font-weight: bold; color: {{color.tile.onInk|#00d8ef}}; min-width: 18px; }";
 
 static const QString kBBtnNeutral =
-    "QPushButton { background: #0b1220; border: 1px solid #1c2a40; border-radius: 3px; "
-    "padding: 3px 6px; font-size: 10px; font-weight: bold; color: #6b8099; min-width: 18px; }"
-    "QPushButton:hover { background: #0e1a2e; }";
+    "QPushButton { background: {{color.tile.key|#0b1220}}; border: 1px solid {{color.tile.keyEdge|#1c2a40}}; border-radius: 3px; "
+    "padding: 3px 6px; font-size: 10px; font-weight: bold; color: {{color.tile.muted|#6b8099}}; min-width: 18px; }"
+    "QPushButton:hover { background: {{color.tile.keyHover|#0e1a2e}}; }";
 
 static const QString kBBtnActive =
-    "QPushButton { background: #1e0e00; border: 1px solid #f97316; border-radius: 3px; "
-    "padding: 3px 6px; font-size: 10px; font-weight: bold; color: #f97316; min-width: 18px; }";
+    "QPushButton { background: {{color.tile.warn|#1e0e00}}; border: 1px solid {{color.tile.warnEdge|#f97316}}; border-radius: 3px; "
+    "padding: 3px 6px; font-size: 10px; font-weight: bold; color: {{color.tile.warnInk|#f97316}}; min-width: 18px; }";
 
 // Amber: B button blinking on the antenna where a conflict exists (B "wants" to go there)
 static const QString kBBtnConflict =
-    "QPushButton { background: #1e1200; border: 1px solid #ffaa00; border-radius: 3px; "
-    "padding: 3px 6px; font-size: 10px; font-weight: bold; color: #ffaa00; min-width: 18px; }";
+    "QPushButton { background: {{color.tile.warn|#1e1200}}; border: 1px solid {{color.tile.warnEdge|#ffaa00}}; border-radius: 3px; "
+    "padding: 3px 6px; font-size: 10px; font-weight: bold; color: {{color.tile.warnInk|#ffaa00}}; min-width: 18px; }";
 
 // Dim orange: dummy load row B button when B is parked there (blink between this and active orange)
 static const QString kBBtnParked =
-    "QPushButton { background: #0b1220; border: 1px solid #c05000; border-radius: 3px; "
-    "padding: 3px 6px; font-size: 10px; font-weight: bold; color: #c05000; min-width: 18px; }";
+    "QPushButton { background: {{color.tile.key|#0b1220}}; border: 1px solid {{color.tile.warnEdge|#c05000}}; border-radius: 3px; "
+    "padding: 3px 6px; font-size: 10px; font-weight: bold; color: {{color.tile.warnEdge|#c05000}}; min-width: 18px; }";
 
 static constexpr const char* kSettingsBtnStyle =
-    "QPushButton { background: #0f1e30; border: 1px solid #008fa0; border-radius: 3px; "
-    "padding: 4px 10px; font-size: 10px; font-weight: bold; color: #00d8ef; }"
-    "QPushButton:hover { background: #041e2a; }";
+    "QPushButton { background: {{color.tile.key|#0f1e30}}; border: 1px solid {{color.tile.keyEdge|#008fa0}}; border-radius: 3px; "
+    "padding: 4px 10px; font-size: 10px; font-weight: bold; color: {{color.tile.accent|#00d8ef}}; }"
+    "QPushButton:hover { background: {{color.tile.keyHover|#041e2a}}; }";
 
 static constexpr const char* kDummyLoadBtnStyle =
-    "QPushButton { background: #0b1220; border: 1px solid #1c2a40; border-radius: 3px; "
-    "padding: 4px 8px; font-size: 10px; color: #6b8099; text-align: left; }"
-    "QPushButton:hover { background: #0e1a2e; color: #dde6f0; }";
+    "QPushButton { background: {{color.tile.key|#0b1220}}; border: 1px solid {{color.tile.keyEdge|#1c2a40}}; border-radius: 3px; "
+    "padding: 4px 8px; font-size: 10px; color: {{color.tile.muted|#6b8099}}; text-align: left; }"
+    "QPushButton:hover { background: {{color.tile.keyHover|#0e1a2e}}; color: {{color.tile.keyInk|#dde6f0}}; }";
 
 static constexpr const char* kDummyLoadBtnActiveStyle =
-    "QPushButton { background: #0b1220; border: 1px solid #c05000; border-radius: 3px; "
-    "padding: 4px 8px; font-size: 10px; color: #f97316; text-align: left; }"
-    "QPushButton:hover { background: #1e0e00; }";
+    "QPushButton { background: {{color.tile.key|#0b1220}}; border: 1px solid {{color.tile.warnEdge|#c05000}}; border-radius: 3px; "
+    "padding: 4px 8px; font-size: 10px; color: {{color.tile.warnInk|#f97316}}; text-align: left; }"
+    "QPushButton:hover { background: {{color.tile.warnHover|#1e0e00}}; }";
 
 // ── ShackSwitchApplet ────────────────────────────────────────────────────────
 
@@ -105,37 +105,37 @@ void ShackSwitchApplet::buildUI()
     // ── Status row ───────────────────────────────────────────────────────────
     m_statusLabel = new QLabel("Not connected");
     m_statusLabel->setObjectName(QStringLiteral("ssConnectionStatus"));
-    m_statusLabel->setStyleSheet(kStatusStyle);
+    ThemeManager::instance().applyStyleSheet(m_statusLabel, kStatusStyle);
     vbox->addWidget(m_statusLabel);
 
     // ── Separator ────────────────────────────────────────────────────────────
     auto* sep1 = new QFrame;
     sep1->setFrameShape(QFrame::HLine);
-    sep1->setStyleSheet("color: #1c2a40;");
+    ThemeManager::instance().applyStyleSheet(sep1, "color: {{color.tile.off|#1c2a40}};");
     vbox->addWidget(sep1);
 
     // ── Input A card ─────────────────────────────────────────────────────────
     {
         auto* card = new QWidget;
-        card->setStyleSheet(kCardStyle);
+        ThemeManager::instance().applyStyleSheet(card, kCardStyle);
         auto* hl = new QHBoxLayout(card);
         hl->setContentsMargins(6, 4, 6, 4);
         hl->setSpacing(6);
 
         auto* hdr = new QLabel("INPUT A");
-        hdr->setStyleSheet(
-            "QLabel { color: #00d8ef; font-size: 10px; font-weight: bold; "
+        ThemeManager::instance().applyStyleSheet(hdr,
+            "QLabel { color: {{color.tile.accent|#00d8ef}}; font-size: 10px; font-weight: bold; "
             "letter-spacing: 0.08em; min-width: 54px; }");
         hl->addWidget(hdr);
 
         m_inputABandLabel = new QLabel("—");
-        m_inputABandLabel->setStyleSheet(
-            "QLabel { color: #00d8ef; font-size: 11px; font-weight: bold; min-width: 36px; }");
+        ThemeManager::instance().applyStyleSheet(m_inputABandLabel,
+            "QLabel { color: {{color.tile.accent|#00d8ef}}; font-size: 11px; font-weight: bold; min-width: 36px; }");
         hl->addWidget(m_inputABandLabel);
 
         m_inputAAntLabel = new QLabel("—");
-        m_inputAAntLabel->setStyleSheet(
-            "QLabel { color: #dde6f0; font-size: 10px; }");
+        ThemeManager::instance().applyStyleSheet(m_inputAAntLabel,
+            "QLabel { color: {{color.tile.ink|#dde6f0}}; font-size: 10px; }");
         m_inputAAntLabel->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Fixed);
         hl->addWidget(m_inputAAntLabel, 1);
 
@@ -145,25 +145,25 @@ void ShackSwitchApplet::buildUI()
     // ── Input B card ─────────────────────────────────────────────────────────
     {
         m_inputBCard = new QWidget;
-        m_inputBCard->setStyleSheet(kCardStyle);
+        ThemeManager::instance().applyStyleSheet(m_inputBCard, kCardStyle);
         auto* hl = new QHBoxLayout(m_inputBCard);
         hl->setContentsMargins(6, 4, 6, 4);
         hl->setSpacing(6);
 
         auto* hdr = new QLabel("INPUT B");
-        hdr->setStyleSheet(
+        ThemeManager::instance().applyStyleSheet(hdr,
             "QLabel { color: #f97316; font-size: 10px; font-weight: bold; "
             "letter-spacing: 0.08em; min-width: 54px; }");
         hl->addWidget(hdr);
 
         m_inputBBandLabel = new QLabel("—");
-        m_inputBBandLabel->setStyleSheet(
+        ThemeManager::instance().applyStyleSheet(m_inputBBandLabel,
             "QLabel { color: #f97316; font-size: 11px; font-weight: bold; min-width: 36px; }");
         hl->addWidget(m_inputBBandLabel);
 
         m_inputBAntLabel = new QLabel("—");
-        m_inputBAntLabel->setStyleSheet(
-            "QLabel { color: #dde6f0; font-size: 10px; }");
+        ThemeManager::instance().applyStyleSheet(m_inputBAntLabel,
+            "QLabel { color: {{color.tile.ink|#dde6f0}}; font-size: 10px; }");
         m_inputBAntLabel->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Fixed);
         hl->addWidget(m_inputBAntLabel, 1);
 
@@ -174,7 +174,7 @@ void ShackSwitchApplet::buildUI()
     // ── Separator ────────────────────────────────────────────────────────────
     auto* sep2 = new QFrame;
     sep2->setFrameShape(QFrame::HLine);
-    sep2->setStyleSheet("color: #1c2a40;");
+    ThemeManager::instance().applyStyleSheet(sep2, "color: {{color.tile.off|#1c2a40}};");
     vbox->addWidget(sep2);
 
     // ── Column headers ───────────────────────────────────────────────────────
@@ -183,16 +183,16 @@ void ShackSwitchApplet::buildUI()
         hl->setContentsMargins(0, 0, 0, 0);
         hl->setSpacing(2);
         auto* antHdr = new QLabel("ANTENNA");
-        antHdr->setStyleSheet(kLabelMuted);
+        ThemeManager::instance().applyStyleSheet(antHdr, kLabelMuted);
         hl->addWidget(antHdr, 1);
         auto* aHdr = new QLabel("A");
-        aHdr->setStyleSheet(
-            "QLabel { color: #00d8ef; font-size: 10px; font-weight: bold; "
+        ThemeManager::instance().applyStyleSheet(aHdr,
+            "QLabel { color: {{color.tile.accent|#00d8ef}}; font-size: 10px; font-weight: bold; "
             "min-width: 18px; text-align: center; }");
         aHdr->setAlignment(Qt::AlignCenter);
         hl->addWidget(aHdr);
         m_bColumnHeader = new QLabel("B");
-        m_bColumnHeader->setStyleSheet(
+        ThemeManager::instance().applyStyleSheet(m_bColumnHeader,
             "QLabel { color: #f97316; font-size: 10px; font-weight: bold; "
             "min-width: 18px; text-align: center; }");
         m_bColumnHeader->setAlignment(Qt::AlignCenter);
@@ -211,13 +211,13 @@ void ShackSwitchApplet::buildUI()
     // ── Separator ────────────────────────────────────────────────────────────
     auto* sep3 = new QFrame;
     sep3->setFrameShape(QFrame::HLine);
-    sep3->setStyleSheet("color: #1c2a40;");
+    ThemeManager::instance().applyStyleSheet(sep3, "color: {{color.tile.off|#1c2a40}};");
     vbox->addWidget(sep3);
 
     // ── Dummy load selector ──────────────────────────────────────────────────
     {
         m_dummyLoadBtn = new QPushButton("Dummy Load: None");
-        m_dummyLoadBtn->setStyleSheet(kDummyLoadBtnStyle);
+        ThemeManager::instance().applyStyleSheet(m_dummyLoadBtn, kDummyLoadBtnStyle);
         m_dummyLoadBtn->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
         connect(m_dummyLoadBtn, &QPushButton::clicked, this, [this]() {
             auto* menu = new QMenu(this);
@@ -258,7 +258,7 @@ void ShackSwitchApplet::buildUI()
         hl->setContentsMargins(0, 0, 0, 0);
         hl->addStretch();
         auto* btn = new QPushButton("Settings ⚙");
-        btn->setStyleSheet(kSettingsBtnStyle);
+        ThemeManager::instance().applyStyleSheet(btn, kSettingsBtnStyle);
         connect(btn, &QPushButton::clicked, this, [this]() {
             auto& settings = AppSettings::instance();
             // Get IP from the live connected device; port from beacon webPort
@@ -403,8 +403,8 @@ void ShackSwitchApplet::rebuildAntennaRows()
         hl->setSpacing(2);
 
         auto* nameLbl = new QLabel(ant.name);
-        AetherSDR::ThemeManager::instance().applyStyleSheet(nameLbl, "QLabel { background: {{color.background.0}}; border: 1px solid #1c2a40; border-radius: 3px; "
-            "padding: 4px 6px; font-size: 11px; color: #dde6f0; }");
+        AetherSDR::ThemeManager::instance().applyStyleSheet(nameLbl, "QLabel { background: {{color.background.0}}; border: 1px solid {{color.tile.line|#1c2a40}}; border-radius: 3px; "
+            "padding: 4px 6px; font-size: 11px; color: {{color.tile.ink|#dde6f0}}; }");
         nameLbl->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Fixed);
         hl->addWidget(nameLbl, 1);
 
@@ -547,13 +547,13 @@ void ShackSwitchApplet::applyButtonStyles(int rxA, int rxB, bool singlePort)
     for (auto& r : m_antRows) {
         if (singlePort) {
             const bool aActive = (r.antennaId == rxA);
-            r.aBtn->setStyleSheet(aActive ? kABtnActive : kABtnNeutral);
-            r.bBtn->setStyleSheet(kBBtnNeutral);
+            ThemeManager::instance().applyStyleSheet(r.aBtn, aActive ? kABtnActive : kABtnNeutral);
+            ThemeManager::instance().applyStyleSheet(r.bBtn, kBBtnNeutral);
             continue;
         }
 
         // A button: always straightforward
-        r.aBtn->setStyleSheet(r.antennaId == rxA ? kABtnActive : kABtnNeutral);
+        ThemeManager::instance().applyStyleSheet(r.aBtn, r.antennaId == rxA ? kABtnActive : kABtnNeutral);
 
         // B button: depends on conflict state
         if (m_conflictAntId >= 0) {
@@ -561,23 +561,23 @@ void ShackSwitchApplet::applyButtonStyles(int rxA, int rxB, bool singlePort)
                 // B is parked on dummy load
                 if (r.antennaId == m_conflictAntId) {
                     // This is where B wants to be — blink amber/neutral
-                    r.bBtn->setStyleSheet(m_blinkState ? kBBtnConflict : kBBtnNeutral);
+                    ThemeManager::instance().applyStyleSheet(r.bBtn, m_blinkState ? kBBtnConflict : kBBtnNeutral);
                 } else if (r.antennaId == rxB) {
                     // This is the dummy load row — blink orange/dim
-                    r.bBtn->setStyleSheet(m_blinkState ? kBBtnActive : kBBtnParked);
+                    ThemeManager::instance().applyStyleSheet(r.bBtn, m_blinkState ? kBBtnActive : kBBtnParked);
                 } else {
-                    r.bBtn->setStyleSheet(kBBtnNeutral);
+                    ThemeManager::instance().applyStyleSheet(r.bBtn, kBBtnNeutral);
                 }
             } else {
                 // Direct conflict, no dummy load configured — B button blinks amber on the shared antenna
                 if (r.antennaId == m_conflictAntId) {
-                    r.bBtn->setStyleSheet(m_blinkState ? kBBtnConflict : kBBtnNeutral);
+                    ThemeManager::instance().applyStyleSheet(r.bBtn, m_blinkState ? kBBtnConflict : kBBtnNeutral);
                 } else {
-                    r.bBtn->setStyleSheet(kBBtnNeutral);
+                    ThemeManager::instance().applyStyleSheet(r.bBtn, kBBtnNeutral);
                 }
             }
         } else {
-            r.bBtn->setStyleSheet(r.antennaId == rxB ? kBBtnActive : kBBtnNeutral);
+            ThemeManager::instance().applyStyleSheet(r.bBtn, r.antennaId == rxB ? kBBtnActive : kBBtnNeutral);
         }
     }
 }
@@ -602,13 +602,13 @@ void ShackSwitchApplet::updateDummyLoadBtn()
     if (!m_dummyLoadBtn) return;
     if (m_dummyLoadAntId < 0) {
         m_dummyLoadBtn->setText("Dummy Load: None");
-        m_dummyLoadBtn->setStyleSheet(kDummyLoadBtnStyle);
+        ThemeManager::instance().applyStyleSheet(m_dummyLoadBtn, kDummyLoadBtnStyle);
     } else {
         QString name = (m_model && m_dummyLoadAntId > 0)
                      ? m_model->antennaName(m_dummyLoadAntId)
                      : QString::number(m_dummyLoadAntId);
         m_dummyLoadBtn->setText("Dummy Load: " + name);
-        m_dummyLoadBtn->setStyleSheet(kDummyLoadBtnActiveStyle);
+        ThemeManager::instance().applyStyleSheet(m_dummyLoadBtn, kDummyLoadBtnActiveStyle);
     }
 }
 

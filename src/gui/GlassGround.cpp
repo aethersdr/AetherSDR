@@ -44,6 +44,13 @@ QString GlassGround::bodyRules(const QWidget* scope)
         " selection-background-color: {{color.canon.cyan}}; selection-color: {{color.canon.onAccent}}; }"
         "QLineEdit:focus, QAbstractSpinBox:focus, QComboBox:focus { border-color: {{color.canon.cyan}}; }"
         "QComboBox::drop-down { border: none; width: 20px; }"
+        // A list, not a menu: a menu's frame takes no colors. Its rows look like the menus'.
+        "QComboBox { combobox-popup: 0; }"
+        "QComboBoxPrivateContainer { background: {{color.canon.nested}}; border: none; }"
+        "QComboBox QAbstractItemView { outline: none; }"
+        "QComboBox QAbstractItemView::item { min-height: 22px; padding: 0 5px; }"
+        "QComboBox QAbstractItemView::item:selected { background: {{color.canon.tabOn|color.canon.control}};"
+        " color: {{color.canon.aqua}}; }"
         "QTabWidget::pane { border: 1px solid {{color.canon.line}}; border-radius: 6px; }"
         "QTabBar::tab { background: transparent; color: {{color.canon.muted}}; padding: 6px 14px;"
         " border: 1px solid transparent; border-radius: 6px; }"

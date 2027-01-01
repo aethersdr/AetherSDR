@@ -59,7 +59,7 @@ QLabel* makeValueLabel(QWidget* parent)
     // leaving this off happens to work; it works by priority rather than by
     // construction, and the tuner's row labels state it outright.
     lbl->setSizePolicy(QSizePolicy::Fixed, QSizePolicy::Fixed);
-    lbl->setStyleSheet("QLabel { color: #c8d8e8; font-size: 11px; font-weight: bold; }");
+    ThemeManager::instance().applyStyleSheet(lbl, "QLabel { color: {{color.tile.ink|#c8d8e8}}; font-size: 11px; font-weight: bold; }");
     return lbl;
 }
 
@@ -90,13 +90,13 @@ constexpr int kMaxCalibrationPasses = 6;
 constexpr int kKeyPaddingDesignPx = 18;
 
 constexpr const char* kBtnStyle =
-    "QPushButton { background: {{color.background.2}}; border: 1px solid {{color.background.2}}; "
-    "border-radius: 3px; color: {{color.text.primary}}; font-size: 10px; font-weight: bold; }"
-    "QPushButton:hover { background: {{color.background.1}}; }"
-    "QPushButton:disabled { color: {{color.text.secondary}}; }";
+    "QPushButton { background: {{color.tile.key|color.background.2}}; border: 1px solid {{color.tile.keyEdge|color.background.2}}; "
+    "border-radius: 3px; color: {{color.tile.keyInk|color.text.primary}}; font-size: 10px; font-weight: bold; }"
+    "QPushButton:hover { background: {{color.tile.keyHover|color.background.1}}; }"
+    "QPushButton:disabled { color: {{color.tile.off|color.text.secondary}}; }";
 constexpr const char* kFaultStyle =
-    "QPushButton { background: {{color.accent.danger}}; border: 1px solid {{color.accent.danger}}; "
-    "border-radius: 3px; color: {{color.background.0}}; font-size: 10px; font-weight: bold; }";
+    "QPushButton { background: {{color.tile.danger|color.accent.danger}}; border: 1px solid {{color.tile.dangerEdge|color.accent.danger}}; "
+    "border-radius: 3px; color: {{color.tile.dangerInk|color.background.0}}; font-size: 10px; font-weight: bold; }";
 // The rail's three controls (MEffA, fan and operate) share one height, so
 // the row reads as a set whichever mix of them is showing.
 constexpr int kRailControlHeight = 22;
@@ -104,33 +104,33 @@ constexpr int kRailControlHeight = 22;
 // MEffA key so the two read as one palette. Resolved per theme so the text
 // stays legible under the light theme's near-black text (#5903).
 constexpr const char* kOperateStyle =
-    "QPushButton { background: {{color.accessory.key.meffa.active.background}}; "
-    "border: 1px solid {{color.accessory.key.meffa.active.border}}; "
-    "border-radius: 3px; color: {{color.accessory.key.meffa.active.foreground}}; "
+    "QPushButton { background: {{color.tile.good|color.accessory.key.meffa.active.background}}; "
+    "border: 1px solid {{color.tile.goodEdge|color.accessory.key.meffa.active.border}}; "
+    "border-radius: 3px; color: {{color.tile.goodInk|color.accessory.key.meffa.active.foreground}}; "
     "font-size: 10px; font-weight: bold; }"
-    "QPushButton:hover { background: {{color.accessory.key.meffa.active.hover}}; }";
+    "QPushButton:hover { background: {{color.tile.goodHover|color.accessory.key.meffa.active.hover}}; }";
 
 // The panel key: resting, and lit while the amplifier is in the state it
 // selects. Shared tokens with the tuner's keys — one accessory palette.
 constexpr const char* kPanelKeyIdleStyle =
-    "QPushButton { background: {{color.background.2}}; border: 1px solid {{color.background.2}}; "
-    "border-radius: 3px; color: {{color.text.primary}}; font-weight: bold; }"
-    "QPushButton:hover { background: {{color.background.1}}; }"
-    "QPushButton:disabled { color: {{color.text.secondary}}; }";
+    "QPushButton { background: {{color.tile.key|color.background.2}}; border: 1px solid {{color.tile.keyEdge|color.background.2}}; "
+    "border-radius: 3px; color: {{color.tile.keyInk|color.text.primary}}; font-weight: bold; }"
+    "QPushButton:hover { background: {{color.tile.keyHover|color.background.1}}; }"
+    "QPushButton:disabled { color: {{color.tile.off|color.text.secondary}}; }";
 // MEffA lit and optimising. The vendor's indicator turns red for this; red on
 // this panel already means a fault, so the amplifier's own "working" green is
 // used and the dimmed state below carries the distinction instead.
 constexpr const char* kPanelKeyMeffaActiveStyle =
-    "QPushButton { background: {{color.accessory.key.meffa.active.background}}; "
-    "border: 1px solid {{color.accessory.key.meffa.active.border}}; "
-    "border-radius: 3px; color: {{color.accessory.key.meffa.active.foreground}}; "
+    "QPushButton { background: {{color.tile.good|color.accessory.key.meffa.active.background}}; "
+    "border: 1px solid {{color.tile.goodEdge|color.accessory.key.meffa.active.border}}; "
+    "border-radius: 3px; color: {{color.tile.goodInk|color.accessory.key.meffa.active.foreground}}; "
     "font-weight: bold; }"
-    "QPushButton:hover { background: {{color.accessory.key.meffa.active.hover}}; }"
+    "QPushButton:hover { background: {{color.tile.goodHover|color.accessory.key.meffa.active.hover}}; }"
     // Inert until the `setup` group is known. Without an explicit :disabled
     // rule a stylesheet that hard-sets background and colour wins over the
     // disabled palette, and the key would look exactly as it does once live.
-    "QPushButton:disabled { background: {{color.background.2}}; "
-    "border: 1px solid {{color.background.2}}; color: {{color.text.secondary}}; }";
+    "QPushButton:disabled { background: {{color.tile.clear|color.background.2}}; "
+    "border: 1px solid {{color.tile.line|color.background.2}}; color: {{color.tile.off|color.text.secondary}}; }";
 // MEffA enabled but inapplicable — the PA is in class AAB, where the algorithm
 // does not apply (§4.3.1). The vendor dims its indicator for exactly this and
 // so does this: outlined, not filled, because the operator HAS enabled it and
@@ -140,13 +140,13 @@ constexpr const char* kPanelKeyMeffaStandbyStyle =
     "border: 1px solid {{color.accessory.key.meffa.standby.foreground}}; "
     "border-radius: 3px; color: {{color.accessory.key.meffa.standby.foreground}}; "
     "font-weight: bold; }"
-    "QPushButton:hover { background: {{color.background.1}}; }"
-    "QPushButton:disabled { border: 1px solid {{color.background.2}}; "
-    "color: {{color.text.secondary}}; }";
+    "QPushButton:hover { background: {{color.tile.keyHover|color.background.1}}; }"
+    "QPushButton:disabled { border: 1px solid {{color.tile.line|color.background.2}}; "
+    "color: {{color.tile.off|color.text.secondary}}; }";
 constexpr const char* kPanelKeyStandbyStyle =
-    "QPushButton { background: {{color.accessory.key.standby.background}}; "
-    "border: 1px solid {{color.accessory.key.standby.foreground}}; border-radius: 3px; "
-    "color: {{color.accessory.key.standby.foreground}}; font-weight: bold; }";
+    "QPushButton { background: {{color.tile.warn|color.accessory.key.standby.background}}; "
+    "border: 1px solid {{color.tile.warnEdge|color.accessory.key.standby.foreground}}; border-radius: 3px; "
+    "color: {{color.tile.warnInk|color.accessory.key.standby.foreground}}; font-weight: bold; }";
 
 constexpr const char* kAmpAppletSettingsKey = "AmpApplet";
 constexpr const char* kTempFahrenheitField = "tempFahrenheit";
@@ -892,7 +892,7 @@ void AmpApplet::applyTelemetryStyles(qreal scale)
             // clicked, and a box around a reading looks like a border.
             "text-align: left; padding: 0 2px 0 0; }"
             "QPushButton:hover { color: %2; }"
-            "QPushButton:focus { border-color: {{color.accent.bright}}; }")
+            "QPushButton:focus { border-color: {{color.tile.accent|color.accent.bright}}; }")
             .arg(bodyPx)
             .arg(hasReading ? QStringLiteral("{{color.text.primary}}")
                             : QStringLiteral("{{color.text.disabled}}")));
@@ -934,10 +934,10 @@ void AmpApplet::applyTelemetryStyles(qreal scale)
     }
 
     theme.applyStyleSheet(m_fanCombo, QStringLiteral(
-        "QComboBox { background: {{color.background.2}}; border: 1px solid {{color.background.2}}; "
+        "QComboBox { background: {{color.tile.key|color.background.2}}; border: 1px solid {{color.tile.keyEdge|color.background.2}}; "
         "border-radius: 3px; padding: 1px 4px; color: {{color.text.primary}}; "
         "font-size: %1px; font-weight: bold; }"
-        "QComboBox:hover { background: {{color.background.1}}; }"
+        "QComboBox:hover { background: {{color.tile.keyHover|color.background.1}}; }"
         "QComboBox:disabled { color: {{color.text.secondary}}; }"
         "QComboBox::drop-down { border: none; width: %2px; }"
         // The popup view is a separate top-level (Qt::Popup) window, so it

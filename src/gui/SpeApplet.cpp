@@ -60,7 +60,8 @@ QString pillText(AmpPillState state)
 QString neutralBtnStyle()
 {
     return ampNeutralBtnStyle()
-        + QStringLiteral("QPushButton:disabled { color: {{color.text.disabled}}; }");
+        + QStringLiteral("QPushButton:disabled { background: {{color.tile.clear|color.background.2}}; "
+                         "border-color: {{color.tile.line|color.background.2}}; color: {{color.tile.off|color.text.disabled}}; }");
 }
 
 }  // namespace

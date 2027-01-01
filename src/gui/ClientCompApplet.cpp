@@ -5,6 +5,7 @@
 #include "core/AudioEngine.h"
 #include "core/ClientComp.h"
 #include "core/ThemeManager.h"
+#include "TileGlass.h"
 
 #include <QGraphicsOpacityEffect>
 #include <QHBoxLayout>
@@ -61,7 +62,9 @@ protected:
     {
         QPainter p(this);
         const QRectF r = rect();
-        p.fillRect(r, QColor("#0a1420"));
+        if (!tileglass::drawWell(p, this, r, 3.0)) {
+            p.fillRect(r, QColor("#0a1420"));
+        }
         constexpr float kMaxGr = 20.0f;
         const float frac = m_smooth.value();
         if (frac > 0.0f) {
@@ -70,7 +73,7 @@ protected:
             p.fillRect(fill, QColor("#e8a540"));
         }
         const float tickX = r.right() - (6.0f / kMaxGr) * r.width();
-        p.setPen(QPen(QColor("#2a4458"), 1.0));
+        p.setPen(QPen(tileglass::color(this, "lineHi", QColor("#2a4458")), 1.0));
         p.drawLine(QPointF(tickX, r.top()), QPointF(tickX, r.bottom()));
     }
 
@@ -87,12 +90,12 @@ namespace {
 // applets sit visually side-by-side with identical button language.
 const QString kEnableStyle =
     "QPushButton {"
-    "  background: #1a2a3a; border: 1px solid #205070; border-radius: 3px;"
-    "  color: #c8d8e8; font-size: 11px; font-weight: bold; padding: 2px 10px;"
+    "  background: {{color.tile.key|#1a2a3a}}; border: 1px solid {{color.tile.keyEdge|#205070}}; border-radius: 3px;"
+    "  color: {{color.tile.keyInk|#c8d8e8}}; font-size: 11px; font-weight: bold; padding: 2px 10px;"
     "}"
-    "QPushButton:hover { background: #204060; }"
+    "QPushButton:hover { background: {{color.tile.keyHover|#204060}}; }"
     "QPushButton:checked {"
-    "  background: #006040; color: #00ff88; border: 1px solid #00a060;"
+    "  background: {{color.tile.good|#006040}}; color: {{color.tile.goodInk|#00ff88}}; border: 1px solid {{color.tile.goodEdge|#00a060}};"
     "}";
 
 } // namespace
@@ -127,7 +130,7 @@ void ClientCompApplet::saveCompSettings() const
 
 void ClientCompApplet::buildUI()
 {
-    setStyleSheet("QWidget { background: transparent; }");
+    ThemeManager::instance().applyStyleSheet(this, "QWidget { background: transparent; }");
 
     auto* outer = new QVBoxLayout(this);
     outer->setContentsMargins(4, 4, 4, 4);

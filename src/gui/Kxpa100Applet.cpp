@@ -183,7 +183,7 @@ Kxpa100Applet::Kxpa100Applet(QWidget* parent) : CanonApplet(parent)
     setObjectName("Kxpa100Applet");
     setAccessibleName(tr("Elecraft KXPA100 amplifier and tuner"));
     setCloseButtonVisible(false);
-    theme::setContainer(this, QStringLiteral("canon/kxpa100"));
+    theme::setContainer(this, QStringLiteral("canon/applet"));
     setMinimumWidth(238);
     m_clock.start();
     const QJsonObject prefs = preferences();
@@ -601,7 +601,7 @@ Kxpa100Applet::Kxpa100Applet(QWidget* parent) : CanonApplet(parent)
         for (auto* meter : m_meters) { meter->setTickMarkColor(ThemeManager::instance().color(this,"color.canon.muted")); }
         m_swrGauge->setTickMarkColor(ThemeManager::instance().color(this, "color.canon.muted"));
         return checkRules() + QStringLiteral(
-            "QWidget#kxContent, QWidget#kxViewport, QScrollArea#kxScroll { background: {{color.canon.ground}}; border: none; }"
+            "QWidget#kxContent, QWidget#kxViewport, QScrollArea#kxScroll { background: {{color.tile.clear|color.canon.ground}}; border: none; }"
             "QLabel, QCheckBox { color: {{color.canon.muted}}; font-size: 10px; }"
             "QCheckBox[kxRelay=true] { spacing: 2px; }"
             "QLabel[kxPill=true] { font-size: 9px; font-weight: bold; background: {{color.canon.nested}}; "
@@ -610,9 +610,9 @@ Kxpa100Applet::Kxpa100Applet(QWidget* parent) : CanonApplet(parent)
             "QLabel[kxTone=warn] { color: {{color.accent.warning}}; }"
             "QLabel[kxTone=error] { color: {{color.accent.danger}}; }"
             "QPushButton { padding: 0 4px; font-size: 10px; font-weight: bold; "
-            "color: {{color.canon.inkSoft}}; background: {{color.canon.control}}; "
+            "color: {{color.canon.inkSoft}}; background: {{color.tile.key|color.canon.control}}; "
             "border-radius: 3px; border: 1px solid {{color.canon.lineHi}}; } "
-            "QPushButton:hover { background: {{color.canon.nested}}; color: {{color.canon.aqua}}; } "
+            "QPushButton:hover { background: {{color.tile.keyHover|color.canon.nested}}; color: {{color.canon.aqua}}; } "
             "QSpinBox { font-size: 10px; min-height: 18px; color: {{color.canon.inkSoft}}; "
             "background: {{color.canon.nested}}; border: 1px solid {{color.canon.inkSoft}}; border-radius: 3px; } "
             "QSpinBox:focus { border-color: {{color.canon.cyan}}; } "
@@ -624,15 +624,15 @@ Kxpa100Applet::Kxpa100Applet(QWidget* parent) : CanonApplet(parent)
             "QPushButton[kxTone=live] { color: {{color.canon.inkSoft}}; } "
             "QPlainTextEdit { font-size: 10px; font-family: monospace; color: {{color.canon.inkSoft}}; } "
             "QPushButton:checked:enabled { background: "
-            "{{color.accessory.key.meffa.active.background}}; color: "
-            "{{color.accessory.key.meffa.active.foreground}}; } QPushButton#kxBypass:checked:enabled { "
-            "background: {{color.accessory.key.standby.background}}; color: "
-            "{{color.accessory.key.standby.foreground}}; } QPushButton:disabled { color: "
-            "{{color.text.secondary}}; background: {{color.background.2}}; } "
-            "QPushButton:checked:disabled { background: {{color.accessory.key.meffa.active.background}}; "
-            "color: {{color.text.secondary}}; border-color: {{color.accessory.key.meffa.active.border}}; } "
-            "QPushButton#kxBypass:checked:disabled { background: {{color.accessory.key.standby.background}}; "
-            "color: {{color.text.secondary}}; border-color: {{color.accessory.key.standby.foreground}}; }"
+            "{{color.tile.good|color.accessory.key.meffa.active.background}}; color: "
+            "{{color.tile.goodInk|color.accessory.key.meffa.active.foreground}}; } QPushButton#kxBypass:checked:enabled { "
+            "background: {{color.tile.warn|color.accessory.key.standby.background}}; color: "
+            "{{color.tile.warnInk|color.accessory.key.standby.foreground}}; } QPushButton:disabled { color: "
+            "{{color.text.secondary}}; background: {{color.tile.clear|color.background.2}}; } "
+            "QPushButton:checked:disabled { background: {{color.tile.good|color.accessory.key.meffa.active.background}}; "
+            "color: {{color.text.secondary}}; border-color: {{color.tile.goodEdge|color.accessory.key.meffa.active.border}}; } "
+            "QPushButton#kxBypass:checked:disabled { background: {{color.tile.warn|color.accessory.key.standby.background}}; "
+            "color: {{color.text.secondary}}; border-color: {{color.tile.warnEdge|color.accessory.key.standby.foreground}}; }"
             "QPushButton[kxSignalToggle=true] { background: {{color.canon.nested}}; border-color: {{color.canon.lineHi}}; }"
             "QPushButton[kxSignalToggle=true]:checked { background: {{color.canon.nested}}; "
             "color: {{color.accent.warning}}; border-color: {{color.canon.lineHi}}; }"

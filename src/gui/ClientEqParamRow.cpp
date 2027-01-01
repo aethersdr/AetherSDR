@@ -88,7 +88,7 @@ public:
         // bleeding upward over the canvas's band-plan strip.  Make
         // the column itself transparent so only the labels show.
         setAttribute(Qt::WA_StyledBackground, false);
-        setStyleSheet("background: transparent;");
+        ThemeManager::instance().applyStyleSheet(this, "background: transparent;");
 
         auto* layout = new QVBoxLayout(this);
         if (row->m_colors) {
@@ -369,9 +369,9 @@ private:
             gainStyle.replace(QLatin1String("font-size: 12px"), QLatin1String("font-size: 11px"));
             gainStyle.replace(QLatin1String("padding: 1px 0"), QLatin1String("padding: 0"));
         }
-        m_freqEdit->setStyleSheet(freqStyle);
-        m_gainEdit->setStyleSheet(gainStyle);
-        m_qEdit->setStyleSheet(qStyle);
+        ThemeManager::instance().applyStyleSheet(m_freqEdit, freqStyle);
+        ThemeManager::instance().applyStyleSheet(m_gainEdit, gainStyle);
+        ThemeManager::instance().applyStyleSheet(m_qEdit, qStyle);
     }
 
     int   m_bandIdx{0};
@@ -401,7 +401,7 @@ ClientEqParamRow::ClientEqParamRow(QWidget* parent) : QWidget(parent)
     // rule doesn't bleed dark fill over the canvas's band-plan strip
     // sitting just above this row.
     setAttribute(Qt::WA_StyledBackground, false);
-    setStyleSheet("background: transparent;");
+    ThemeManager::instance().applyStyleSheet(this, "background: transparent;");
     // Three stacked readings -- frequency, gain, Q -- and at 58 the middle one
     // sat hard against both neighbours with its descenders touching. 66 gives
     // each line its leading back.

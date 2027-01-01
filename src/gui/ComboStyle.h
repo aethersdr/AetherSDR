@@ -57,9 +57,9 @@ inline QString comboArrowRule()
 inline QString comboStyleTemplate(const QString& extraRules = QString())
 {
     return QStringLiteral(
-        "QComboBox { background: {{color.background.1}};"
+        "QComboBox { background: {{color.tile.key|color.background.1}};"
         " color: {{color.text.primary}};"
-        " border: 1px solid {{color.background.2}};"
+        " border: 1px solid {{color.tile.keyEdge|color.background.2}};"
         " padding: 2px 2px 2px 4px; border-radius: 2px; }"
         // Disabled combos must read as disabled — the base rule sets an explicit
         // colour, which otherwise overrides Qt's native disabled greying. This is

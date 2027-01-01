@@ -69,11 +69,11 @@ QString activeStateStyle(const QString& state, const QString& bg,
 QString neutralBtnStyle()
 {
     return QStringLiteral(
-        "QPushButton { background: {{color.background.2}}; border: 1px solid {{color.background.2}}; "
-        "border-radius: 3px; color: {{color.text.primary}}; font-size: 10px; font-weight: bold; }"
-        "QPushButton:hover { background: {{color.background.1}}; }"
-        "QPushButton:disabled { background: {{color.background.0}}; border: 1px solid {{color.border.subtle}}; "
-        "color: {{color.text.disabled}}; }");
+        "QPushButton { background: {{color.tile.key|color.background.2}}; border: 1px solid {{color.tile.keyEdge|color.background.2}}; "
+        "border-radius: 3px; color: {{color.tile.keyInk|color.text.primary}}; font-size: 10px; font-weight: bold; }"
+        "QPushButton:hover { background: {{color.tile.keyHover|color.background.1}}; }"
+        "QPushButton:disabled { background: {{color.tile.clear|color.background.0}}; border: 1px solid {{color.tile.line|color.border.subtle}}; "
+        "color: {{color.tile.off|color.text.disabled}}; }");
 }
 
 QString makeStateBtnStyle(std::initializer_list<QString> stateVariants)

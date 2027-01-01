@@ -1,6 +1,7 @@
 #include "ClientEqCurveWidget.h"
 #include "PanelTick.h"
 #include "core/ClientEq.h"
+#include "TileGlass.h"
 
 #include <QPainter>
 #include <QPaintEvent>
@@ -81,6 +82,11 @@ ClientEqCurveWidget::ClientEqCurveWidget(QWidget* parent)
     setMinimumHeight(80);
     setAttribute(Qt::WA_OpaquePaintEvent, false);
     m_perfSince.start();
+    connect(&ThemeManager::instance(), &ThemeManager::themeChanged, this, [this] {
+        m_backgroundCacheValid = false;
+        m_responseCacheValid = false;
+        update();
+    });
 }
 
 void ClientEqCurveWidget::setEq(ClientEq* eq)
@@ -424,11 +430,13 @@ float ClientEqCurveWidget::yToDb(float y) const
 void ClientEqCurveWidget::drawBackground(QPainter& p, const QRect& r) const
 {
     // Background/grid/filter guides/labels stay behind the live analyzer.
-    p.fillRect(r, QColor("#0a0a18"));
+    if (!tileglass::drawWell(p, this, r)) {
+        p.fillRect(r, QColor("#0a0a18"));
+    }
 
     // Minor grid — dB lines at ±6, ±12 dB.
     {
-        QPen pen(QColor("#1a2a38"));
+        QPen pen(tileglass::color(this, "line", QColor("#1a2a38")));
         pen.setWidth(1);
         p.setPen(pen);
         for (float db : { -12.0f, -6.0f, 0.0f, 6.0f, 12.0f }) {
@@ -439,7 +447,7 @@ void ClientEqCurveWidget::drawBackground(QPainter& p, const QRect& r) const
 
     // Main freq gridlines.
     {
-        QPen pen(QColor("#203040"));
+        QPen pen(tileglass::color(this, "line", QColor("#203040")));
         pen.setWidth(1);
         p.setPen(pen);
         for (float hz : kGridFreqs) {
@@ -450,7 +458,7 @@ void ClientEqCurveWidget::drawBackground(QPainter& p, const QRect& r) const
 
     // 0 dB reference line — slightly brighter.
     {
-        QPen pen(QColor("#304050"));
+        QPen pen(tileglass::color(this, "lineHi", QColor("#304050")));
         pen.setWidth(1);
         p.setPen(pen);
         const float y = dbToY(0.0f);
@@ -482,7 +490,7 @@ void ClientEqCurveWidget::drawBackground(QPainter& p, const QRect& r) const
         QFont f = p.font();
         f.setPointSizeF(7.0);
         p.setFont(f);
-        p.setPen(QColor("#506070"));
+        p.setPen(tileglass::color(this, "muted", QColor("#506070")));
         const int fh = p.fontMetrics().height();
         for (float hz : kGridFreqs) {
             const QString lbl = freqLabel(hz);
@@ -520,7 +528,7 @@ void ClientEqCurveWidget::drawResponse(QPainter& p, const QRect& r,
     }
 
     if (!key.eq || key.activeBandCount == 0) {
-        p.setPen(QColor("#405060"));
+        p.setPen(tileglass::color(this, "muted", QColor("#405060")));
         QFont f = p.font();
         f.setPointSizeF(8.0);
         p.setFont(f);
@@ -623,7 +631,8 @@ void ClientEqCurveWidget::drawResponse(QPainter& p, const QRect& r,
     // Summed curve — bolder stroke in slightly saturated cyan when enabled,
     // dimmed when bypassed.
     {
-        QColor c = eqOn ? QColor("#00b4d8") : QColor("#506070");
+        QColor c = eqOn ? tileglass::color(this, "accent", QColor("#00b4d8"))
+                        : tileglass::color(this, "muted", QColor("#506070"));
         QPen pen(c);
         pen.setWidthF(1.6);
         pen.setCapStyle(Qt::RoundCap);
@@ -635,7 +644,11 @@ void ClientEqCurveWidget::drawResponse(QPainter& p, const QRect& r,
             if (x == 0) path.moveTo(x, y);
             else        path.lineTo(x, y);
         }
-        p.drawPath(path);
+        if (eqOn && tileglass::active(this)) {
+            tileglass::drawLight(p, path, c, 1.6);
+        } else {
+            p.drawPath(path);
+        }
     }
 
     // Band handles — small filled circles at each band's (freq, gain).

@@ -2,6 +2,7 @@
 
 #include <QBrush>
 #include <QColor>
+#include <QFont>
 #include <QPolygonF>
 
 class QPainter;
@@ -17,6 +18,9 @@ struct Palette {
 };
 
 [[nodiscard]] Palette paletteFor(const QWidget* widget);
+
+// The widget's own font at a size and weight.
+[[nodiscard]] QFont sized(const QWidget* w, int px, QFont::Weight weight = QFont::Normal);
 
 [[nodiscard]] QColor withAlpha(QColor color, double alpha);
 // `share` of `color` over `ground`, opaque.

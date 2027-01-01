@@ -1690,7 +1690,8 @@ void WaveformWidget::updateOverlayImage(const WaveformScopeModel::WindowStats& s
         .arg(stats.empty ? 1 : 0)
         .arg(width())
         .arg(height())
-        .arg(dpr, 0, 'f', 3);
+        .arg(dpr, 0, 'f', 3)
+        + kLabelColor(this).name(QColor::HexArgb);
     const QString key = structural + QLatin1Char('|') + readout
         + QLatin1Char('|') + QString::number(stats.clipCount);
     if (key == m_overlayKey)
