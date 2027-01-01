@@ -30,6 +30,7 @@
 
 #include <functional>
 #include <optional>
+#include <utility>
 
 namespace AetherSDR {
 
@@ -51,8 +52,17 @@ inline QString canonIndicatorPath(const QString& name, const QString& colourKey,
                            colourKey, QSize(18, 18), 3, paint);
 }
 
+// The widget applyCanonSheet() is building a sheet for, whose theme scope the
+// painted images take when their rule names none. GUI thread only.
+inline const QWidget*& canonSheetWidget()
+{
+    static const QWidget* widget = nullptr;
+    return widget;
+}
+
 inline QColor canonColour(const QWidget* scope, const char* token)
 {
+    scope = scope ? scope : canonSheetWidget();
     return ThemeManager::instance().color(scope, QStringLiteral("color.canon.") + QLatin1String(token));
 }
 
@@ -188,7 +198,7 @@ inline QString canonItemCheckRules(const QString& view)
 // arrow could not be written, so the field keeps Qt's own.
 inline QString canonSpinArrowRules()
 {
-    const QColor color = ThemeManager::instance().color(QStringLiteral("color.canon.inkSoft"));
+    const QColor color = detail::canonColour(nullptr, "inkSoft");
     const QString key = color.name(QColor::HexRgb).remove(QLatin1Char('#'));
     auto arrow = [&](const QString& name, bool up) {
         return themedImagePath(QStringLiteral("spin-arrows"), name, key, QSize(8, 5), 1,
@@ -238,12 +248,14 @@ inline QString canonSpinArrowRules()
 // rebuild lands last.
 inline void applyCanonSheet(QWidget* widget, std::function<QString()> build)
 {
-    auto& tm = ThemeManager::instance();
-    tm.applyStyleSheet(widget, build());
-    QObject::connect(&tm, &ThemeManager::themeChanged, widget,
-                     [widget, build] {
-        ThemeManager::instance().applyStyleSheet(widget, build());
-    });
+    const auto apply = [widget, build = std::move(build)] {
+        detail::canonSheetWidget() = widget;
+        const QString sheet = build();
+        detail::canonSheetWidget() = nullptr;
+        ThemeManager::instance().applyStyleSheet(widget, sheet);
+    };
+    apply();
+    QObject::connect(&ThemeManager::instance(), &ThemeManager::themeChanged, widget, apply);
 }
 
 } // namespace AetherSDR

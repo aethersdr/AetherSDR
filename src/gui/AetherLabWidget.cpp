@@ -1,4 +1,6 @@
 #include "AetherLabWidget.h"
+#include "CanonScrollBarStyle.h"
+#include "GlassGround.h"
 #include "CanonIndicators.h"
 
 #include "core/ThemeManager.h"
@@ -206,6 +208,7 @@ QString engineering(double value, const QString& unit)
 AetherLabWidget::AetherLabWidget(AntennaAnalyzerModel* model, QWidget* parent)
     : CanonCanvas(parent), m_model(model)
 {
+    theme::setContainer(this, QStringLiteral("canon/aetherLab"));
     static const bool installed = [] { QAccessible::installFactory(labAccessibility); return true; }();
     Q_UNUSED(installed);
     setObjectName(QStringLiteral("aetherLabWorkspace"));
@@ -227,9 +230,19 @@ AetherLabWidget::AetherLabWidget(AntennaAnalyzerModel* model, QWidget* parent)
     m_scroll = scroll;
     m_content = content;
     scroll->viewport()->installEventFilter(this);
+    // On glass, the surface's ground shows through the scrolled page, over the
+    // main window's own background rule.
+    applyCanonSheet(bodyWidget(), [this] {
+        return GlassGround::active(this)
+            ? QStringLiteral("QWidget#canonBody, QScrollArea, QWidget#qt_scrollarea_viewport,"
+                             " QWidget#aetherLabIdentity, QWidget#aetherLabActions { background: transparent; }")
+                  + canonScrollBarRules()
+            : QString();
+    });
     m_heading = new QBoxLayout(QBoxLayout::LeftToRight);
     m_heading->setSpacing(12);
     auto* identity = new QWidget(content);
+    identity->setObjectName(QStringLiteral("aetherLabIdentity"));
     auto* identityRow = new QHBoxLayout(identity);
     identityRow->setContentsMargins(0, 0, 0, 0);
     identityRow->setSpacing(12);
@@ -243,6 +256,7 @@ AetherLabWidget::AetherLabWidget(AntennaAnalyzerModel* model, QWidget* parent)
     identityRow->addStretch();
     m_heading->addWidget(identity, 1);
     auto* actions = new QWidget(content);
+    actions->setObjectName(QStringLiteral("aetherLabActions"));
     auto* actionsRow = new QHBoxLayout(actions);
     actionsRow->setContentsMargins(0, 0, 0, 0);
     actionsRow->setSpacing(8);
@@ -472,6 +486,7 @@ AetherLabWidget::AetherLabWidget(AntennaAnalyzerModel* model, QWidget* parent)
         "QLabel[labPrimary=true] { color: {{color.canon.cyan}}; }"
         "QLabel#aetherLabIsolationWarning { color: {{color.toggle.warning.foreground.checked}}; background: {{color.toggle.warning.background.checked}}; border: 1px solid {{color.toggle.warning.border.checked}}; border-radius: 5px; padding: 6px 10px; }"
         "QPushButton, QComboBox, QDoubleSpinBox, QSpinBox { color: {{color.canon.ink}}; background: {{color.canon.control}}; border: 1px solid {{color.canon.lineHi}}; border-radius: 5px; padding: 6px 8px; }"
+        "QPushButton { background: {{color.canon.key|color.canon.control}}; color: {{color.canon.keyInk|color.canon.ink}}; }"
         "QPushButton:hover, QPushButton:focus, QComboBox:focus, QDoubleSpinBox:focus, QSpinBox:focus { border-color: {{color.canon.cyan}}; }"
         "QPushButton:disabled { color: {{color.button.foreground.disabled}}; background: {{color.button.background.disabled}}; border-color: {{color.button.border.disabled}}; }"
         "QPushButton#aetherLabSweep:enabled { color: {{color.canon.cyan}}; border-color: {{color.canon.cyan}}; }") + canonIndicatorRules(); });

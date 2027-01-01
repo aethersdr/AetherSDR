@@ -127,8 +127,8 @@ QMenu::item {
     padding: 4px 18px;
 }
 QMenu::item:selected {
-    color: {{color.canon.onAccent}};
-    background: {{color.canon.cyan}};
+    color: {{color.canon.keyOnInk|color.canon.onAccent}};
+    background: {{color.canon.tabOn|color.canon.cyan}};
 }
 QMenu::item:disabled {
     color: {{color.control.unavailable}};
@@ -153,14 +153,14 @@ QString midiMappingSheet()
 // button (CanonDestructiveStyle.h).
 // {{token}} templates: apply via ThemeManager::applyStyleSheet.
 static const QString kBtnGlyphStyle =
-    "QPushButton { background: {{color.canon.control}}; color: {{color.canon.cyan}}; "
+    "QPushButton { background: {{color.canon.key|color.canon.control}}; color: {{color.canon.keyInk|color.canon.cyan}}; "
     "border: 1px solid {{color.canon.lineHi}}; padding: 0; border-radius: 4px; }"
-    "QPushButton:hover { background: {{color.canon.nested}}; color: {{color.canon.aqua}}; }";
+    "QPushButton:hover { background: {{color.canon.key|color.canon.nested}}; color: {{color.canon.aqua}}; }";
 static const QString kBtnGlyphDestructiveStyle =
-    QStringLiteral("QPushButton { background: {{color.canon.control}}; "
+    QStringLiteral("QPushButton { background: {{color.canon.key|color.canon.control}}; "
     "border: 1px solid {{color.canon.lineHi}}; padding: 0; border-radius: 4px; font-weight: bold; }"
-    "QPushButton:hover { background: {{color.canon.nested}}; }")
-    + canonDestructiveButtonRules();
+    "QPushButton:hover { background: {{color.canon.key|color.canon.nested}}; }")
+    + canonDestructiveButtonRules(QStringLiteral("color.canon.lineHi"));
 
 MidiMappingDialog::MidiMappingDialog(MidiControlManager* manager, QWidget* parent)
     : CanonWindow(QStringLiteral("MIDI Controller Mapping"), parent, Kind::Workspace),

@@ -386,15 +386,15 @@ QGroupBox::title {
     color: {{color.canon.cyan}};
 }
 QPushButton {
-    color: {{color.canon.cyan}};
-    background: {{color.canon.control}};
+    color: {{color.canon.keyInk|color.canon.cyan}};
+    background: {{color.canon.key|color.canon.control}};
     border: 1px solid {{color.canon.lineHi}};
     border-radius: 4px;
     padding: 3px 6px;
     font-weight: 600;
 }
 QPushButton:hover {
-    background: {{color.canon.nested}};
+    background: {{color.canon.key|color.canon.nested}};
     color: {{color.canon.aqua}};
 }
 QPushButton:focus {
@@ -412,7 +412,7 @@ QPushButton:disabled {
 }
 QPushButton[spotHubPrimary="true"] {
     color: {{color.canon.onAccent}};
-    background: {{color.canon.cyan}};
+    background: {{color.canon.keyLit|color.canon.cyan}};
     border-color: {{color.canon.cyan}};
 }
 QPushButton[spotHubPrimary="true"]:hover {

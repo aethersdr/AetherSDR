@@ -1,5 +1,7 @@
 #include "CopyAssistSettingsDialog.h"
 
+#include "CanonIndicators.h"
+#include "GlassGround.h"
 #include "core/ThemeManager.h"
 
 #include <QCheckBox>
@@ -29,10 +31,11 @@ CopyAssistSettingsDialog::CopyAssistSettingsDialog(QWidget* parent)
     // A text colour inherited from the main window's sheet holds in every
     // state, so a disabled control would keep full ink. Grey it explicitly,
     // as Radio Setup does (the None model greys Label speakers and its row).
-    ThemeManager::instance().applyStyleSheet(
-        bodyWidget(),
-        QStringLiteral("QLabel:disabled, QCheckBox:disabled, QLineEdit:disabled,"
-                       " QPushButton:disabled { color: {{color.control.unavailable}}; }"));
+    applyCanonSheet(bodyWidget(), [this] {
+        return GlassGround::bodyRules(bodyWidget())
+            + QStringLiteral("QLabel:disabled, QCheckBox:disabled, QLineEdit:disabled,"
+                       " QPushButton:disabled { color: {{color.control.unavailable}}; }");
+    });
     auto* form = new QFormLayout;
     form->setLabelAlignment(Qt::AlignRight);
 

@@ -213,7 +213,6 @@ struct PeripheralDeviceUi {
     QPushButton* clearButton{nullptr};
     QComboBox* modelCombo{nullptr};
     QCheckBox* autoConnectCheck{nullptr};
-    QLabel* editHint{nullptr};
     QHash<QWidget*, QPair<QString, QString>> fieldHelp;
 
     PeripheralDeviceStatus state;
@@ -556,7 +555,7 @@ void addFormRow(DetailPage& detail, const QString& caption, QWidget* field)
 }
 
 // The automatic-connection toggle, the Connect button row and the stretch.
-// `extraButtons` follow the edit hint.
+// `extraButtons` follow the Connect button.
 void finishDetailPage(DetailPage& detail, PeripheralDeviceUi& ui,
                       const QList<QWidget*>& extraButtons)
 {
@@ -599,14 +598,8 @@ void finishDetailPage(DetailPage& detail, PeripheralDeviceUi& ui,
         ui.autoConnectCheck = autoConnect;
     }
 
-    ui.editHint = new QLabel(detail.page);
-    ui.editHint->setObjectName(QStringLiteral("peripheralEditHint_%1").arg(ui.id));
-    ui.editHint->setWordWrap(true);
-    setTone(ui.editHint, Tone::Hint);
-
     auto* buttonRow = new QHBoxLayout;
     buttonRow->addWidget(ui.connectButton);
-    buttonRow->addWidget(ui.editHint, 1, Qt::AlignVCenter);
     for (QWidget* button : extraButtons) {
         buttonRow->addWidget(button);
     }
@@ -2612,6 +2605,25 @@ void RadioSetupDialog::buildKpa1500Device(PeripheralDeviceUi& ui, QWidget* stack
 
 namespace {
 
+// Takes the size of the device on show. A plain QStackedWidget asks for room for
+// its largest page, which ran the page off the bottom and side of the window.
+class DeviceDetailStack final : public QStackedWidget {
+public:
+    explicit DeviceDetailStack(QWidget* parent) : QStackedWidget(parent)
+    {
+        connect(this, &QStackedWidget::currentChanged, this, [this] { updateGeometry(); });
+    }
+    QSize sizeHint() const override { return currentWidget() ? currentWidget()->sizeHint() : QSize(); }
+    QSize minimumSizeHint() const override
+    {
+        return currentWidget() ? currentWidget()->minimumSizeHint() : QSize();
+    }
+    int heightForWidth(int width) const override
+    {
+        return currentWidget() ? currentWidget()->heightForWidth(width) : -1;
+    }
+};
+
 // Calls `refresh` whenever the page is shown.
 class ShowNotifier final : public QObject {
 public:
@@ -2679,7 +2691,7 @@ QWidget* RadioSetupDialog::buildPeripheralsTab()
     columns->setContentsMargins(0, 0, 0, 0);
     columns->setSpacing(12);
 
-    auto* detailStack = new QStackedWidget(content);
+    auto* detailStack = new DeviceDetailStack(content);
     detailStack->setObjectName(QStringLiteral("peripheralDetailStack"));
     auto* emptyPage = new QWidget(detailStack);
     auto* emptyLayout = new QVBoxLayout(emptyPage);
@@ -3357,8 +3369,15 @@ QWidget* RadioSetupDialog::buildPeripheralsTab()
     });
     listLayout->addWidget(helpButton);
     columns->addWidget(listGroup, 1);
-    columns->addWidget(detailStack, 2);
-    vbox->insertWidget(0, content);
+    // A long device page scrolls by itself, so the list and its Add and Remove
+    // buttons stay in the window.
+    auto* detailScroll = new QScrollArea(content);
+    detailScroll->setObjectName(QStringLiteral("peripheralDetailScroll"));
+    detailScroll->setWidgetResizable(true);
+    detailScroll->setFrameShape(QFrame::NoFrame);
+    detailScroll->setWidget(detailStack);
+    columns->addWidget(detailScroll, 2);
+    vbox->addWidget(content, 1);
 
     // A saved code is concealed again whenever another page is selected.
     connect(detailStack, &QStackedWidget::currentChanged, detailStack, [detailStack]() {
@@ -3899,10 +3918,6 @@ QWidget* RadioSetupDialog::buildPeripheralsTab()
             updateFieldAvailability(ui, ui.portStack, locked, reason);
             updateFieldAvailability(ui, ui.modeCombo, locked, reason);
             updateFieldAvailability(ui, ui.baudCombo, locked, reason);
-            if (ui.editHint) {
-                ui.editHint->setText(reason);
-                ui.editHint->setVisible(locked);
-            }
             if (ui.radioUsbUnavailableReason && ui.modeCombo) {
                 // Radio USB stays listed but dimmed, with the reason, on a radio
                 // that offers no cable for it.
@@ -4205,7 +4220,6 @@ QWidget* RadioSetupDialog::buildPeripheralsTab()
     }
     refresh();
 
-    vbox->addStretch();
     return page;
 }
 
