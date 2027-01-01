@@ -213,7 +213,6 @@ struct PeripheralDeviceUi {
     QPushButton* clearButton{nullptr};
     QComboBox* modelCombo{nullptr};
     QCheckBox* autoConnectCheck{nullptr};
-    QLabel* editHint{nullptr};
     QHash<QWidget*, QPair<QString, QString>> fieldHelp;
 
     PeripheralDeviceStatus state;
@@ -556,7 +555,7 @@ void addFormRow(DetailPage& detail, const QString& caption, QWidget* field)
 }
 
 // The automatic-connection toggle, the Connect button row and the stretch.
-// `extraButtons` follow the edit hint.
+// `extraButtons` follow the Connect button.
 void finishDetailPage(DetailPage& detail, PeripheralDeviceUi& ui,
                       const QList<QWidget*>& extraButtons)
 {
@@ -599,14 +598,8 @@ void finishDetailPage(DetailPage& detail, PeripheralDeviceUi& ui,
         ui.autoConnectCheck = autoConnect;
     }
 
-    ui.editHint = new QLabel(detail.page);
-    ui.editHint->setObjectName(QStringLiteral("peripheralEditHint_%1").arg(ui.id));
-    ui.editHint->setWordWrap(true);
-    setTone(ui.editHint, Tone::Hint);
-
     auto* buttonRow = new QHBoxLayout;
     buttonRow->addWidget(ui.connectButton);
-    buttonRow->addWidget(ui.editHint, 1, Qt::AlignVCenter);
     for (QWidget* button : extraButtons) {
         buttonRow->addWidget(button);
     }
@@ -3925,10 +3918,6 @@ QWidget* RadioSetupDialog::buildPeripheralsTab()
             updateFieldAvailability(ui, ui.portStack, locked, reason);
             updateFieldAvailability(ui, ui.modeCombo, locked, reason);
             updateFieldAvailability(ui, ui.baudCombo, locked, reason);
-            if (ui.editHint) {
-                ui.editHint->setText(reason);
-                ui.editHint->setVisible(locked);
-            }
             if (ui.radioUsbUnavailableReason && ui.modeCombo) {
                 // Radio USB stays listed but dimmed, with the reason, on a radio
                 // that offers no cable for it.
