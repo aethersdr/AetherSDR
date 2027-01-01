@@ -94,15 +94,21 @@ int main(int argc, char** argv)
     auto reportFrame = [&](const Ax25DecodedFrame& f) {
         ++decoded;
         const quint8 m = f.control & ~quint8(0x10); // strip P/F
-        const char* kind = f.isUiFrame ? "UI"
+        // Classified from the control byte: isUiFrame is narrower (0x03 with
+        // PID 0xF0), because the decoder's repair check depends on it.
+        const char* kind = ((f.control & 0x01) == 0) ? "I"
+            : ((f.control & 0x03) == 0x01) ? "S"
+            : (m == 0x03) ? "UI"
             : (m == 0x2F) ? "SABM"
+            : (m == 0x6F) ? "SABME"
             : (m == 0x43) ? "DISC"
             : (m == 0x0F) ? "DM"
             : (m == 0x63) ? "UA"
             : (m == 0x87) ? "FRMR"
-            : ((f.control & 0x01) == 0) ? "I"
-            : "S";
-        std::printf("  FRAME #%d %-4s %s > %s%s  ctrl=0x%02X pid=0x%02X fcsOk=%d len=%d\n",
+            : (m == 0xAF) ? "XID"
+            : (m == 0xE3) ? "TEST"
+            : "?";
+        std::printf("  FRAME #%d %-5s %s > %s%s  ctrl=0x%02X pid=0x%02X fcsOk=%d len=%d\n",
                     decoded, kind,
                     f.source.toLocal8Bit().constData(),
                     f.destination.toLocal8Bit().constData(),
