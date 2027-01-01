@@ -123,6 +123,7 @@ struct Station {
     {
         auto owned = std::make_unique<QuietRadio>();
         backend = owned.get();
+        backend->caps.clientAgc = RadioCapabilities::ClientAgc{};
         radio.setBackendForTest(std::move(owned), QStringLiteral("quiet"));
         RadioModelSliceLifecycleTestAccess::identify(radio, QStringLiteral("AGC-%1").arg(++s_radios));
         backend->report(0, 7.2, QStringLiteral("slow"));

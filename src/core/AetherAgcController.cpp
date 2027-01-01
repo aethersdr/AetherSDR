@@ -20,7 +20,7 @@ namespace {
 
 const QString kFeature = QStringLiteral("AetherAgc");
 constexpr int kSchema = 1;
-const QString kMarks = QStringLiteral("radioAgcBefore");  // band -> speed
+const QString kMarks = QStringLiteral("radioAgcBefore");  // band -> speed, slice, antenna
 const QString kThresholds = QStringLiteral("thresholds"); // place -> dBFS
 const QString kOff = QStringLiteral("off");
 
@@ -41,7 +41,8 @@ WcpAgc::Speed speedOf(const QString& speed)
 constexpr double kReferenceVolume = 50.0;
 double volumeDb(const RadioModel& radio, float volume)
 {
-    return 20.0 * radio.backendCapabilities().sliceVolumeExponent
+    const auto clientAgc = radio.backendCapabilities().clientAgc;
+    return 20.0 * (clientAgc ? clientAgc->sliceVolumeExponent : 1.0)
         * std::log10(std::clamp(static_cast<double>(volume), 1.0, 100.0) / kReferenceVolume);
 }
 
@@ -63,7 +64,7 @@ AetherAgcController::AetherAgcController(AudioEngine* audio, RadioModel* radio, 
         m_speed = speed;
     }
     m_auto = o["auto"].toBool(false);
-    m_thresholdDb = std::clamp(o["thresholdDb"].toDouble(m_thresholdDb), -120.0, -1.0);
+    m_thresholdDb = std::clamp(o["thresholdDb"].toDouble(m_thresholdDb), AetherAgcStage::kLowestDb, AetherAgcStage::kHighestDb);
 
     connect(&m_handoff, &AetherAgcHandoff::engineWanted, this, [this](bool on) {
         if (m_audio) {
@@ -75,9 +76,9 @@ AetherAgcController::AetherAgcController(AudioEngine* audio, RadioModel* radio, 
     });
     connect(&m_handoff, &AetherAgcHandoff::radioTookOver, this, [this] {
         // The radio's AGC is on again: nothing is left to put back.
-        setMark(m_markedBand, {});
+        clearMark(m_markedBand);
     });
-    connect(&m_handoff, &AetherAgcHandoff::gaveBack, this, [this] { setMark(m_markedBand, {}); });
+    connect(&m_handoff, &AetherAgcHandoff::gaveBack, this, [this] { clearMark(m_markedBand); });
     if (radio) {
         // While the radio can still be told.
         connect(radio, &RadioModel::aboutToDisconnect, this, [this] {
@@ -125,7 +126,7 @@ AetherAgcHandoff::Conditions AetherAgcController::conditionsFor(const SliceModel
                                               QStringLiteral("True")).toString()
         == QLatin1String("True");
     c.float32Audio = m_radio->speakerAudioIsFloat32();
-    c.radioAgcCanBeOff = caps.agcModes.contains(kOff)
+    c.radioAgcCanBeOff = caps.clientAgc && caps.agcModes.contains(kOff)
         && (!caps.receiveDspControl || caps.receiveDspControl->supports(
                 ReceiveDspControl::Feature::Agc, slice->mode()));
     c.otherReceiver = slice->externalReceiveReplacementActive();
@@ -174,7 +175,7 @@ void AetherAgcController::look()
     if (m_handoff.isActive()) {
         followPlace();
         followVolume();
-    } else if (m_resumeTicks > 0 && (--m_resumeTicks, takeOver())) {
+    } else if (m_resumeTicks > 0 && (--m_resumeTicks, resume())) {
         // on again
     } else {
         putBackMarked();
@@ -217,6 +218,14 @@ void AetherAgcController::setOn(bool on)
     emit changed();
 }
 
+bool AetherAgcController::resume()
+{
+    // The radio gives the slice it makes anew the same number. Another one the
+    // operator has to choose.
+    const SliceModel* slice = active();
+    return slice && slice->sliceId() == m_sliceId && takeOver();
+}
+
 bool AetherAgcController::takeOver()
 {
     SliceModel* slice = active();
@@ -230,12 +239,13 @@ bool AetherAgcController::takeOver()
     const QString band = BandSettings::bandForFrequency(slice->frequency());
     const QString mode = slice->agcMode();
     // Off because of us, on an earlier visit: the speed before that counts.
-    const QString marked = m_doc[kMarks].toObject()[band].toString();
-    const QString before = mode == kOff && isSpeed(marked) ? marked : mode;
+    const QString marked = markedSpeed(*slice);
+    const QString before = mode == kOff && !marked.isEmpty() ? marked : mode;
     m_place = placeKey(*slice);
     m_markedBand = band;
+    m_sliceId = slice->sliceId();
     if (isSpeed(before)) {
-        setMark(band, before);  // first: a crash may follow
+        mark(*slice, before);  // first: a crash may follow
     }
     if (m_audio) {
         m_audio->setAetherAgcVolumeDb(volumeDb(*m_radio, slice->audioGain()));
@@ -280,7 +290,11 @@ void AetherAgcController::followPlace()
     if (place == m_place) {
         // A bookmark may have brought another speed to go back to.
         const QString before = m_handoff.speedBefore();
-        setMark(m_markedBand, isSpeed(before) ? before : QString());
+        if (isSpeed(before)) {
+            mark(slice, before);
+        } else {
+            clearMark(m_markedBand);
+        }
         return;
     }
     rememberThreshold();
@@ -288,7 +302,7 @@ void AetherAgcController::followPlace()
     // The band it left may come back with its AGC off, so that note stays.
     m_markedBand = BandSettings::bandForFrequency(slice.frequency());
     if (isSpeed(m_handoff.speedBefore())) {
-        setMark(m_markedBand, m_handoff.speedBefore());
+        mark(slice, m_handoff.speedBefore());
     }
     startAuto();
     emit changed();
@@ -296,8 +310,7 @@ void AetherAgcController::followPlace()
 
 void AetherAgcController::putBackMarked()
 {
-    const QJsonObject marks = m_doc[kMarks].toObject();
-    if (marks.isEmpty()) {
+    if (m_doc[kMarks].toObject().isEmpty()) {
         return;
     }
     for (SliceModel* slice : m_radio->slices()) {
@@ -305,11 +318,11 @@ void AetherAgcController::putBackMarked()
             continue;
         }
         const QString band = BandSettings::bandForFrequency(slice->frequency());
-        const QString mode = marks[band].toString();
-        if (!isSpeed(mode)) {
+        const QString mode = markedSpeed(*slice);
+        if (mode.isEmpty()) {
             continue;
         }
-        setMark(band, {});  // once, whatever it finds
+        clearMark(band);  // once, whatever it finds
         // Already off on the band it comes from: that was the operator.
         const Seen was = m_seen.value(slice);
         const bool broughtAlong = was.slice == slice && was.band != band && was.off;
@@ -367,7 +380,7 @@ void AetherAgcController::setThresholdDb(double dbfs)
     }
     rememberThreshold();
     m_auto = false;
-    m_thresholdDb = std::clamp(dbfs, -120.0, -1.0);
+    m_thresholdDb = std::clamp(dbfs, AetherAgcStage::kLowestDb, AetherAgcStage::kHighestDb);
     if (m_audio) {
         m_audio->setAetherAgcThresholdDb(m_thresholdDb);
     }
@@ -382,7 +395,7 @@ void AetherAgcController::startAuto()
     }
     const QJsonValue last = m_doc[kThresholds].toObject()[m_place];
     m_audio->setAetherAgcAuto(true, last.isDouble()
-        ? std::optional<double>(std::clamp(last.toDouble(), -120.0, -1.0)) : std::nullopt);
+        ? std::optional<double>(std::clamp(last.toDouble(), AetherAgcStage::kLowestDb, AetherAgcStage::kHighestDb)) : std::nullopt);
 }
 
 void AetherAgcController::rememberThreshold()
@@ -398,19 +411,37 @@ void AetherAgcController::rememberThreshold()
     }
 }
 
-void AetherAgcController::setMark(const QString& band, const QString& mode)
+void AetherAgcController::mark(const SliceModel& slice, const QString& speed)
 {
+    const QString band = BandSettings::bandForFrequency(slice.frequency());
+    const QJsonObject note{{"speed", speed}, {"slice", slice.sliceId()}, {"antenna", slice.rxAntenna()}};
     QJsonObject marks = m_doc[kMarks].toObject();
-    if (band.isEmpty() || marks[band].toString() == mode) {
+    if (marks[band].toObject() == note) {
         return;
     }
-    if (mode.isEmpty()) {
-        marks.remove(band);
-    } else {
-        marks[band] = mode;
-    }
+    marks[band] = note;
     m_doc[kMarks] = marks;
     saveRadio();
+}
+
+void AetherAgcController::clearMark(const QString& band)
+{
+    QJsonObject marks = m_doc[kMarks].toObject();
+    if (!marks.contains(band)) {
+        return;
+    }
+    marks.remove(band);
+    m_doc[kMarks] = marks;
+    saveRadio();
+}
+
+QString AetherAgcController::markedSpeed(const SliceModel& slice) const
+{
+    const QJsonObject note = m_doc[kMarks].toObject()
+        [BandSettings::bandForFrequency(slice.frequency())].toObject();
+    const QString speed = note["speed"].toString();
+    return isSpeed(speed) && note["slice"].toInt(-1) == slice.sliceId()
+        && note["antenna"].toString() == slice.rxAntenna() ? speed : QString();
 }
 
 void AetherAgcController::loadRadio()

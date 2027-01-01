@@ -32,9 +32,19 @@ AetherAgcStage::Place AetherAgcStage::place(NrMethod method) const
     return m_places[static_cast<std::size_t>(method)].value_or(defaultPlace(method));
 }
 
-void AetherAgcStage::setEnabled(bool on)
+void AetherAgcStage::makeAgc(int sampleRate)
+{
+    m_rate = sampleRate;
+    m_agc = std::make_unique<WcpAgc>(sampleRate, m_speed);
+    applyLevels();
+}
+
+void AetherAgcStage::setEnabled(bool on, int sampleRate)
 {
     if (on && !m_enabled) {
+        if (sampleRate > 0 && (!m_agc || sampleRate != m_rate)) {
+            makeAgc(sampleRate);
+        }
         m_lastMethod.reset();  // whatever it heard last is old
         if (m_agc) {
             m_agc->reset();
@@ -84,7 +94,7 @@ void AetherAgcStage::setThresholdDb(double dbfs)
         return;
     }
     m_auto = false;
-    m_thresholdDb = std::clamp(dbfs, -120.0, -1.0);
+    m_thresholdDb = std::clamp(dbfs, kLowestDb, kHighestDb);
     applyLevels();
 }
 
@@ -107,9 +117,7 @@ bool AetherAgcStage::process(Place here, NrMethod method, float* stereo, int fra
         return false;
     }
     if (!m_agc || sampleRate != m_rate) {
-        m_rate = sampleRate;
-        m_agc = std::make_unique<WcpAgc>(sampleRate, m_speed);
-        applyLevels();
+        makeAgc(sampleRate);
     }
     if (!m_agc->isValid()) {
         return false;
@@ -126,7 +134,7 @@ bool AetherAgcStage::process(Place here, NrMethod method, float* stereo, int fra
     if (m_auto) {
         m_autoThreshold.feed(stereo, frames, sampleRate);
         if (const auto threshold = m_autoThreshold.thresholdDb()) {
-            m_thresholdDb = std::clamp(*threshold - m_volumeDb, -120.0, -1.0);
+            m_thresholdDb = std::clamp(*threshold - m_volumeDb, kLowestDb, kHighestDb);
             applyLevels();
         }
     }

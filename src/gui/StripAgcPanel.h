@@ -95,7 +95,8 @@ private:
     QPointer<AetherAgcController> m_controller;
     QPushButton* m_useRadio{nullptr};
     QPushButton* m_useAether{nullptr};
-    std::vector<QPushButton*> m_speeds;
+    std::vector<QPushButton*> m_speeds;        // the radio's
+    std::vector<QPushButton*> m_aetherSpeeds;  // AetherAGC's
     QPushButton* m_auto{nullptr};
     QPushButton* m_find{nullptr};
     QStackedWidget* m_pictures{nullptr};

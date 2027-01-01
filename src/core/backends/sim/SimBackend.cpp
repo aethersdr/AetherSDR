@@ -244,6 +244,7 @@ RadioCapabilities SimBackend::capabilities() const
     caps.hasSelectableMicInputs = false;
     caps.hasDownwardExpander = false;
     caps.hasAgcThreshold = true;
+    caps.clientAgc = RadioCapabilities::ClientAgc{};  // it stands in for a FLEX
     // The demo shows Flex's SQL line and Auto SQL, as it always has.
     caps.squelchLevelScale = legacyDbmSquelchScale();
 

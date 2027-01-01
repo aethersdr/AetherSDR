@@ -192,7 +192,7 @@ ClientCompKnob* knobNamed(const QWidget& page, const QString& name)
 class QuietRadio final : public IRadioBackend {
 public:
     RadioCapabilities caps;
-    QuietRadio() { caps.hasAgcThreshold = true; }
+    QuietRadio() { caps.hasAgcThreshold = true; caps.clientAgc = RadioCapabilities::ClientAgc{}; }
     RadioCapabilities capabilities() const override { return caps; }
     void connectRadio(const RadioConnectRequest&) override {}
     void disconnectRadio() override {}
@@ -828,7 +828,7 @@ void RxShowcaseUiTest::aetherAgcTakesThePage()
     QVERIFY(!agc.named<QPushButton>("aetherAgcSpeed_off")->isVisible());
     QVERIFY(agc.named<QWidget>("aetherAgcLevelPicture")->isVisible());
 
-    agc.named<QPushButton>("aetherAgcSpeed_fast")->click();
+    agc.named<QPushButton>("aetherAgcOwnSpeed_fast")->click();
     QCOMPARE(agc.controller.speed(), QStringLiteral("fast"));
     QCOMPARE(agc.slice()->agcMode(), QStringLiteral("off"));  // not the radio's
 

@@ -301,7 +301,7 @@ private:
     // declared above.
     QMap<quint32, AudioPlcState> m_audioPlc;
     std::atomic<bool> m_plcEnabled{true};
-    std::atomic<bool> m_speakerFloat32{true};
+    std::atomic<bool> m_speakerFloat32{false};  // until the first packet says so
 
     // VITA-49 receive-buffer (SO_RCVBUF) request + last kernel-granted size.
     // m_desiredRcvBufBytes is seeded at init and each bind, then updated by

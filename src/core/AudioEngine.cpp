@@ -6309,7 +6309,7 @@ NrMethod AudioEngine::activeNrMethod() const
 void AudioEngine::setAetherAgcEnabled(bool on)
 {
     std::lock_guard<std::recursive_mutex> lock(m_dspMutex);
-    m_aetherAgc.setEnabled(on);
+    m_aetherAgc.setEnabled(on, m_rxProducerRate.load());
 }
 
 bool AudioEngine::aetherAgcEnabled() const

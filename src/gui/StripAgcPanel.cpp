@@ -34,8 +34,8 @@ constexpr int kTickMs = 250;
 constexpr float kLargestSpreadDb = 6.0f;
 
 // AetherAGC's threshold, as far as the knob goes.
-constexpr float kLowestDb = -120.0f;
-constexpr float kHighestDb = -10.0f;
+constexpr float kLowestDb = static_cast<float>(AetherAgcStage::kLowestDb);
+constexpr float kHighestDb = static_cast<float>(AetherAgcStage::kHighestDb);
 
 struct Speed {
     const char* mode;
@@ -77,24 +77,41 @@ StripAgcPanel::StripAgcPanel(AudioEngine* audio, QWidget* parent)
     m_useRadio->setAccessibleName(tr("Use the radio's AGC"));
     m_useAether->setAccessibleName(tr("Use AetherAGC"));
     toolbar->addSpacing(8);
-    for (const Speed& speed : kSpeeds) {
+    // Each AGC has its own keys, and only those of the one at work are shown.
+    const auto addSpeed = [this, toolbar](const Speed& speed, bool aether) {
         const QString mode = QString::fromLatin1(speed.mode);
         auto* button = new QPushButton(tr(speed.text));
-        button->setObjectName(QStringLiteral("aetherAgcSpeed_") + mode);
+        button->setObjectName((aether ? QStringLiteral("aetherAgcOwnSpeed_")
+                                      : QStringLiteral("aetherAgcSpeed_")) + mode);
+        button->setAccessibleName((aether ? tr("AetherAGC %1") : tr("Radio AGC %1"))
+                                      .arg(button->text()));
         button->setProperty("agcMode", mode);
         button->setCheckable(true);
+        if (aether) {
+            button->hide();
+        }
         stagelight::styleToggle(button);
-        connect(button, &QPushButton::clicked, this, [this, mode] {
-            if (showsAetherAgc()) {
-                m_controller->setSpeed(mode);
+        connect(button, &QPushButton::clicked, this, [this, mode, aether] {
+            if (aether) {
+                if (m_controller) {
+                    m_controller->setSpeed(mode);
+                }
             } else if (m_slice) {
                 stopSweep(tr("You changed the AGC speed."));
                 m_slice->setAgcMode(mode);
             }
             refresh();  // the slice decides what is lit, not the click
         });
-        m_speeds.push_back(button);
+        (aether ? m_aetherSpeeds : m_speeds).push_back(button);
         toolbar->addWidget(button);
+    };
+    for (const Speed& speed : kSpeeds) {
+        addSpeed(speed, false);
+    }
+    for (const Speed& speed : kSpeeds) {
+        if (qstrcmp(speed.mode, "off") != 0) {  // off is the radio's
+            addSpeed(speed, true);
+        }
     }
     toolbar->addStretch(1);
     m_find = new QPushButton;
@@ -431,7 +448,8 @@ void StripAgcPanel::thresholdMoved(int value)
     // The sweep's own steps come back here, on some radios a step or two late.
     const int step = m_calibrator.sweepValue();
     const bool ours = value == step
-        || (value > step && value % AgcTCalibrator::kSweepStep == 0);
+        || (value > step && value - step <= 2 * AgcTCalibrator::kSweepStep
+            && value % AgcTCalibrator::kSweepStep == 0);
     if (isSweeping() && !ours) {
         // Moved from elsewhere. That value stands, not the one before the sweep.
         stopSweep(tr("AGC-T was moved."));
@@ -507,10 +525,11 @@ void StripAgcPanel::refresh()
     m_aetherThreshold->setVisible(aether);
     m_pictures->setCurrentWidget(aether ? static_cast<QWidget*>(m_levels) : m_view);
     m_levels->setRunning(aether);
-    m_speeds.front()->setVisible(!aether);  // off is the radio's
     for (QPushButton* button : m_speeds) {
-        button->setAccessibleName((aether ? tr("AetherAGC %1") : tr("Radio AGC %1"))
-                                      .arg(button->text()));
+        button->setVisible(!aether);
+    }
+    for (QPushButton* button : m_aetherSpeeds) {
+        button->setVisible(aether);
     }
     if (aether) {
         refreshAetherAgc();
@@ -572,8 +591,7 @@ void StripAgcPanel::refresh()
 void StripAgcPanel::refreshAetherAgc()
 {
     const QString hint = tr("How fast AetherAGC turns the volume up again.");
-    for (QPushButton* button : m_speeds) {
-        button->setEnabled(true);
+    for (QPushButton* button : m_aetherSpeeds) {
         button->setChecked(button->property("agcMode").toString() == m_controller->speed());
         button->setToolTip(hint);
         button->setAccessibleDescription(hint);

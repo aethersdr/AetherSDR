@@ -1043,7 +1043,7 @@ RadioCapabilities FlexBackend::capabilities() const
     caps.hasAgcThreshold = true;
     // audio_level, measured on a FLEX-8600 with firmware 4.3.19: 60 * log10 of
     // the setting from 2 to 100, within 0.6 dB.
-    caps.sliceVolumeExponent = 3.0;
+    caps.clientAgc = RadioCapabilities::ClientAgc{3.0};
     const QString firmware = m_firmwareVersionProvider ? m_firmwareVersionProvider() : QString();
     qsizetype versionEnd = 0;
     const QVersionNumber firmwareVersion = QVersionNumber::fromString(firmware, &versionEnd);

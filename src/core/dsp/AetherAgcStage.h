@@ -40,6 +40,9 @@ public:
     // As loud as a FLEX-8600's own AGC: band noise far over the threshold leaves
     // both at -31.5 dBFS rms at Med (measured on 40 m, slice volume 50).
     static constexpr double kOutputDb = -18.0;
+    // The threshold, set by hand or by Auto AGC.
+    static constexpr double kLowestDb = -120.0;
+    static constexpr double kHighestDb = -10.0;
 
     // NR2 wants the level the band really has; it runs ahead of the AGC, as the
     // ruling on #5704 says. NNR wants a steady level and runs behind it. The
@@ -49,7 +52,9 @@ public:
     void setPlace(NrMethod method, std::optional<Place> place);
     [[nodiscard]] Place place(NrMethod method) const;
 
-    void setEnabled(bool on);
+    // `sampleRate`: of the audio to come, so that the audio thread needn't make
+    // the AGC; 0 if that isn't known yet.
+    void setEnabled(bool on, int sampleRate = 0);
     [[nodiscard]] bool isEnabled() const { return m_enabled; }
     void setSpeed(const WcpAgc::Speed& speed);
     void setOutputDb(double dbfs);
@@ -78,6 +83,7 @@ public:
 private:
     void publish(float inPeak, float outPeak, int frames);
     void applyLevels();
+    void makeAgc(int sampleRate);
 
     static constexpr std::size_t kMethods = static_cast<std::size_t>(NrMethod::Nnr) + 1;
 

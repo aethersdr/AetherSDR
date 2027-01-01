@@ -17,7 +17,7 @@ QString AetherAgcHandoff::reasonAgainst(const Conditions& c)
         return tr("This slice plays another receiver.");
     }
     if (!c.radioAgcCanBeOff) {
-        return tr("This radio's AGC cannot be switched off.");
+        return tr("AetherAGC is not available with this radio.");
     }
     if (!c.pcAudio) {
         return tr("Turn on PC Audio first: AetherAGC works on it.");
