@@ -159,6 +159,7 @@ bool History::add(const ReportKey &key, const ReportValue &value, long long now)
         return false;
     auto [it, added] = reports_.try_emplace(k, v);
     if (!added && !merge(it->second, v)) return true;
+    changes_++;
     // Only what is new: rows of the file are merged when it is read.
     auto [pending, fresh] = new_reports_.try_emplace(k, v);
     if (!fresh) merge(pending->second, v);
@@ -180,6 +181,14 @@ bool History::add(const CoverageKey &key, std::uint64_t minutes, long long now)
         have |= minutes;
         new_coverage_[k] |= minutes;
     }
+    return true;
+}
+
+// A row past its time is not damaged, but it has to leave the file.
+bool History::past(long long hour, long long now)
+{
+    if (in_range(hour, now)) return false;
+    rewrite_ = true;
     return true;
 }
 
@@ -211,8 +220,7 @@ bool History::add_line(std::string_view line, long long now)
         k.mode = f[5];
         if (f[7] != "-") v.snr = snr;
         v.locator = f[8];
-        // A row past its time is not damaged.
-        return add(k, v, now) || !in_range(k.hour, now);
+        return add(k, v, now) || past(k.hour, now);
     }
     if (f[0] == "C" && f.size() == 7) {
         CoverageKey k;
@@ -220,7 +228,7 @@ bool History::add_line(std::string_view line, long long now)
             return false;
         k.own = f[4];
         k.mode = f[5];
-        return add(k, minutes, now) || !in_range(k.hour, now);
+        return add(k, minutes, now) || past(k.hour, now);
     }
     return false;
 }
@@ -250,6 +258,7 @@ void History::load(long long now)
 void History::prune(long long now)
 {
     long long first = now / 3600 - kDays * 24;
+    changes_++;
     std::erase_if(reports_, [first](const auto &r) { return r.first.hour < first; });
     std::erase_if(coverage_, [first](const auto &c) { return c.first.hour < first; });
     std::erase_if(new_reports_, [first](const auto &r) { return r.first.hour < first; });
@@ -328,6 +337,7 @@ bool History::clear()
     new_reports_.clear();
     coverage_.clear();
     new_coverage_.clear();
+    changes_++;
     damaged_ = 0;
     save_failed_ = unreadable_ = rewrite_ = false;
     return true;

@@ -32,10 +32,11 @@
 #include <sys/stat.h>
 #include <sys/timex.h>
 #include <thread>
+#include <unordered_set>
 #include <unistd.h>
 #include <vector>
 
-#define AGENT_VERSION "0.2.1"
+#define AGENT_VERSION "0.2.2"
 
 extern const char kPage[];
 extern const std::size_t kPageSize;
@@ -204,7 +205,7 @@ struct State {
     std::map<int, Slice> slices;
 
     bool feed_up = false;
-    long long feed_since = 0, last_report = 0, feed_reports = 0;
+    long long feed_since = 0, feed_reports = 0;
     double started = 0;
 
     // A new one replaces the last only when it is ready.
@@ -212,6 +213,7 @@ struct State {
     string forecast_state = "none", forecast_problem;
     double forecast_seconds = 0;
     long long forecast_id = 0;  // another one for every forecast, across restarts too
+    std::size_t forecast_reports = 0, forecast_stations = 0;  // it was made from
     int history_edits = 0;  // restored or deleted
     std::map<std::pair<int, long long>, string> maps;  // answers of `forecast`
 } S;
@@ -402,6 +404,7 @@ void radio_line(string_view l)
         // Only `info` answers with a callsign.
         if (field(l, "callsign=", v) && valid_call(v) && upper(v) != S.radio_call) {
             S.radio_call = upper(v);
+            if (S.cfg.callsign.empty()) S.feed_reports = 0;
             S.generation++;
         }
         return;
@@ -577,7 +580,6 @@ void feed_message(string_view payload, const string &call)
     if (!S.cfg.collect || call_locked() != call) return;
     if (S.history.add(k, r, now)) {
         S.feed_reports++;
-        S.last_report = std::max(S.last_report, at);
     }
 }
 
@@ -831,6 +833,38 @@ long available_kb()
     return kb;
 }
 
+// The history of the present callsign. Counting a full one takes a while on a
+// radio, so new reports show up to five seconds late.
+struct Totals {
+    string call;
+    bool loaded = false;
+    int edits = -1;
+    unsigned long long changes = 0;
+    double made = 0;
+    std::size_t reports = 0, stations = 0;
+    long long first_hour = 0, last_hour = 0, last_report = 0;
+};
+
+const Totals &totals_locked()
+{
+    static Totals t;
+    string call = call_locked();
+    if (t.call == call && t.loaded == S.loaded && t.edits == S.history_edits
+        && (t.changes == S.history.changes() || mono() - t.made < 5))
+        return t;
+    t = {call, S.loaded, S.history_edits, S.history.changes(), mono()};
+    std::unordered_set<string_view> far;
+    for (const auto &[k, v] : S.history.reports()) {
+        if (k.own != call) continue;
+        if (!t.reports++) t.first_hour = k.hour;
+        t.last_hour = k.hour;
+        t.last_report = std::max(t.last_report, k.hour * 3600 + 60LL * (63 - __builtin_clzll(v.minutes)));
+        far.insert(k.far);
+    }
+    t.stations = far.size();
+    return t;
+}
+
 string status_json()
 {
     struct rusage ru {}, kids {};
@@ -843,9 +877,7 @@ string status_json()
     SolarValues solar = g_solar.values();
     char seconds[32];
     std::lock_guard lock(S.mu);
-    std::map<string_view, int> far;
-    for (const auto &[k, v] : S.history.reports()) far[k.far]++;
-    const auto &reports = S.history.reports();
+    const Totals &own = totals_locked();
     TxNow tx = tx_now_locked();
     char load[160];
     snprintf(load, sizeof load, "{\"rss_kb\":%ld,\"cpu_s\":%.2f,\"radio_busy_pct\":%d,\"radio_available_kb\":%ld}", rss_kb(),
@@ -859,10 +891,11 @@ string status_json()
         + ",\"band\":" + std::to_string(tx.band) + ",\"mode\":" + quoted(tx.mode) + "}";
     o += string(",\"feed\":{\"connected\":") + truth(S.feed_up) + ",\"since\":"
         + std::to_string(S.feed_up ? S.feed_since : 0) + ",\"reports\":" + std::to_string(S.feed_reports)
-        + ",\"last_report\":" + std::to_string(S.last_report) + "}";
-    o += ",\"history\":{\"reports\":" + std::to_string(reports.size()) + ",\"stations\":" + std::to_string(far.size())
-        + ",\"first_hour\":" + std::to_string(reports.empty() ? 0 : reports.begin()->first.hour)
-        + ",\"last_hour\":" + std::to_string(reports.empty() ? 0 : reports.rbegin()->first.hour)
+        + ",\"last_report\":" + std::to_string(own.last_report) + "}";
+    o += ",\"history\":{\"reports\":" + std::to_string(own.reports) + ",\"stations\":" + std::to_string(own.stations)
+        + ",\"first_hour\":" + std::to_string(own.first_hour)
+        + ",\"last_hour\":" + std::to_string(own.last_hour)
+        + ",\"saved\":" + std::to_string(S.history.reports().size())
         + ",\"damaged_lines\":" + std::to_string(S.history.damaged_lines())
         + ",\"save_failed\":" + truth(S.history.save_failed() || S.dir_is_ram) + "}";
     auto value = [](const SolarValue &v) {
@@ -876,7 +909,8 @@ string status_json()
     snprintf(seconds, sizeof seconds, "%.1f", S.forecast_seconds);
     o += ",\"forecast\":{\"state\":" + quoted(S.forecast_state) + ",\"id\":" + std::to_string(S.forecast ? S.forecast_id : 0)
         + ",\"issue_hour\":" + std::to_string(S.forecast ? S.forecast->issueHour() : 0) + ",\"seconds\":" + seconds + ",\"receivers\":"
-        + std::to_string(S.forecast ? S.forecast->receivers() : 0) + ",\"problem\":" + quoted(S.forecast_problem)
+        + std::to_string(S.forecast ? S.forecast->receivers() : 0) + ",\"reports\":" + std::to_string(S.forecast ? S.forecast_reports : 0)
+        + ",\"stations\":" + std::to_string(S.forecast ? S.forecast_stations : 0) + ",\"problem\":" + quoted(S.forecast_problem)
         + ",\"weights\":" + quoted(kWeightsId) + "}";
     return o + ",\"load\":" + load + "}";
 }
@@ -949,6 +983,7 @@ void post_config(const Request &r)
     }
     bool restart = c.callsign != S.cfg.callsign || c.collect != S.cfg.collect;
     if (restart) note_minute_locked();
+    if (c.callsign != S.cfg.callsign) S.feed_reports = 0;
     S.cfg = c;
     S.token = token;
     if (restart) S.generation++;
@@ -967,7 +1002,12 @@ void import_history(const Request &r)
         return fail(r, 503, "the clock is not set yet");
     }
     string_view rest = r.body;
-    while (!rest.empty()) {
+    for (int lines = 1; !rest.empty(); lines++) {
+        if (lines % 500 == 0) {  // the others need not wait for all of it
+            lock.unlock();
+            usleep(200);
+            lock.lock();
+        }
         std::size_t nl = rest.find('\n');
         string_view line = rest.substr(0, nl);
         if (!line.empty() && !S.history.add_line(line, now)) bad++;
@@ -1141,10 +1181,13 @@ void forecast_thread(bool offline)
             }
             if (!S.forecast) S.forecast_state = "calculating";
             for (const auto &[k, r] : S.history.reports())
-                if (k.own == in.call && k.hour < in.hour && k.hour >= in.hour - forecast::kHistoryHours)
+                if (k.own == in.call && k.hour < in.hour && k.hour >= in.hour - forecast::kHistoryHours
+                    && std::ranges::find(forecast::kBands, k.band) != forecast::kBands.end())
                     records.push_back({k.hour, k.band, k.far, r.locator, r.snr.value_or(0), r.snr.has_value()});
         }
         station.powerDbm = in.power;
+        std::unordered_set<string_view> far;
+        for (const forecast::Rec &rec : records) far.insert(rec.far);
         double start = mono();
         auto made = forecast::Forecast::prepare(weights, station, records, in.hour, solar, &g_stop, &error);
         if (g_stop) return;
@@ -1152,6 +1195,8 @@ void forecast_thread(bool offline)
         std::lock_guard lock(S.mu);
         S.forecast_seconds = mono() - start;
         S.forecast = made;
+        S.forecast_reports = records.size();
+        S.forecast_stations = far.size();
         S.forecast_id = std::max(S.forecast_id + 1, (long long)time(nullptr) * 1000);
         S.maps.clear();
         S.forecast_state = made ? "ready" : "failed";
@@ -1167,7 +1212,8 @@ void handle(const Request &r)
     if (r.method == "GET") {
         if (r.path == "/" || r.path == "/index.html") return reply(r, 200, {kPage, kPageSize}, "text/html; charset=utf-8");
         if (r.path == "/v1/status") return reply(r, 200, status_json());
-        if (r.path == "/v1/activity") {
+        if (r.path == "/v1/activity") {  // of the history, so as private
+            if (!allowed(r)) return fail(r, 401, "admin token required");
             long long hours = r.query.starts_with("hours=") ? atoll(r.query.c_str() + 6) : 168;
             return reply(r, 200, activity_json(hours));
         }
@@ -1206,11 +1252,19 @@ void handle(const Request &r)
         std::unique_lock lock(S.mu);
         bool ok = S.history.clear();
         S.history_edits++;
-        S.last_report = S.feed_reports = 0;
+        S.feed_reports = 0;
         lock.unlock();
         return ok ? reply(r, 200, "{\"deleted\":true}") : fail(r, 500, "the history could not be deleted");
     }
     fail(r, 404, "not found");
+}
+
+// Like read(), but 0 once it is `deadline`, or nothing came for five seconds.
+ssize_t read_until(int fd, char *buf, std::size_t size, double deadline)
+{
+    struct pollfd p = {fd, POLLIN, 0};
+    int ms = int(std::clamp(deadline - mono(), 0.0, 5.0) * 1000);
+    return ms > 0 && poll(&p, 1, ms) == 1 ? read(fd, buf, size) : 0;
 }
 
 void serve(int fd)
@@ -1225,8 +1279,8 @@ void serve(int fd)
     std::size_t end;
     char buf[16384];
     while ((end = in.find("\r\n\r\n")) == string::npos) {
-        ssize_t n = read(fd, buf, sizeof buf);
-        if (n <= 0 || mono() > deadline || in.size() > 16384) return;
+        ssize_t n = read_until(fd, buf, sizeof buf, deadline);
+        if (n <= 0 || in.size() > 16384) return;
         in.append(buf, std::size_t(n));
     }
     r.head = in.substr(0, end + 2);
@@ -1244,8 +1298,8 @@ void serve(int fd)
     if (length > kMaxBody && !(import && length <= kMaxImport && allowed(r))) return fail(r, 413, "too large");
     if (import) deadline = mono() + 120;
     while (r.body.size() < length) {
-        ssize_t n = read(fd, buf, sizeof buf);
-        if (n <= 0 || mono() > deadline) return;
+        ssize_t n = read_until(fd, buf, sizeof buf, deadline);
+        if (n <= 0) return;
         r.body.append(buf, std::size_t(n));
     }
     r.body.resize(length);
@@ -1276,6 +1330,7 @@ void web_thread(int listener)
         }
         callers++;
         std::thread([fd] {
+            setpriority(PRIO_PROCESS, 0, 19);  // of this thread alone: a place or a map is work
             serve(fd);
             close(fd);
             callers--;
@@ -1355,10 +1410,10 @@ int main(int argc, char *argv[])
         logf_("cannot listen on %d: %s", port, strerror(errno));
         return 1;
     }
+    if (kWeightsSize) S.forecast_state = "calculating";  // before any thread can read it
     std::thread(web_thread, listener).detach();
     std::thread(radio_thread, radio).detach();
     if (kWeightsSize) {
-        S.forecast_state = "calculating";
         bool offline = !env("AETHER_FORECAST_OFFLINE", "").empty();
         if (!offline) std::thread(solar_thread).detach();
         std::thread(forecast_thread, offline).detach();
@@ -1371,8 +1426,6 @@ int main(int argc, char *argv[])
         std::lock_guard lock(S.mu);
         S.history.load(time(nullptr));
         S.loaded = true;
-        for (const auto &[k, v] : S.history.reports())
-            S.last_report = std::max(S.last_report, k.hour * 3600 + 60LL * (63 - __builtin_clzll(v.minutes)));
         logf_("%zu reports in the history", S.history.reports().size());
         std::thread(feed_thread, feed, feed_port).detach();
     }

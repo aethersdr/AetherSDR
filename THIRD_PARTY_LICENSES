@@ -874,7 +874,8 @@ binaries (resources/waveforms/AetherWSPR.ssdr_waveform, built from
 tools/wspr-agent), installed from Waveforms → Install → WSPR Receiver, and to
 the AetherFT8 binary (resources/waveforms/AetherFT8.ssdr_waveform, built from
 tools/ft8-agent), installed from Waveforms → Install → FT8 Receiver. The full
-license text ships in each package as LICENSES.
+license text ships in each package as LICENSES. tools/path-forecast-agent builds
+AetherForecast the same way; no AetherSDR release contains it yet.
 
   Copyright: Copyright (c) 2005-2020 Rich Felker, et al.
   License:   MIT

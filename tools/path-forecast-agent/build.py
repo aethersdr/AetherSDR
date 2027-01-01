@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Build AetherForecast: one static program, and the container image for
-FLEX-8000 and Aurora radios (arm64).
+FLEX-8000 radios (arm64).
 
     python3 -I build.py --output OUT_DIR [--host]
 
@@ -20,6 +20,7 @@ import tempfile
 HERE = pathlib.Path(__file__).resolve().parent
 ROOT = HERE.parent.parent
 NAME = 'AetherForecast'
+ZIG = '0.17.0'
 SOURCES = ['agent.cpp', 'history.cpp', 'solar.cpp', 'forecast.cpp', 'embed.cpp']
 ENGINE = ['PathForecast.cpp', 'PathForecastModel.cpp']  # of src/core, unchanged
 FLAGS = ['-std=c++23', '-O2', '-Wall', '-Wextra', '-Werror', '-Wno-c23-extensions', '-ffp-contract=off', '-ffunction-sections',
@@ -60,11 +61,12 @@ def licenses():
     text = subprocess.run(['zig', 'env'], capture_output=True, text=True, check=True).stdout
     lib = pathlib.Path(re.search(r'"?lib_dir"?\s*[:=]\s*"([^"]+)"', text).group(1))
     parts = [('musl libc', lib / 'libc' / 'musl' / 'COPYRIGHT'), ('libc++', lib / 'libcxx' / 'LICENSE.TXT'),
+             ('the Zig standard library', lib.parent / 'LICENSE'),
              ('GNU General Public License, version 3', ROOT / 'LICENSE')]
     rule = '=' * 64
     return ('AetherForecast is part of AetherSDR, licensed under the GNU GPL v3\n'
             '(https://github.com/aethersdr/AetherSDR). The binary is linked statically\n'
-            'with musl libc and libc++. Their licenses follow, then the GNU GPL v3.\n\n'
+            'with musl libc, libc++ and the Zig standard library. Their licenses follow, then the GNU GPL v3.\n\n'
             + '\n'.join(f'{rule}\n{n}\n{rule}\n{p.read_text(encoding="utf-8")}' for n, p in parts)).encode()
 
 
@@ -83,6 +85,9 @@ def main():
     ap.add_argument('--weights', type=pathlib.Path, help='trained weights; without them there is no forecast')
     a = ap.parse_args()
     a.output = a.output.resolve()  # zig runs in another folder
+    found = subprocess.run(['zig', 'version'], capture_output=True, text=True, check=True).stdout.strip()
+    if found != ZIG:
+        ap.error(f'needs zig {ZIG}, not {found}')
     a.output.mkdir(parents=True, exist_ok=True)
     version = re.search(r'#define AGENT_VERSION "([^"]+)"', (HERE / 'agent.cpp').read_text()).group(1)
     with tempfile.TemporaryDirectory(prefix='aether-forecast-') as t:

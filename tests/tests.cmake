@@ -16228,6 +16228,19 @@ target_include_directories(path_report_collector_test PRIVATE src tests)
 target_link_libraries(path_report_collector_test PRIVATE aethercore Qt6::Core Qt6::Test)
 add_test(NAME path_report_collector_test COMMAND path_report_collector_test)
 
+# The forecast container on the radio copies three rules of the app, without Qt.
+# The same input must give the same history and solar values (NO sockets).
+if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+    add_executable(path_forecast_agent_test
+        tests/path_forecast_agent_test.cpp
+        tools/path-forecast-agent/forecast.cpp
+        tools/path-forecast-agent/history.cpp
+    )
+    target_include_directories(path_forecast_agent_test PRIVATE src)
+    target_link_libraries(path_forecast_agent_test PRIVATE aethercore Qt6::Core Qt6::Test)
+    add_test(NAME path_forecast_agent_test COMMAND path_forecast_agent_test)
+endif()
+
 # The history file's own thread: order, saving at the end, damaged files (NO sockets).
 add_executable(path_report_history_test tests/path_report_history_test.cpp)
 target_include_directories(path_report_history_test PRIVATE src)

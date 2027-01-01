@@ -36,9 +36,9 @@ int band_of(double hz);  // meters, 160 to 6; 0 for anything else
 class History {
 public:
     static constexpr int kDays = 30;
-    static constexpr std::size_t kMaxReports = 400'000;
+    static constexpr std::size_t kMaxReports = 200'000;
     // Dropped at once when there are more: each time costs a rewrite of the file.
-    static constexpr std::size_t kDropReports = 20'000;
+    static constexpr std::size_t kDropReports = 10'000;
 
     explicit History(std::string path) : path_(std::move(path)) {}
 
@@ -47,7 +47,8 @@ public:
     // False for a report that is out of range or not valid.
     bool add(const ReportKey &key, const ReportValue &value, long long now);
     bool add(const CoverageKey &key, std::uint64_t minutes, long long now);
-    // One line of the file format, without its end. False if it is damaged.
+    // One line of the file format, without its end. False if it is damaged. A row
+    // past its time is not kept, and the next save() rewrites the file without it.
     bool add_line(std::string_view line, long long now);
     // Appends what is new; rewrites the file about once a day to drop old rows.
     bool save(long long now);
@@ -56,17 +57,20 @@ public:
 
     const std::map<ReportKey, ReportValue> &reports() const { return reports_; }
     const std::map<CoverageKey, std::uint64_t> &coverage() const { return coverage_; }
+    unsigned long long changes() const { return changes_; }  // goes up with each
     int damaged_lines() const { return damaged_; }
     bool save_failed() const { return save_failed_; }
 
 private:
     bool in_range(long long hour, long long now) const;
+    bool past(long long hour, long long now);
     void prune(long long now);
     bool rewrite();
 
     std::string path_;
     std::map<ReportKey, ReportValue> reports_, new_reports_;
     std::map<CoverageKey, std::uint64_t> coverage_, new_coverage_;
+    unsigned long long changes_ = 0;
     int damaged_ = 0;
     bool save_failed_ = false;
     bool unreadable_ = false;

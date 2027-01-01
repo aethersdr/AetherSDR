@@ -101,7 +101,7 @@ class Radio:
         call = self.config["callsign"] or ("" if s == "no_station" else "Q0AAA")
         problem = {"failed": "not enough memory " + EVIL, "markup": EVIL}.get(s, "")
         return {
-            "agent": "AetherForecast", "version": "0.1.0", "uptime_s": 90000,
+            "agent": "AetherForecast", "version": "0.2.2", "uptime_s": 90000,
             "clock_synced": s != "clock",
             "callsign": EVIL if s == "markup" else call,
             "grid": self.config["grid"] or ("" if s == "no_station" else "JJ00aa"),
@@ -113,7 +113,7 @@ class Radio:
                      "last_report": now - 260 if self.reports else 0},
             "history": {"reports": self.reports, "stations": 1263 if self.reports else 0,
                         "first_hour": hour_now() - 330 if self.reports else 0,
-                        "last_hour": hour_now() if self.reports else 0,
+                        "last_hour": hour_now() if self.reports else 0, "saved": self.reports,
                         "damaged_lines": 3 if s == "save_failed" else 0,
                         "save_failed": s == "save_failed"},
             "solar": {"f107": None if sunless else 148, "ap": None if sunless else 7,
@@ -122,6 +122,7 @@ class Radio:
                       "problem": "services.swpc.noaa.gov did not answer" if sunless else problem},
             "forecast": {"state": self.forecast_state(), "issue_hour": hour_now() if ready else 0,
                          "id": self.forecast_id(), "seconds": 12.3, "receivers": 1100 if self.reports else 0,
+                         "reports": self.reports if ready else 0, "stations": 1263 if self.reports and ready else 0,
                          "problem": problem, "weights": "" if s == "none" else "0123456789ab"},
             "load": {"rss_kb": 41000, "cpu_s": 73.5},
         }
@@ -197,6 +198,8 @@ class Handler(BaseHTTPRequestHandler):
         if url.path == "/v1/config":
             return self.reply(200, {"config": radio.config, "claimed": radio.claimed})
         if url.path == "/v1/activity":
+            if not self.allowed():
+                return None
             hours = self.number(query, "hours", 1, 672)
             return self.error(400, "hours is 1 to 672") if hours is None \
                 else self.reply(200, radio.activity(int(hours)))
@@ -286,7 +289,7 @@ def main():
     try:
         server.serve_forever()
     except KeyboardInterrupt:
-        pass
+        pass  # Ctrl-C is how it is stopped
 
 
 if __name__ == "__main__":

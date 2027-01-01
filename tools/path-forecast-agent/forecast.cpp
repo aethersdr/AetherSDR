@@ -45,7 +45,8 @@ void setError(std::string *error, const std::string &reason)
 
 } // namespace
 
-// The rule of PathForecastConditions::from.
+// The rule of PathForecastConditions::from. tests/path_forecast_agent_test.cpp
+// compares the two.
 Solar solarFrom(int flux, int dailyFlux, int aIndex, double kIndex)
 {
     // Kp in thirds to ap, as published by GFZ Potsdam.
@@ -88,7 +89,7 @@ std::shared_ptr<const Weights> readWeights(const void *bytes, std::size_t size,
     return std::make_shared<const Weights>(Weights{std::move(model)});
 }
 
-// The rule of PathReportStore::forecastHistory.
+// The rule of PathReportStore::forecastHistory, compared in the same test.
 PathForecastHistory historyFrom(const std::vector<Rec> &records, double ownLat, double ownLon,
                                 long long issueHour)
 {

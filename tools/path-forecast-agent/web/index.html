@@ -108,7 +108,7 @@ footer{font-size:14px;color:var(--muted)}footer p+p{margin-top:6px}
 <div id="live" class="sr" role="status"></div>
 <section class="card token stack" id="token-new" aria-labelledby="tn-h" hidden>
 <h2 id="tn-h" tabindex="-1">Save your admin token</h2>
-<p>This is the password for this page. Anyone on your network can look at the forecast, but only a browser with this token can change settings or download, restore or delete the history. This browser keeps it. Copy it for your other devices: <b>it is shown only once.</b></p>
+<p>This is the password for this page. Anyone on your network can look at the forecast, but only a browser with this token can see your days on the air, change settings or download, restore or delete the history. This browser keeps it. Copy it for your other devices: <b>it is shown only once.</b></p>
 <div class="row"><input id="tn-v" type="text" readonly aria-label="Admin token" autocomplete="off" spellcheck="false"><button type="button" id="tn-copy">Copy</button><button type="button" id="tn-done">I saved it</button></div>
 <p class="msg" id="tn-m" role="status"></p>
 </section>
@@ -316,8 +316,12 @@ async function poll() {
     // Every time: another browser may have changed them.
     const saves = S.saves, c = await api('/v1/config');
     if (saves === S.saves) { S.config = c.config; S.claimed = c.claimed; }
-    const key = [s.history.reports, s.history.last_hour, Math.floor(Date.now() / 6e5)].join();
-    if (key !== S.activityKey) { S.activity = (await api('/v1/activity?hours=672')).hours; S.activityKey = key; }
+    const token = store.get('token'), key = [s.callsign, s.history.reports, s.history.last_hour, Math.floor(Date.now() / 6e5), token].join();
+    if (key !== S.activityKey) {
+      try { S.activity = token && S.claimed ? (await api('/v1/activity?hours=672', { secret: true })).hours : null; }
+      catch (e) { if (!(e instanceof Refused && e.code === 401)) throw e; S.activity = null; }
+      S.activityKey = key;
+    }
   } catch (e) { S.lost = true; S.lostWhy = reason(e); }
   polling = false;
   render();
@@ -693,8 +697,12 @@ function renderFacts() {
   const unknown = [sun.f107 === null && 'solar flux', sun.ap === null && 'A index', sun.k === null && 'K index'].filter(Boolean);
   put('sun', `Solar flux ${sun.f107 ?? 'unknown'}. A index ${sun.ap ?? 'unknown'}. K index ${sun.k ?? 'unknown'}.` + (unknown.length ? ' The forecast assumes quiet conditions for what is unknown.' : ''));
   const power = S.config ? ` It is calculated for ${watts(S.config.power_dbm)} W, set under Settings.` : '', none = s.forecast.state === 'none';
-  put('learned', h.reports ? (none ? 'Saved so far:' : 'Learned from your own reports:') + ` ${count(h.reports, 'report', 'reports')} from ${count(h.stations, 'station', 'stations')}.` + (none ? '' : power)
-    : (none ? 'No reports of your signal are saved yet.' : 'This is a general forecast. It has not learned from your station, because no reports of your signal are saved yet.' + power));
+  const fc = s.forecast, other = h.saved - h.reports;
+  put('learned', (none ? h.reports ? `Saved so far: ${count(h.reports, 'report', 'reports')} from ${count(h.stations, 'station', 'stations')}.` : 'No reports of your signal are saved yet.'
+    : fc.state !== 'ready' ? 'There is no forecast at the moment.'
+      : fc.reports ? `Learned from your own reports: ${count(fc.reports, 'report', 'reports')} from ${count(fc.stations, 'station', 'stations')}, up to the last full hour.` + power
+        : `This is a general forecast. It has not learned from your station, because ${h.reports ? 'no full hour with reports of your signal is saved yet' : 'no reports of your signal are saved yet'}.` + power)
+    + (other > 0 ? ` ${count(other, 'more saved report is', 'more saved reports are')} of another callsign and not used.` : ''));
   const facts = [
     ['Reports', h.reports.toLocaleString('en-US'), 'kept for 30 days'],
     ['Stations', h.stations.toLocaleString('en-US'), 'that reported you'],
@@ -712,7 +720,7 @@ function renderFacts() {
 function renderActivity() {
   const rows = S.activity || [], key = S.activityKey + rows.length;
   $('act').hidden = !rows.length;
-  put('act-n', rows.length || !S.activity ? '' : 'Your days show here once reports are saved.');
+  put('act-n', rows.length || !S.activityKey ? '' : S.activity ? 'Your days show here once reports are saved.' : S.claimed ? 'Your days on the air show only in a browser with the admin token. Enter it under Settings.' : 'Your days on the air show here after you save your settings once.');
   if (!rows.length || $('days').dataset.key === key) return;
   $('days').dataset.key = key;
   const today = Math.floor(Date.now() / 864e5), days = Array.from({ length: 28 }, (_, i) => ({ day: today - 27 + i, heard: new Set(), sent: new Set(), most: 0, band: 0 }));

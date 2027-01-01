@@ -55,7 +55,7 @@ class Server:
         try:
             self.talk(s)
         except OSError:
-            pass
+            pass  # the agent hung up, as some tests make it do
         if s in self.peers:
             self.peers.remove(s)
 
@@ -167,7 +167,7 @@ class Agent:
                    AETHER_FORECAST_SAVE_EVERY='1', AETHER_FORECAST_OFFLINE='1')
         self.log = open(self.folder / 'log', 'ab')
         self.process = subprocess.Popen([str(self.folder / 'aether-forecast')], env=env, stderr=self.log)
-        wait_for(lambda: self.up(), what='the web server')
+        wait_for(self.up, what='the web server')
 
     def up(self):
         try:
@@ -266,6 +266,7 @@ class Tests(unittest.TestCase):
         self.assertEqual(a.refused('POST', '/v1/config', body, {'Content-Type': 'text/plain'}), 415)
         self.assertEqual(a.refused('POST', '/v1/config', body, {'Host': 'elsewhere.example'}), 403)
         self.assertFalse(a.get('/v1/config')['claimed'])
+        self.assertEqual(a.refused('GET', '/v1/activity'), 401)
         for path in ('/v1/status', '/v1/config', '/v1/activity'):  # another site's name, pointed at the radio
             for host in ('elsewhere.example', 'elsewhere.example:48998', 'ts.net.elsewhere.example', 'xts.net'):
                 self.assertEqual(a.refused('GET', path, headers={'Host': host}), 403, host)
@@ -314,8 +315,7 @@ class Tests(unittest.TestCase):
         self.assertEqual(sum(bin(int(r[6], 16)).count('1') for r in ft8), 2)
         self.assertEqual(rows['Q2CCC', 'FT8'][2], '40')
         self.assertEqual(rows['Q2CCC', 'FT8'][7], '-')
-        status = self.agent.get('/v1/status')
-        self.assertEqual(status['history']['stations'], 2)
+        status = wait_for(lambda: (s := self.agent.get('/v1/status'))['history']['stations'] == 2 and s, what='the count')
         self.assertEqual(status['feed']['last_report'], first + 60)
         hours = self.agent.get('/v1/activity?hours=24')['hours']
         self.assertEqual(sum(h['stations'] for h in hours if h['band'] == 20), len(ft8))
@@ -409,6 +409,36 @@ class Tests(unittest.TestCase):
         self.assertEqual(a.call('POST', '/v1/history', big, text)['reports'], 60001)
         self.assertGreater(len(a.rows()), 60000)
 
+    def test_expired_rows_leave_the_file(self):
+        a = self.agent
+        self.collect()
+        file = a.state / 'history.tsv'
+        hour = int(time.time()) // 3600
+        for old in (line('R', hour - 31 * 24, 20, 'Q0AAA', 'Q4OLD', 'FT8', 1, -5, 'FN31'),
+                    line('C', hour - 31 * 24, 1, 20, 'Q0AAA', 'FT8', 1)):
+            a.stop()
+            with open(file, 'a') as f:
+                f.write(old + line('R', hour - 1, 20, 'Q0AAA', 'Q5NEW', 'FT8', 1, -5, 'FN31'))
+            a.start()
+            wait_for(lambda: old not in file.read_text(), what='the old row to go')
+            self.assertIn('Q5NEW', file.read_text())
+            self.assertEqual(a.get('/v1/status')['history']['damaged_lines'], 0)
+
+    def test_another_callsign(self):
+        a = self.agent
+        self.collect()
+        self.feed.send(self.feed.spot())
+        history = lambda: a.get('/v1/status')['history']
+        wait_for(lambda: history()['reports'] == 1, what='a report')
+        self.assertEqual(sum(h['stations'] for h in a.get('/v1/activity?hours=672')['hours']), 1)
+        a.set(callsign='Q2CCC')
+        status = a.get('/v1/status')
+        self.assertEqual([status['history'][k] for k in ('reports', 'stations', 'last_hour', 'saved')], [0, 0, 0, 1])
+        self.assertEqual((status['feed']['reports'], status['feed']['last_report']), (0, 0))
+        self.assertEqual(a.get('/v1/activity?hours=672'), dict(hours=[]))
+        a.set(callsign='')
+        self.assertEqual(history()['reports'], 1)
+
     def test_full_history_is_not_rewritten_each_time(self):
         a = self.agent
         self.collect()
@@ -417,15 +447,15 @@ class Tests(unittest.TestCase):
         file = a.state / 'history.tsv'
         with open(file, 'w') as f:
             f.writelines(line('R', hour - 1 - i // 1000, 20, 'Q0AAA', f'Q{i % 1000:05d}X', 'FT8', 1, -5, 'FN31')
-                         for i in range(400000))
+                         for i in range(200000))
         a.start()
         count = lambda: a.get('/v1/status')['history']['reports']
-        self.assertEqual(count(), 400000)
+        self.assertEqual(count(), 200000)
         wait_for(lambda: a.get('/v1/status')['feed']['connected'], what='the feed')
         before = file.stat().st_ino
         self.feed.send(self.feed.spot())
         wait_for(lambda: file.stat().st_ino != before, 20, 'the rewrite')
-        self.assertEqual(count(), 380001)
+        wait_for(lambda: count() == 190001, what='the new count')
         before = file.stat()
         self.feed.send(self.feed.spot(rc='Q3DDD'))
         wait_for(lambda: file.stat().st_size > before.st_size, 20, 'the save')
@@ -505,7 +535,7 @@ class Tests(unittest.TestCase):
                     while s.recv(65536):
                         pass
                 except ConnectionResetError:
-                    pass
+                    pass  # as good an answer to these as any
         held = [socket.create_connection(('127.0.0.1', self.agent.port), 8) for _ in range(30)]
         for s in held:
             s.close()
