@@ -1,0 +1,73 @@
+name: Forecast container
+
+# Builds tools/path-forecast-agent, the path forecast on the radio (RFC #8283),
+# and runs its tests. It compiles the app's forecast engine without Qt, so a
+# change to the engine can break it or change its answers, and no other lane
+# would notice.
+#
+# Not a required check, so the paths filter can't strand a PR on a check it
+# never triggers. The tests bind loopback sockets only: a made-up radio, a
+# made-up live feed and local TLS servers. Only zig is downloaded, and checked.
+# The weights are the test fixture's, trained on made-up data.
+
+on:
+  pull_request:
+    paths:
+      - "tools/path-forecast-agent/**"
+      - "tools/flex-tailnet-shim/mkimage.py"
+      - "src/core/PathForecast*"
+      - "src/core/MaidenheadLocator.h"
+      - "tests/fixtures/path_forecast/**"
+      - ".github/workflows/path-forecast-agent.yml"
+  push:
+    branches: [main]
+    paths:
+      - "tools/path-forecast-agent/**"
+      - "tools/flex-tailnet-shim/mkimage.py"
+      - "src/core/PathForecast*"
+      - "src/core/MaidenheadLocator.h"
+      - "tests/fixtures/path_forecast/**"
+      - ".github/workflows/path-forecast-agent.yml"
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}${{ github.ref == 'refs/heads/main' && format('-{0}', github.run_id) || '' }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    name: Forecast container tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      T: tools/path-forecast-agent
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Get zig
+        env:
+          URL: https://ziglang.org/download/0.17.0/zig-x86_64-linux-0.17.0.tar.xz
+          SHA256: 1cbe9df9f27e6b78d14ccbca43b6703a404ef79ef1c463de901d7f088d4e2026
+        run: |
+          curl -fsSL --retry 3 -o "$RUNNER_TEMP/zig.tar.xz" "$URL"
+          echo "$SHA256  $RUNNER_TEMP/zig.tar.xz" | sha256sum -c -
+          mkdir "$RUNNER_TEMP/zig"
+          tar -xJf "$RUNNER_TEMP/zig.tar.xz" -C "$RUNNER_TEMP/zig" --strip-components=1
+          echo "$RUNNER_TEMP/zig" >> "$GITHUB_PATH"
+
+      - name: Build for the radio and for here
+        run: python3 -I "$T/build.py" --output "$RUNNER_TEMP/out" --host --weights tests/fixtures/path_forecast/weights.bin
+
+      - name: Engine gives the app's answers
+        run: |
+          zig c++ -std=c++23 -O2 -ffp-contract=off -I"$T/qtlite" -Isrc -Isrc/core "$T/engine_test.cpp" \
+            "$T/forecast.cpp" src/core/PathForecast.cpp src/core/PathForecastModel.cpp -o "$RUNNER_TEMP/engine_test"
+          "$RUNNER_TEMP/engine_test" check tests/fixtures/path_forecast
+
+      - name: NOAA values and certificate checks
+        run: zig test -cflags -std=c++20 -- "$T/https.zig" "$T/solar.cpp" "$T/solar_test.cpp" -lc++
+
+      - name: The program against a made-up radio and feed
+        run: python3 -I "$T/test_agent.py" "$RUNNER_TEMP/out/aether-forecast-host"

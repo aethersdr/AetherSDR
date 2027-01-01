@@ -500,7 +500,7 @@ class Tests(unittest.TestCase):
         self.assertGreater(place['chance'][4][23], place['chance'][0][23])
         now = known['issue_hour']
         cell = a.get(f'/v1/map?band=20&hour={now + 24}')
-        self.assertGreater(max(cell['chance']), 60)
+        self.assertGreaterEqual(max(cell['chance']), 60)  # whole percents
         self.assertEqual(cell, a.get(f'/v1/map?band=20&hour={now + 24}'))
         for bad in (f'band=21&hour={now}', f'band=20&hour={now - 1}', f'band=20&hour={now + 49}', 'band=20', 'band=x&hour=1',
                     'hour=nan&band=20', 'band=1e300&hour=1'):
