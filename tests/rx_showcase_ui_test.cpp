@@ -874,6 +874,7 @@ void RxShowcaseUiTest::diversityPageSaysWhatIsMissing()
     QCOMPARE(automatic->toolTip(), model.reasonAgainst());
     QCOMPARE(words("aetherDiversityStatus"), QStringLiteral("Off"));
     QVERIFY(!button("aetherDiversityCompare")->isEnabled());
+    QVERIFY(!button("aetherDiversityShow")->isEnabled());
     QCOMPARE(words("aetherDiversityDetail"), model.reasonAgainst());
     QVERIFY(button("aetherDiversityDiv")->isEnabled() && !button("aetherDiversityDiv")->isChecked());
     auto* phase = knobNamed(page, QStringLiteral("Phase"));

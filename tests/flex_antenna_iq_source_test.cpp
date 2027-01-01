@@ -4,6 +4,7 @@
 
 #include "PanControlTestFixture.h"
 #include "TestSettingsProfile.h"
+#include "core/backends/flex/FlexAntennaIqSource.h"
 
 #include <QCoreApplication>
 #include <QSignalSpy>
@@ -262,6 +263,84 @@ private slots:
         r.clear();
         QCOMPARE(r.backend->retuneAntennaIq(7.1), ReceiveDispatch::Dispatched);
         QCOMPARE(r.backend->commands(), QStringList{QStringLiteral("display pan set %1 center=7.100000").arg(kHidden)});
+    }
+
+    void itsPictureLooksLikeTheOneItReplaces()
+    {
+        Radio r;
+        const QString fall = QStringLiteral("0x42000000");
+        auto* source = r.backend->findChild<FlexAntennaIqSource*>();
+        QVERIFY(source);
+        QSignalSpy swapped(source, &FlexAntennaIqSource::swapped);
+        const auto set = [&](PanDisplayField field, auto value) {
+            QCOMPARE(r.backend->requestPanDisplay(kMine, fall, {field, value}), ReceiveDispatch::Dispatched);
+        };
+        set(PanDisplayField::Pixels, PanPixelDimensions{1000, 500});
+        set(PanDisplayField::LevelRange, PanLevelRange{-130.0, -50.0});
+        set(PanDisplayField::RfGain, 16);
+        r.status(QStringLiteral("display pan %1").arg(kMine), {{"bandwidth", "0.05"}});
+        QCOMPARE(r.backend->showAntennaIq(kMine, fall), ReceiveDispatch::Unsupported);  // there is none yet
+        r.running();
+        r.clear();
+        QCOMPARE(r.backend->showAntennaIq(kMine, fall), ReceiveDispatch::Dispatched);
+        QCOMPARE(r.backend->commands().size(), 1);
+        const QString look = r.backend->commands().first();
+        QVERIFY(look.startsWith(QStringLiteral("display pan set %1 ").arg(kHidden)));
+        for (const char* part : {" xpixels=1000", " ypixels=500", " min_dbm=-130.00", " max_dbm=-50.00", " bandwidth=0.05"}) {
+            QVERIFY2(look.contains(QLatin1String(part)), qPrintable(look));
+        }
+        QVERIFY(!look.contains(QStringLiteral("rfgain")) && !look.contains(QStringLiteral("center")));
+        QCOMPARE(swapped.size(), 0);  // frames of the old size still come
+        QTRY_COMPARE(swapped.size(), 1);
+        QCOMPARE(swapped.first(), (QList<QVariant>{kMine, fall, kHidden, kHiddenFall}));
+
+        r.clear();
+        set(PanDisplayField::FrameRate, 20);
+        set(PanDisplayField::RfGain, 8);
+        set(PanDisplayField::WaterfallRate, 100);
+        r.status(QStringLiteral("display pan %1").arg(kMine), {{"bandwidth", "0.1"}});
+        r.status(QStringLiteral("display pan %1").arg(kMine), {{"bandwidth", "0.1"}});
+        QCOMPARE(r.backend->commands().filter(kHidden),
+                 (QStringList{QStringLiteral("display pan set %1 fps=20").arg(kHidden),
+                              QStringLiteral("display pan set %1 bandwidth=0.100000").arg(kHidden)}));
+        QCOMPARE(r.backend->commands().filter(kHiddenFall),
+                 QStringList{QStringLiteral("display panafall set %1 line_duration=100").arg(kHiddenFall)});
+
+        r.clear();
+        QCOMPARE(r.backend->showAntennaIq({}, {}), ReceiveDispatch::Dispatched);
+        QCOMPARE(swapped.size(), 2);
+        QCOMPARE(swapped.last().first().toString(), QString());
+        QCOMPARE(r.backend->commands(), QStringList{QStringLiteral("display pan set %1 fps=1").arg(kHidden)});
+        r.clear();
+        set(PanDisplayField::FrameRate, 25);
+        QVERIFY(r.backend->commands().filter(kHidden).isEmpty());
+    }
+
+    void itsPictureEndsWithIt_data()
+    {
+        QTest::addColumn<QString>("end");
+        for (const char* end : {"released", "removed", "disconnected", "at once"}) { QTest::newRow(end) << QString::fromLatin1(end); }
+    }
+    void itsPictureEndsWithIt()
+    {
+        QFETCH(QString, end);
+        Radio r;
+        QSignalSpy swapped(r.backend->findChild<FlexAntennaIqSource*>(), &FlexAntennaIqSource::swapped);
+        r.running();
+        QCOMPARE(r.backend->showAntennaIq(kMine, QStringLiteral("0x42000000")), ReceiveDispatch::Dispatched);
+        if (end != QStringLiteral("at once")) { QTRY_COMPARE(swapped.size(), 1); }
+        if (end == QStringLiteral("removed")) {
+            r.status(QStringLiteral("display pan %1 removed").arg(kHidden), {});
+        } else if (end == QStringLiteral("disconnected")) {
+            emit r.backend->disconnected();
+        } else {
+            r.backend->releaseAntennaIq();
+        }
+        QVERIFY(!swapped.isEmpty());
+        QCOMPARE(swapped.last().first().toString(), QString());  // its own again
+        const auto count = swapped.size();
+        QTest::qWait(350);
+        QCOMPARE(swapped.size(), count);
     }
 
     void aSliceTheOperatorMakesActiveStaysActive()

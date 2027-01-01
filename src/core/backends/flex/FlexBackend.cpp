@@ -139,6 +139,14 @@ FlexBackend::FlexBackend(QObject* parent)
     connect(&m_statusIngress, &FlexStatusIngress::sliceObserved, &m_antennaIq,
             qOverload<const SliceObservation&>(&FlexAntennaIqSource::filter));
     connect(&m_antennaIq, &FlexAntennaIqSource::displayObserved, this, &IRadioBackend::displayObserved);
+    connect(&m_antennaIq, &FlexAntennaIqSource::displayObserved, this,
+            qOverload<const DisplayObservation&>(&FlexBackend::noteDisplayLook));
+    connect(&m_antennaIq, &FlexAntennaIqSource::swapped, this,
+            [this](const QString& pan, const QString& waterfall, const QString& sourcePan, const QString& sourceWaterfall) {
+        const auto number = [](const QString& id) { return id.toUInt(nullptr, 16); };
+        m_panStream->swapDisplay({number(pan), number(waterfall), number(sourcePan), number(sourceWaterfall)});
+    });
+    connect(this, &IRadioBackend::connectionSessionStarting, this, [this] { m_displayLooks.clear(); });
     connect(&m_antennaIq, &FlexAntennaIqSource::sliceObserved, this, &IRadioBackend::sliceObserved);
     connect(&m_antennaIq, &FlexAntennaIqSource::lost, this, &IRadioBackend::antennaIqLost);
     connect(this, &IRadioBackend::connectionSessionStarting, &m_antennaIq, &FlexAntennaIqSource::sessionEnded);

@@ -368,6 +368,7 @@ void DiversityModel::start(SliceModel* slice)
         m_heardMs[i] = m_clock.elapsed();
     }
 
+    m_wasShown = false;
     noteBorrowed();  // first: a crash may follow
     m_scope = m_radio.settingsScope();
     m_place.clear();
@@ -592,6 +593,25 @@ void DiversityModel::apply(const EscAutopilot::Setting& setting, bool test)
     playSecond(second);
 }
 
+QString DiversityModel::panId() const
+{
+    return m_on && m_pan ? m_pan->panId() : QString();
+}
+
+void DiversityModel::setSecondShown(bool on)
+{
+    if (on == m_secondShown || !m_radio.backend() || (on && (!canShowSecond() || !m_pan))) { return; }
+    if (on) {
+        if (m_radio.backend()->showAntennaIq(m_pan->panId(), m_pan->waterfallId()) != ReceiveDispatch::Dispatched) { return; }
+    } else {
+        m_radio.backend()->showAntennaIq({}, {});
+    }
+    m_secondShown = on;
+    m_wasShown = m_wasShown || on;
+    noteBorrowed();  // it is as wide as the panadapter now
+    emit changed();
+}
+
 bool DiversityModel::canCompare() const
 {
     const Activity now = activity();
@@ -717,6 +737,7 @@ void DiversityModel::stop()
     m_secondAlone = false;
     m_soundUntilMs = 0;
     m_secondHeld = false;
+    m_secondShown = false;  // the picture went with the IQ
     m_testing = false;
     m_comparing = false;
     m_held = false;
@@ -779,7 +800,8 @@ void DiversityModel::noteBorrowed()
     scope.setFeature(kFeature, kSchema, QJsonObject{
         {QStringLiteral("antenna"), m_second->rxAntenna()}, {QStringLiteral("centerMhz"), m_centerMhz},
         {QStringLiteral("iqChannel"), m_channels[1]}, {QStringLiteral("mainIqChannel"), m_channels[0]},
-        {QStringLiteral("mainMuted"), m_secondAlone && !m_soundMuted}});
+        {QStringLiteral("mainMuted"), m_secondAlone && !m_soundMuted},
+        {QStringLiteral("anyWidth"), m_wasShown}});
     AppSettings::instance().save();
 }
 
@@ -813,7 +835,7 @@ void DiversityModel::giveBackLeftovers()
         for (const SliceModel* slice : m_radio.slices()) { used = used || slice->panId() == pan->panId(); }
         if (!used && pans.size() > 1 && pan->rxAntenna() == note[QStringLiteral("antenna")].toString()
             && std::abs(pan->centerMhz() - note[QStringLiteral("centerMhz")].toDouble()) < 1.0e-6
-            && std::abs(pan->bandwidthMhz() - kSecondWidthMhz) < 1.0e-6
+            && (note[QStringLiteral("anyWidth")].toBool() || std::abs(pan->bandwidthMhz() - kSecondWidthMhz) < 1.0e-6)
             && (channel == 0 || channel == note[QStringLiteral("iqChannel")].toInt())) {
             qCInfo(lcProtocol) << "Auto ESC: removing the panadapter left from last time" << pan->panId();
             m_radio.removePanadapter(pan->panId());

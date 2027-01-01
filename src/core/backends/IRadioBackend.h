@@ -321,6 +321,10 @@ public:
     virtual ReceiveDispatch retuneAntennaIq(double centerMhz)
     { Q_UNUSED(centerMhz); return ReceiveDispatch::Unsupported; }
     virtual void releaseAntennaIq() {}
+    // Shows that antenna's spectrum and waterfall in this panadapter, until the
+    // IQ ends or this is called with empty IDs.
+    virtual ReceiveDispatch showAntennaIq(const QString& panId, const QString& waterfallId)
+    { Q_UNUSED(panId); Q_UNUSED(waterfallId); return ReceiveDispatch::Unsupported; }
     virtual ReceiveDispatch requestPanLifecycle(const PanLifecycleRequest& request,
         const PanLifecycleCompletion& = {}, const RadioControlFence& current = {})
     {

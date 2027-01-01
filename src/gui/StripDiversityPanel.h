@@ -37,6 +37,7 @@ private:
     QPushButton* m_div{nullptr};
     QPushButton* m_auto{nullptr};
     QPushButton* m_compare{nullptr};
+    QPushButton* m_show{nullptr};
     DiversityView* m_view{nullptr};
     LightKnob* m_phase{nullptr};
     LightKnob* m_gain{nullptr};

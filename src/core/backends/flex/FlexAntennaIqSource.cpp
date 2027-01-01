@@ -10,6 +10,9 @@ namespace AetherSDR {
 namespace {
 // Its slice came 0.07 s after the panadapter. Without a free slice none comes.
 constexpr int kSliceWindowMs = 1500;
+// Frames of the old size and range still come for a moment after the radio has
+// accepted new ones.
+constexpr int kSwapMs = 300;
 } // namespace
 
 FlexAntennaIqSource::FlexAntennaIqSource(QObject* parent) : QObject(parent)
@@ -17,6 +20,13 @@ FlexAntennaIqSource::FlexAntennaIqSource(QObject* parent) : QObject(parent)
     m_sliceWindow.setSingleShot(true);
     m_sliceWindow.setInterval(kSliceWindowMs);
     connect(&m_sliceWindow, &QTimer::timeout, this, &FlexAntennaIqSource::releaseActive);
+    m_swapTimer.setSingleShot(true);
+    m_swapTimer.setInterval(kSwapMs);
+    connect(&m_swapTimer, &QTimer::timeout, this, [this] {
+        if (m_state == State::On && !m_shownPan.isEmpty() && !m_waterfalls.isEmpty()) {
+            emit swapped(m_shownPan, m_shownWaterfall, m_panId, *m_waterfalls.cbegin());
+        }
+    });
 }
 
 bool FlexAntennaIqSource::send(const QString& command, const RadioControlCompletion& reply)
@@ -118,6 +128,45 @@ bool FlexAntennaIqSource::retune(double centerMhz)
         && send(QStringLiteral("display pan set %1 center=%2").arg(m_panId).arg(centerMhz, 0, 'f', 6));
 }
 
+bool FlexAntennaIqSource::show(const QString& panId, const QString& waterfallId,
+                               const QStringList& panLook, const QStringList& waterfallLook)
+{
+    if (panId.isEmpty() || waterfallId.isEmpty()) {
+        if (!m_shownPan.isEmpty() && m_state == State::On) {
+            send(QStringLiteral("display pan set %1 fps=1").arg(m_panId));
+        }
+        hide();
+        return true;
+    }
+    if (m_state != State::On || m_waterfalls.isEmpty() || panId == m_panId) { return false; }
+    hide();
+    m_shownPan = panId;
+    m_shownWaterfall = waterfallId;
+    for (const QString& fields : waterfallLook) { alsoSet(waterfallId, fields); }
+    for (const QString& fields : panLook) { alsoSet(panId, fields); }
+    m_swapTimer.start();
+    return true;
+}
+
+void FlexAntennaIqSource::alsoSet(const QString& id, const QString& fields)
+{
+    if (m_state != State::On || id.isEmpty() || fields.isEmpty()) { return; }
+    if (id == m_shownPan) {
+        send(QStringLiteral("display pan set %1 %2").arg(m_panId, fields));
+    } else if (id == m_shownWaterfall && !m_waterfalls.isEmpty()) {
+        send(QStringLiteral("display panafall set %1 %2").arg(*m_waterfalls.cbegin(), fields));
+    }
+}
+
+void FlexAntennaIqSource::hide()
+{
+    m_swapTimer.stop();
+    if (m_shownPan.isEmpty()) { return; }
+    m_shownPan.clear();
+    m_shownWaterfall.clear();
+    emit swapped({}, {}, {}, {});
+}
+
 void FlexAntennaIqSource::finish(const RadioControlReply& result)
 {
     if (const AntennaIqCompletion completion = std::exchange(m_completion, {})) {
@@ -148,6 +197,7 @@ void FlexAntennaIqSource::stop()
 
 void FlexAntennaIqSource::remove()
 {
+    hide();
     // Until the radio reports it gone its reports are still kept back.
     m_state = State::Stopping;
     const quint64 run = m_run;
@@ -163,6 +213,7 @@ void FlexAntennaIqSource::remove()
 
 void FlexAntennaIqSource::gone()
 {
+    hide();
     ++m_run;
     m_state = State::Off;
     m_known.remove(m_panId);

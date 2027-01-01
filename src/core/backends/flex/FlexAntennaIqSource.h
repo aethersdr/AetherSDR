@@ -35,6 +35,16 @@ public:
     bool start(const AntennaIqRequest& request, AntennaIqCompletion completion);
     bool retune(double centerMhz);
     void stop();
+
+    // Shows its picture in place of another panadapter's. `look` is how that
+    // one is set up, one "key=value" each; what changes there later follows
+    // through alsoSet(). Empty IDs: each shows its own again.
+    bool show(const QString& panId, const QString& waterfallId,
+              const QStringList& panLook, const QStringList& waterfallLook);
+    void alsoSet(const QString& id, const QString& fields);
+    QString shownPan() const { return m_shownPan; }
+    QString shownWaterfall() const { return m_shownWaterfall; }
+
     // The connection is gone, and with it everything the radio held for it.
     void sessionEnded();
     bool active() const { return m_state != State::Off; }
@@ -55,6 +65,9 @@ signals:
     void sliceObserved(const AetherSDR::SliceObservation& observation);
     // It ended without stop(): the radio or another client removed it.
     void lost();
+    // The picture to take instead of that of `pan`; all empty: none.
+    void swapped(const QString& pan, const QString& waterfall,
+                 const QString& sourcePan, const QString& sourceWaterfall);
 
 private:
     enum class State { Off, Waiting, Creating, SettingUp, On, Stopping };
@@ -69,6 +82,7 @@ private:
     void releaseHeld();
     void removeSlice(int sliceId);
     void releaseActive();
+    void hide();
     bool send(const QString& command, const RadioControlCompletion& reply = {});
 
     Sink m_sink;
@@ -84,6 +98,9 @@ private:
     QList<DisplayObservation> m_held;  // about a new one, of whom it isn't clear yet
     QMap<int, SliceObservation> m_active;  // who was active, until its slice is gone
     QTimer m_sliceWindow;
+    QString m_shownPan;
+    QString m_shownWaterfall;
+    QTimer m_swapTimer;
     int m_otherCreations{0};
     QList<std::function<void()>> m_queued;
 };

@@ -119,6 +119,17 @@ public:
     // ypixels-1 = bottom/min_dbm), NOT as 0-65535 uint16 range.
     void setYPixels(quint32 streamId, int yPixels);
 
+    // Shows the picture of another panadapter as that of `pan`, whose own is
+    // dropped meanwhile. Both must be set up alike: it is decoded with the
+    // range and size of `pan`. Empty: everybody shows its own.
+    struct DisplaySwap {
+        quint32 pan{0};
+        quint32 waterfall{0};
+        quint32 sourcePan{0};
+        quint32 sourceWaterfall{0};
+    };
+    void swapDisplay(const DisplaySwap& swap);
+
     // Register/unregister pan and waterfall stream IDs we own.
     // Only registered streams are processed; others are dropped.
     void registerPanStream(quint32 streamId);
@@ -441,6 +452,8 @@ private:
     QMap<quint32, quint64> m_dbmRangeGenerations;
     quint64 m_nextDbmRangeGeneration{0};
     QMap<quint32, QPair<float,float>> m_pendingDbmRanges;  // streamId → pending echoed range
+    DisplaySwap m_displaySwap;     // m_streamMutex
+    quint32 shownStreamLocked(quint32 streamId, bool waterfall) const;
     QMap<quint32, int> m_yPixels;  // streamId → ypixels for FFT bin scaling
 
     QMap<quint32, FrameAssembler> m_frames;  // per-stream FFT frame assembly; m_streamMutex

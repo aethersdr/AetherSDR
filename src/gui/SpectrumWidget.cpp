@@ -16633,7 +16633,7 @@ void SpectrumWidget::renderGpuFrame(QRhiCommandBuffer* cb,
                 const bool showRfGain = shouldShowRfGainIndicator(
                     m_rfGainValue, m_rfGainNeutralValue);
                 if (m_wnbActive || showRfGain || !m_preampIndicator.isEmpty()
-                    || showProp || m_wideActive) {
+                    || showProp || m_wideActive || !m_shownAntenna.isEmpty()) {
                     QFont indFont(p.font().family(), 14, QFont::Bold);
                     p.setFont(indFont);
                     const QColor indicatorColor(0xc8, 0xd8, 0xe8, 180);
@@ -16655,6 +16655,9 @@ void SpectrumWidget::renderGpuFrame(QRhiCommandBuffer* cb,
 
                     if (m_wideActive) {
                         drawSegment(QStringLiteral("WIDE"), indicatorColor);
+                    }
+                    if (!m_shownAntenna.isEmpty()) {
+                        drawSegment(m_shownAntenna, indicatorColor);
                     }
                     if (!m_preampIndicator.isEmpty()) {
                         drawSegment(m_preampIndicator, indicatorColor);
@@ -18118,7 +18121,7 @@ void SpectrumWidget::paintEvent(QPaintEvent* ev)
         const bool showRfGain = shouldShowRfGainIndicator(
             m_rfGainValue, m_rfGainNeutralValue);
         if (m_wnbActive || showRfGain || !m_preampIndicator.isEmpty()
-            || showProp || m_wideActive) {
+            || showProp || m_wideActive || !m_shownAntenna.isEmpty()) {
             QFont indFont = p.font();
             indFont.setPointSize(18);
             indFont.setBold(true);
@@ -18148,6 +18151,9 @@ void SpectrumWidget::paintEvent(QPaintEvent* ev)
                 drawSegment(QStringLiteral("WIDE"), indicatorColor);
             }
 
+            if (!m_shownAntenna.isEmpty()) {
+                drawSegment(m_shownAntenna, wnbActiveColor);
+            }
             if (!m_preampIndicator.isEmpty()) {
                 drawSegment(m_preampIndicator, indicatorColor);
             }

@@ -1242,6 +1242,14 @@ MainWindow::MainWindow(QWidget* parent)
     m_aetherAgc->setSliceSource([this] { return activeSlice(); });
     m_diversity = new DiversityModel(m_radioModel, this);
     m_diversity->setSliceSource([this] { return activeSlice(); });
+    connect(m_diversity, &DiversityModel::changed, this, [this] {
+        const QString shown = m_diversity->isSecondShown() ? m_diversity->panId() : QString();
+        for (PanadapterModel* pan : m_radioModel.panadapters()) {
+            if (SpectrumWidget* sw = m_panStack ? m_panStack->spectrum(pan->panId()) : nullptr) {
+                sw->setShownAntenna(pan->panId() == shown ? m_diversity->antenna(true) : QString());
+            }
+        }
+    });
     m_diversity->setHeadingSource([this]() -> std::optional<double> {
         // With more than one it isn't known which of them turns these antennas.
         const GreenHeronApplet* applet = m_appletPanel ? m_appletPanel->greenHeronApplet() : nullptr;

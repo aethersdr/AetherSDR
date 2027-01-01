@@ -55,6 +55,11 @@ public:
     [[nodiscard]] bool canCompare() const;
     [[nodiscard]] bool isComparing() const { return m_comparing; }
     void setComparing(bool on);
+    // The panadapter shows the second antenna's picture instead of its own.
+    [[nodiscard]] bool canShowSecond() const { return m_on && m_secondHeld; }
+    [[nodiscard]] bool isSecondShown() const { return m_secondShown; }
+    void setSecondShown(bool on);
+    [[nodiscard]] QString panId() const;  // it works on, while on
     // Why it went off by itself, until it is used again.
     [[nodiscard]] QString lastNote() const { return m_note; }
 
@@ -143,6 +148,8 @@ private:
     bool m_comparing{false};
     bool m_writing{false};
     bool m_secondAlone{false};
+    bool m_secondShown{false};
+    bool m_wasShown{false};  // in this run: then its width is no longer ours
     int m_soundPan{50};       // of the main slice, before
     bool m_soundMuted{false};
     qint64 m_soundUntilMs{0}; // while the radio may still move it

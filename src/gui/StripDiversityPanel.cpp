@@ -45,7 +45,10 @@ StripDiversityPanel::StripDiversityPanel(QWidget* parent)
     m_compare->setObjectName(QStringLiteral("aetherDiversityCompare"));
     m_compare->setAccessibleName(tr("Compare with one antenna"));
     m_compare->setToolTip(tr("Plays the better antenna alone. Click again for Auto ESC."));
-    for (QPushButton* button : {m_div, m_auto, m_compare}) {
+    m_show = new QPushButton;
+    m_show->setObjectName(QStringLiteral("aetherDiversityShow"));
+    m_show->setAccessibleName(tr("Second antenna in the panadapter"));
+    for (QPushButton* button : {m_div, m_auto, m_compare, m_show}) {
         button->setCheckable(true);
         stagelight::styleToggle(button);
         toolbar->addWidget(button);
@@ -65,6 +68,12 @@ StripDiversityPanel::StripDiversityPanel(QWidget* parent)
     connect(m_compare, &QPushButton::clicked, this, [this](bool on) {
         if (m_model) {
             m_model->setComparing(on);
+        }
+        refresh();
+    });
+    connect(m_show, &QPushButton::clicked, this, [this](bool on) {
+        if (m_model) {
+            m_model->setSecondShown(on);
         }
         refresh();
     });
@@ -175,10 +184,12 @@ void StripDiversityPanel::refresh()
         const QSignalBlocker div(m_div);
         const QSignalBlocker automatic(m_auto);
         const QSignalBlocker compare(m_compare);
+        const QSignalBlocker show(m_show);
         const QSignalBlocker phase(m_phase);
         const QSignalBlocker gain(m_gain);
         m_div->setChecked(pair);
         m_auto->setChecked(on);
+        m_show->setChecked(on && m_model->isSecondShown());
         m_compare->setChecked(on && m_model->isComparing());
         if (slice) {
             m_phase->setValue(slice->escPhaseShift() * kDegrees);
@@ -200,6 +211,14 @@ void StripDiversityPanel::refresh()
     const QString first = m_model ? m_model->antenna(false) : QString();
     const QString second = m_model ? m_model->antenna(true) : QString();
     m_view->setAntennas(first, second);
+    const QString show = tr("Show %1").arg(second.isEmpty() ? tr("second antenna") : second);
+    if (m_show->text() != show) {
+        m_show->setText(show);
+        m_show->setAccessibleName(tr("%1 in the panadapter").arg(show));
+    }
+    m_show->setEnabled(on && m_model->canShowSecond());
+    m_show->setToolTip(on ? tr("The panadapter shows this antenna. What you hear doesn't change.")
+                          : tr("Turn on Auto ESC first."));
     m_view->setSetting(slice ? slice->escPhaseShift() : 0.0, slice ? slice->escGain() : 0.0, esc);
 
     const QString alone = on && m_model->isSecondAlone() ? second

@@ -96,6 +96,7 @@ struct Radio : PanControlFixture {
         accept(QStringLiteral("stream create type=dax_iq daxiq_channel=4"), QStringLiteral("0x20000000"));
         stream(4, 0x20000000, kPan);
         status(QStringLiteral("display pan %1").arg(kHidden), {{"client_handle", "0x71"}, {"center", "7.2"}});
+        status(QStringLiteral("display waterfall 0x42000001"), {{"client_handle", "0x71"}, {"panadapter", kHidden}});
         accept(QStringLiteral("display panafall create"), kHidden + QStringLiteral(",0x42000001"));
         for (const char* set : {"rxant=ANT2", "center=", "rfgain=8", "fps=", "daxiq_channel=3"}) {
             accept(QStringLiteral("display pan set %1 %2").arg(kHidden, QLatin1String(set)));
@@ -377,6 +378,27 @@ private slots:
         QVERIFY(!r.model.lastNote().isEmpty());
     }
 
+    void showingTheSecondAntennaChangesNothingElse()
+    {
+        Radio r;
+        r.model.setSecondShown(true);
+        QVERIFY(!r.model.isSecondShown());  // nothing to show yet
+        r.lend();
+        QVERIFY(r.until(Activity::Measuring, 5));
+        QVERIFY(r.until(Activity::Steering, 5));
+        r.model.setSecondShown(true);
+        QVERIFY(r.model.isSecondShown());
+        QCOMPARE(r.model.panId(), kPan);
+        r.play(2.0);
+        QCOMPARE(r.model.activity(), Activity::Steering);
+        QCOMPARE(r.radio.panadapters().size(), 1);
+        r.model.setSecondShown(false);
+        QVERIFY(!r.model.isSecondShown() && r.model.isOn());
+        r.model.setSecondShown(true);
+        r.model.setOn(false);
+        QVERIFY(!r.model.isSecondShown() && r.gaveBack());
+    }
+
     void unmutingTheMainSliceEndsIt()
     {
         Radio r;
@@ -492,17 +514,20 @@ private slots:
     {
         QTest::addColumn<QString>("difference");
         QTest::addColumn<bool>("removed");
-        QTest::newRow("as it was left") << QString() << true;
-        QTest::newRow("another antenna") << "rxant=ANT1" << false;
-        QTest::newRow("moved") << "center=7.1" << false;
-        QTest::newRow("zoomed") << "bandwidth=0.1" << false;
-        QTest::newRow("another DAX IQ channel") << "daxiq_channel=1" << false;
-        QTest::newRow("a slice on it") << "slice" << false;
+        QTest::addColumn<bool>("shown");
+        QTest::newRow("as it was left") << QString() << true << false;
+        QTest::newRow("zoomed while shown") << "bandwidth=0.1" << true << true;
+        QTest::newRow("another antenna") << "rxant=ANT1" << false << false;
+        QTest::newRow("moved") << "center=7.1" << false << false;
+        QTest::newRow("zoomed") << "bandwidth=0.1" << false << false;
+        QTest::newRow("another DAX IQ channel") << "daxiq_channel=1" << false << false;
+        QTest::newRow("a slice on it") << "slice" << false << true;
     }
     void whatACrashLeftIsGivenBack()
     {
         QFETCH(QString, difference);
         QFETCH(bool, removed);
+        QFETCH(bool, shown);
         const auto note = [](Radio& r) {
             return r.radio.settingsScope().featureExact(QStringLiteral("AutoEsc"));
         };
@@ -511,6 +536,7 @@ private slots:
             TxOperationIntegrationTestAccess::serial(r.radio, QStringLiteral("CRASH-1"));
             r.lend();
             QCOMPARE(note(r)["antenna"].toString(), QStringLiteral("ANT2"));
+            if (shown) { r.model.setSecondShown(true); QVERIFY(r.model.isSecondShown()); }
             TxOperationIntegrationTestAccess::disconnected(r.radio);  // nothing could be given back
             r.backend->connected = false;
         }
