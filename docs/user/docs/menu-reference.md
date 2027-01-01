@@ -132,6 +132,10 @@ The Minimize and Full Screen keys can be rebound in **Settings → Configure Sho
 
 *The Help menu.*
 
+<img src="/img/screens/whats-new.png" width="820" alt="What's New window with a round close button in its top-right corner. The heading gives the AetherSDR version, the release title and the release date, above a scrollable panel of release notes: a summary and a Before you update list with links to the changes. A Find button sits at the bottom right." />
+
+*The What's New window. Example: the notes of v26.12.4.*
+
 | Item | What it does |
 |------|-------------|
 | **AetherSDR Documentation** | Opens this documentation site in your browser. |
