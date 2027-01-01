@@ -1,5 +1,6 @@
 #include "FlexBackend.h"
-#include "models/RadioStatusOwnership.h"
+#include "FlexCreateReply.h"
+#include "core/StreamStatus.h"
 
 #include <QPointer>
 #include <QStringList>
@@ -10,7 +11,7 @@ namespace {
 
 QString displayId(const QString& id)
 {
-    return id.size() <= 16 ? RadioStatusOwnership::normalizedFlexId(id) : QString();
+    return id.size() <= 16 ? normalizedFlexId(id) : QString();
 }
 
 bool radioRejected(const RadioControlReply& reply)
@@ -133,7 +134,7 @@ ReceiveDispatch FlexBackend::requestPanLifecycle(const PanLifecycleRequest& requ
         const auto decode = [complete](const RadioControlReply& result) {
             QString id;
             if (result.kind == RadioControlReply::Kind::Accepted && result.message.size() <= 4096) {
-                id = RadioStatusOwnership::parsePanafallCreatePanId(result.message);
+                id = FlexCreateReply::parsePanafallCreatePanId(result.message);
             }
             if (result.kind == RadioControlReply::Kind::Accepted && id.isEmpty()) {
                 complete({{RadioControlReply::Kind::Failed, -1, QStringLiteral("invalid pan creation reply")}, {}, {}});

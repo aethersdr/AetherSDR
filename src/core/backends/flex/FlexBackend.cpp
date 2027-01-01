@@ -109,6 +109,10 @@ FlexBackend::FlexBackend(QObject* parent)
     connect(&m_statusIngress, &FlexStatusIngress::profileChanged, this, &IRadioBackend::profileChanged);
     connect(&m_statusIngress, &FlexStatusIngress::audioStreamChanged, this, &IRadioBackend::audioStreamChanged);
     connect(&m_statusIngress, &FlexStatusIngress::daxTxStreamChanged, this, &IRadioBackend::daxTxStreamChanged);
+    connect(&m_statusIngress, &FlexStatusIngress::clientHandleReceived, this, &FlexBackend::clientHandleReceived);
+    connect(&m_statusIngress, &FlexStatusIngress::radioMessageReceived, this, &FlexBackend::radioMessageReceived);
+    connect(&m_statusIngress, &FlexStatusIngress::tuneOutputAvailabilityChanged,
+            this, &FlexBackend::tuneOutputAvailabilityChanged);
     connect(&m_statusIngress, &FlexStatusIngress::fileUpdateReported, this, &FlexBackend::fileUpdateReported);
     connect(&m_statusIngress, &FlexStatusIngress::txBandChanged, this, &FlexBackend::txBandChanged);
     connect(&m_statusIngress, &FlexStatusIngress::streamStatusObserved, this, &FlexBackend::streamStatusObserved);

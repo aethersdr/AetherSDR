@@ -191,20 +191,20 @@ TCP COMMAND PIPELINE (bidirectional):
               │
               ▼ CONNECTION THREAD
         RadioConnection.processLine()
-              │ emits statusReceived, commandResponse
-              ▼ [auto-queued signal to MAIN]
-        RadioModel.onStatusReceived()                                    [MAIN]
+              │ emits lineReceived(line, epoch)
+              ▼ [one queued hop to MAIN]
+        FlexStatusIngress → FlexBackend → typed model receivers           [MAIN]
               │
-              ├─→ SliceModel.applyStatus()      ──→ GUI signals
-              ├─→ PanadapterModel.applyStatus()  ──→ SpectrumWidget
-              ├─→ TransmitModel.applyStatus()    ──→ TxApplet
-              ├─→ TunerModel.applyStatus()       ──→ TunerApplet
-              ├─→ EqualizerModel.applyStatus()   ──→ EqApplet
-              ├─→ MeterModel.registerMeter()     ──→ meter definitions
-              └─→ Multi-Flex client tracking     ──→ TitleBar badge
+              ├─→ SliceModel.applyChanges()            ──→ GUI signals
+              ├─→ PanadapterModel.applyDisplayValues() ──→ SpectrumWidget
+              ├─→ TransmitModel.applyChanges()         ──→ TxApplet
+              ├─→ TunerModel.applyChanges()            ──→ TunerApplet
+              ├─→ EqualizerModel.applyEqStatus()       ──→ EqApplet
+              ├─→ MeterModel.defineMeter()             ──→ meter definitions
+              └─→ Multi-Flex client tracking           ──→ TitleBar badge
 
-        RadioModel.onCommandResponse()                                   [MAIN]
-              │ looks up callback by sequence number
+        RadioConnection.commandResponse → FlexCommandSession              [MAIN]
+              │ matches the session and sequence number
               └─→ invokes callback on main thread (safe model access)
 
 EXTERNAL CONTROL PIPELINES:                 ◄── EXTCONTROLLERS THREAD
@@ -275,7 +275,8 @@ model event loop. This split isolates Flex DAX audio and established TX chrono;
 it does not claim that every radio/control path survives a stalled GUI.
 
 **Cross-thread signals (auto-queued):**
-- Connection → Main: statusReceived, messageReceived, commandResponse, pingRttMeasured
+- Connection → Main: `lineReceived(line, epoch)` to `FlexStatusIngress`,
+  `commandResponse` to `FlexCommandSession`, `pingRttMeasured` to `FlexLanSession`
 - Main → Connection: writeCommand (via QMetaObject::invokeMethod), connectToRadio, disconnectFromRadio
 - Network → Main: spectrumReady, waterfallRowReady, meterDataReady, daxAudioReady
 - Network → Audio: audioDataReady

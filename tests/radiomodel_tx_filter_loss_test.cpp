@@ -1,3 +1,4 @@
+#include "FlexStatusTestSupport.h"
 #include "TestSettingsProfile.h"
 #include "core/AppSettings.h"
 #include "models/MeterModel.h"
@@ -62,7 +63,7 @@ struct Fixture {
 
     void reportTransmitting(bool on)
     {
-        model.handleStatusForTest(QStringLiteral("interlock"),
+        FlexStatusTestPeer::status(model, QStringLiteral("interlock"),
             {{"tx_client_handle", "0x0"}, {"state", on ? "TRANSMITTING" : "READY"}});
     }
 
@@ -76,7 +77,7 @@ struct Fixture {
 
     void reportTxSlice(const QString& mode)
     {
-        model.handleStatusForTest(QStringLiteral("slice 0"),
+        FlexStatusTestPeer::status(model, QStringLiteral("slice 0"),
             {{"in_use", "1"}, {"client_handle", "0x0"}, {"pan", "0x40000000"},
              {"mode", mode}, {"tx", "1"}});
     }

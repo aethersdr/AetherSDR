@@ -1,5 +1,6 @@
 // Production encoder and admission; no socket is initialized. The queued
 // writer is pinned in session_control_test.
+#include "FlexStatusTestSupport.h"
 #include "RadioSetupControlFixture.h"
 #include "core/FirmwareUploader.h"
 #include "core/backends/FileTransferOperation.h"
@@ -256,7 +257,7 @@ private slots:
         Fixture docker;
         docker.backend->setModelProvider([] { return QStringLiteral("FLEX-8600"); });
         QVERIFY(!docker.begin(FileTransferPurpose::DockerWaveform));
-        docker.model.handleLineForTest(QStringLiteral("S0|waveform wfp_status power=on ready=true"));
+        FlexStatusTestPeer::line(docker.model, QStringLiteral("S0|waveform wfp_status power=on ready=true"));
         QVERIFY(docker.begin(FileTransferPurpose::DockerWaveform));
     }
 

@@ -1,3 +1,4 @@
+#include "FlexStatusTestSupport.h"
 #include "TestSettingsProfile.h"
 #include "SeamThreadAffinityProbe.h"
 #include "core/backends/flex/FlexBackend.h"
@@ -27,13 +28,13 @@ public:
     // A disconnect that lands after a new connect has begun.
     static void lateDisconnect(RadioModel& radio)
     {
-        radio.m_connectedStatusEpoch = radio.beginStatusSession();
-        radio.beginStatusSession();
+        radio.m_connectedStatusEpoch = FlexStatusTestPeer::beginSession(radio);
+        FlexStatusTestPeer::beginSession(radio);
         radio.onDisconnected();
     }
     static void endingDisconnect(RadioModel& radio)
     {
-        radio.m_connectedStatusEpoch = radio.beginStatusSession();
+        radio.m_connectedStatusEpoch = FlexStatusTestPeer::beginSession(radio);
         radio.onDisconnected();
     }
     static void fft(PanadapterStream& stream, quint32 id, quint32 sequence)

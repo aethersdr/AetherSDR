@@ -5,6 +5,7 @@
 // AudioEngine runs on its own thread, as in the app: it learns the stream ID through a
 // queued call, after RadioModel has it. A fake Flex; no socket is opened to a radio.
 
+#include "FlexStatusTestSupport.h"
 #include "FlexCommandTestSupport.h"
 #include "FlexSliceStatusTestSupport.h"
 #include "TestSettingsProfile.h"
@@ -107,7 +108,7 @@ struct Radio {
             {QStringLiteral("RF_frequency"), QStringLiteral("14.200000")}});
         // A stream that came and went leaves the state of a session that never had one.
         status(QStringLiteral("0x4a000001"), false);
-        model.handleStatusForTest(QStringLiteral("stream 0x4a000001 removed"), {});
+        FlexStatusTestPeer::status(model, QStringLiteral("stream 0x4a000001 removed"), {});
         while (FlexCommandTestAccess::takeFirstReply(model)) {}
     }
     ~Radio()
@@ -118,7 +119,7 @@ struct Radio {
     }
     void status(const QString& id, bool selected)
     {
-        model.handleStatusForTest(QStringLiteral("stream ") + id, {
+        FlexStatusTestPeer::status(model, QStringLiteral("stream ") + id, {
             {QStringLiteral("type"), QStringLiteral("dax_tx")},
             {QStringLiteral("client_handle"), QStringLiteral("0x12345678")},
             {QStringLiteral("tx"), selected ? QStringLiteral("1") : QStringLiteral("0")}});

@@ -1,4 +1,5 @@
 // Socket-free production TX Band Settings controls with injected command replies.
+#include "FlexStatusTestSupport.h"
 #include "TestSettingsProfile.h"
 #include "core/AppSettings.h"
 #include "core/backends/flex/FlexBackend.h"
@@ -85,7 +86,7 @@ struct Fixture {
 
     void current(int bandId, bool suppressed)
     {
-        radio.handleStatusForTest(QStringLiteral("interlock band %1").arg(bandId),
+        FlexStatusTestPeer::status(radio, QStringLiteral("interlock band %1").arg(bandId),
             {{QStringLiteral("band_name"), bandId == 5 ? QStringLiteral("40") : QStringLiteral("20")},
              {QStringLiteral("tune_tx_suppress"), suppressed ? QStringLiteral("1") : QStringLiteral("0")}});
     }
@@ -298,7 +299,7 @@ void followsTheRadio()
 {
     Fixture f(QStringLiteral("4.3.16.42034"));
     f.radio.transmitModel().setActiveProfile(QStringLiteral("Default"));
-    f.radio.handleStatusForTest(QStringLiteral("transmit band 5"),
+    FlexStatusTestPeer::status(f.radio, QStringLiteral("transmit band 5"),
         {{QStringLiteral("band_name"), QStringLiteral("40")}, {QStringLiteral("rfpower"), QStringLiteral("30")}});
     f.commands.clear();
     TxBandDialog dialog(&f.radio);
@@ -310,11 +311,11 @@ void followsTheRadio()
     QPointer<QLineEdit> rf = fieldNamed(dialog, QStringLiteral("RF power percent, band 40"));
     check(rf && rf->text() == QStringLiteral("30"), "the RF power field shows the band's value");
 
-    f.radio.handleStatusForTest(QStringLiteral("transmit band 5"), {{QStringLiteral("rfpower"), QStringLiteral("55")}});
+    FlexStatusTestPeer::status(f.radio, QStringLiteral("transmit band 5"), {{QStringLiteral("rfpower"), QStringLiteral("55")}});
     QApplication::processEvents();
     check(rf && rf->text() == QStringLiteral("55"), "a band value the radio reports reaches the open table");
 
-    f.radio.handleStatusForTest(QStringLiteral("interlock band 5"), {{QStringLiteral("tx1_enabled"), QStringLiteral("1")}});
+    FlexStatusTestPeer::status(f.radio, QStringLiteral("interlock band 5"), {{QStringLiteral("tx1_enabled"), QStringLiteral("1")}});
     QApplication::processEvents();
     QCheckBox* tx1 = nullptr;
     for (QCheckBox* box : dialog.findChildren<QCheckBox*>()) {
@@ -327,7 +328,7 @@ void followsTheRadio()
     rf->setFocus();
     rf->selectAll();
     QTest::keyClicks(rf, QStringLiteral("4"));
-    f.radio.handleStatusForTest(QStringLiteral("transmit band 5"), {{QStringLiteral("rfpower"), QStringLiteral("60")}});
+    FlexStatusTestPeer::status(f.radio, QStringLiteral("transmit band 5"), {{QStringLiteral("rfpower"), QStringLiteral("60")}});
     QApplication::processEvents();
     check(rf->text() == QStringLiteral("4"), "a field being typed in keeps the operator's text");
     rf->undo();
@@ -344,14 +345,14 @@ void followsTheRadio()
           "a new TX profile rebuilds the table from the radio's values");
     check(dialog.findChildren<QLineEdit*>().size() == 2 * f.radio.txBandSettings().size(),
           "the rebuilt table has one row per band");
-    f.radio.handleStatusForTest(QStringLiteral("transmit band 7"),
+    FlexStatusTestPeer::status(f.radio, QStringLiteral("transmit band 7"),
         {{QStringLiteral("band_name"), QStringLiteral("30")}, {QStringLiteral("rfpower"), QStringLiteral("25")}});
     QApplication::processEvents();
     QLineEdit* added = fieldNamed(dialog, QStringLiteral("RF power percent, band 30"));
     check(added && added->text() == QStringLiteral("25"), "a band the radio adds gets its own row");
-    f.radio.handleStatusForTest(QStringLiteral("transmit band 8"), {{QStringLiteral("rfpower"), QStringLiteral("20")}});
+    FlexStatusTestPeer::status(f.radio, QStringLiteral("transmit band 8"), {{QStringLiteral("rfpower"), QStringLiteral("20")}});
     QApplication::processEvents();
-    f.radio.handleStatusForTest(QStringLiteral("interlock band 8"), {{QStringLiteral("band_name"), QStringLiteral("17")}});
+    FlexStatusTestPeer::status(f.radio, QStringLiteral("interlock band 8"), {{QStringLiteral("band_name"), QStringLiteral("17")}});
     QApplication::processEvents();
     check(fieldNamed(dialog, QStringLiteral("RF power percent, band 17")) != nullptr,
           "a band whose name arrives later is rebuilt under its name");

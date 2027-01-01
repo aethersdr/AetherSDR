@@ -11,6 +11,7 @@
 // connection records writes in memory and delivers replies through its ordinary
 // commandResponse signal. No radio peer is connected.
 
+#include "FlexStatusTestSupport.h"
 #include "FlexCommandTestSupport.h"
 #include "TestSettingsProfile.h"
 #include "core/AppSettings.h"
@@ -161,7 +162,7 @@ void headlessSpeaker()
                      [&](const PcmFrame& frame) { demod.append(frame); });
     const QString object = QStringLiteral("stream 0x04000008");
     auto status = [&](const QString& owner) {
-        radio.handleStatusForTest(object, {{QStringLiteral("type"), QStringLiteral("remote_audio_rx")},
+        FlexStatusTestPeer::status(radio, object, {{QStringLiteral("type"), QStringLiteral("remote_audio_rx")},
                                            {QStringLiteral("client_handle"), owner}});
     };
     auto feed = [&](int seq) {
@@ -180,7 +181,7 @@ void headlessSpeaker()
            && mix[0].samples().constData() == demod[0].samples().constData()
            && radio.dataLiveness().audioMs >= 0);
     status(QStringLiteral("0x22222222"));
-    radio.handleStatusForTest(object, {{QStringLiteral("compression"), QStringLiteral("NONE")}});
+    FlexStatusTestPeer::status(radio, object, {{QStringLiteral("compression"), QStringLiteral("NONE")}});
     feed(2);
     report("conflicting client revokes delivery and freshness",
            mix.size() == 2 && !mix[0].current() && radio.dataLiveness().audioMs < 0);
@@ -191,7 +192,7 @@ void headlessSpeaker()
     report("malformed owner revokes a selected mix", mix.size() == 3 && !mix[2].current());
     status(QStringLiteral("0x12345678"));
     feed(5);
-    radio.handleStatusForTest(object + QStringLiteral(" removed"), {});
+    FlexStatusTestPeer::status(radio, object + QStringLiteral(" removed"), {});
     feed(6);
     report("readoption starts fresh and removal stops both taps",
            mix.size() == 4 && demod.size() == 4 && mix[3].firstSample() == 0
@@ -226,21 +227,21 @@ void headlessSpeaker()
     report("resumed playback preserves the original cursor",
            played.size() == 2 && played.last().firstSample() == 3 * 128);
     feed(4);
-    radio.handleStatusForTest(object + QStringLiteral(" removed"), {});
+    FlexStatusTestPeer::status(radio, object + QStringLiteral(" removed"), {});
     QCoreApplication::sendPostedEvents(&device);
     report("stream retirement revokes both device and model PCM",
            played.size() == 2 && !played.last().current() && !mix.last().current());
     status(QStringLiteral("0x12345678"));
     VitaSequenceLossLogTestAccess::feedMix(*radio.panStream(), 0x04000008, 0);
-    radio.handleStatusForTest(object, {{QStringLiteral("type"), QStringLiteral("dax_rx")},
+    FlexStatusTestPeer::status(radio, object, {{QStringLiteral("type"), QStringLiteral("dax_rx")},
                                        {QStringLiteral("client_handle"), QStringLiteral("0x12345678")}});
-    radio.handleStatusForTest(object, {{QStringLiteral("compression"), QStringLiteral("NONE")}});
+    FlexStatusTestPeer::status(radio, object, {{QStringLiteral("compression"), QStringLiteral("NONE")}});
     feed(1);
     QCoreApplication::sendPostedEvents(&device);
     report("reassignment to DAX retires both queues even after partial status",
            played.size() == 2 && demod.size() == 9 && radio.dataLiveness().audioMs < 0);
     playback->close();
-    radio.handleStatusForTest(object + QStringLiteral(" removed"), {});
+    FlexStatusTestPeer::status(radio, object + QStringLiteral(" removed"), {});
     status(QStringLiteral("0x12345678"));
     demod.clear();
     // Hold the owner event loop while the worker delivers 512 ms of PCM.
@@ -368,7 +369,7 @@ void lineOutOwnsReceiveWithoutPcPlayback()
         report("replacement reply adopts the current recording stream",
                state["stream_id_known"].toBool() && state["owned_by_us"].toBool()
                && !state["create_pending"].toBool() && !state["remove_requested"].toBool());
-        radio.handleStatusForTest(QStringLiteral("stream 0x04000009"),
+        FlexStatusTestPeer::status(radio, QStringLiteral("stream 0x04000009"),
             {{QStringLiteral("type"), QStringLiteral("remote_audio_rx")},
              {QStringLiteral("client_handle"), QStringLiteral("0x12345678")}});
         Access::drainCommands(radio);
@@ -459,7 +460,7 @@ int main(int argc, char** argv)
 
     // The radio reports the stream; it keeps flowing, so a gap across the
     // status line is a real one.
-    radio.handleStatusForTest(object, {{QStringLiteral("type"), QStringLiteral("remote_audio_rx")},
+    FlexStatusTestPeer::status(radio, object, {{QStringLiteral("type"), QStringLiteral("remote_audio_rx")},
                                        {QStringLiteral("compression"), QStringLiteral("none")}});
     VitaSequenceLossLogTestAccess::feedMeter(*stream, id, 5);  // 3..4 missing
     VitaSequenceLossLogTestAccess::flush(*stream);
@@ -467,7 +468,7 @@ int main(int argc, char** argv)
     VitaSequenceLossLogTestAccess::feedMeter(*stream, id, 6);
 
     // The radio removes it; the next stream with this id starts over.
-    radio.handleStatusForTest(object + QStringLiteral(" removed"), {});
+    FlexStatusTestPeer::status(radio, object + QStringLiteral(" removed"), {});
     VitaSequenceLossLogTestAccess::feedMeter(*stream, id, 0);  // old instance ended at 6
     report("removed: a re-created stream's first packet counts no error",
            stream->packetErrorCount() == 2);

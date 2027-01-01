@@ -66,9 +66,9 @@ public:
     DaxReceive* daxReceive() const override;
     PanadapterStream* panStream()  const { return m_panStream; }
 
-    // Every Flex wire line reaches the model through this status ingress: one
-    // queued hop on the owner's thread, fenced by route and epoch, in wire
-    // order. It lives on this thread, not a worker's.
+    quint64 statusEpoch() const { return m_statusIngress.epoch(); }
+    void retireStatusSession(quint64 epoch) { m_statusIngress.retire(epoch); }
+    // Backend decoders and tests only. Model receivers use the typed signals.
     FlexStatusIngress* statusIngress() { return &m_statusIngress; }
     FlexCommandSession& commandSession();
     void setCommandSessionForTest(FlexCommandSession* session) { initializeCommands(); m_commandsForTest = session; }
@@ -307,6 +307,9 @@ public:
     void clearExtensionHandles();
 
 signals:
+    void clientHandleReceived();
+    void radioMessageReceived(const QString& text, AetherSDR::MessageSeverity severity);
+    void tuneOutputAvailabilityChanged();
     // The radio's report on a firmware image (Flex-only; RadioModel relays it).
     void fileUpdateReported(const AetherSDR::FirmwareUpdateStatus& status);
     // A band's TX settings (Flex-only; RadioModel keeps the table).
