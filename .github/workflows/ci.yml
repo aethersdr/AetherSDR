@@ -773,55 +773,107 @@ jobs:
           path: D:\sccache
           key: ${{ steps.msvc-cache.outputs.prefix }}${{ github.run_id }}
 
-  # Chooses where check-macos runs. Once a maintainer's Mac has passed this PR's
-  # head (macos-backup.yml), check-macos has nothing left to build, so it goes
-  # to Linux and ends in seconds instead of waiting for a hosted Mac. On a first
-  # attempt there is no pass yet; macos-runner-retry.yml and the maintainers'
-  # controller re-run this job, and with it check-macos, once there may be one.
-  # The status must come from a finished, successful run of that workflow on its
-  # own branch; anything else, an API error included, means a hosted Mac. main
-  # always builds, because its runs save the caches.
-  macos-runner:
+  # ac-mac-ci offers a slot only after checking the author, fork and merge
+  # parents. This job can observe a dispatch, never dispatch PR code itself.
+  # While check-macos-hosted waits for a Mac, a maintainer's other Macs may
+  # build the same head. This job then runs again and accepts their pass.
+  macos-farm:
+    if: >-
+      github.event_name == 'pull_request' &&
+      github.event.pull_request.user.type == 'User' &&
+      contains(fromJSON('["OWNER","MEMBER","COLLABORATOR"]'), github.event.pull_request.author_association)
     runs-on: ubuntu-latest
+    timeout-minutes: 50
     permissions:
-      statuses: read
       actions: read
     outputs:
-      passed: ${{ steps.backup.outputs.passed }}
+      route: ${{ steps.follow.outputs.route || steps.offer.outputs.route }}
+    env:
+      GH_TOKEN: ${{ github.token }}
     steps:
-      - name: Look for a pass from a maintainer's Mac
-        id: backup
-        if: github.event_name == 'pull_request'
+      - name: Give the farm one minute to pick up this merge
+        id: offer
         env:
-          GH_TOKEN: ${{ github.token }}
-          SHA: ${{ github.event.pull_request.head.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
         run: |
-          api="repos/$GITHUB_REPOSITORY"
-          url=$(gh api "$api/commits/$SHA/statuses?per_page=100" --jq '[.[] | select(.context == "macOS backup")][0]
-            | select(.state == "success" and .creator.login == "github-actions[bot]") | .target_url') || exit 0
-          run=${url##*/}
-          [[ "$run" =~ ^[0-9]+$ ]] || exit 0
-          from=$(gh api "$api/actions/runs/$run" --jq '"\(.path) \(.event) \(.head_branch) \(.conclusion)"') || exit 0
-          if [ "$from" = ".github/workflows/macos-backup.yml workflow_dispatch macos-backup success" ]; then
-            echo "passed=true" >> "$GITHUB_OUTPUT"
-            echo "::notice title=Built and tested on the backup Mac::$url"
+          api="repos/$GITHUB_REPOSITORY/actions"
+          # The newest finished build of this head, from the dispatch branch only.
+          passed=$(timeout 10 gh api "$api/workflows/macos-backup.yml/runs?branch=macos-backup&event=workflow_dispatch&per_page=100" \
+            | jq -r --arg head " $HEAD_SHA " '[.workflow_runs[] |
+              select((.display_title | contains($head)) and .path == ".github/workflows/macos-backup.yml"
+                and .head_branch == "macos-backup" and .event == "workflow_dispatch"
+                and (.conclusion == "success" or .conclusion == "failure"))][0] |
+              select(.conclusion == "success") | .html_url') || passed=
+          if [ -n "$passed" ]; then
+            echo "::notice title=Built and tested on a maintainer's Mac::$passed"
+            echo "route=passed" >> "$GITHUB_OUTPUT"
+            exit 0
           fi
+          SECONDS=0
+          job=$(timeout 10 gh api "$api/runs/$GITHUB_RUN_ID/attempts/$GITHUB_RUN_ATTEMPT/jobs" \
+            --jq '.jobs[] | select(.name == "macos-farm") | .id') || job=
+          title="macOS backup $job $HEAD_SHA $GITHUB_SHA aether-mac-farm"
+          while [[ "$job" =~ ^[0-9]+$ ]] && (( SECONDS < 60 )); do
+            runs=$(timeout "$((60 - SECONDS))" gh api "$api/workflows/macos-backup.yml/runs?branch=macos-backup&event=workflow_dispatch&per_page=30") || break
+            run=$(jq -r --arg title "$title" '.workflow_runs[] |
+              select(.display_title == $title and .path == ".github/workflows/macos-backup.yml"
+                and .head_branch == "macos-backup" and .event == "workflow_dispatch"
+                and .run_attempt == 1 and .status == "in_progress") | .id' <<< "$runs")
+            if [[ "$run" =~ ^[0-9]+$ ]] && (( SECONDS < 60 )); then
+              worker=$(timeout "$((60 - SECONDS))" gh api "$api/runs/$run/attempts/1/jobs" --jq '
+                .jobs[] | select(.name == "check-macos-backup" and .status == "in_progress"
+                  and .labels == ["aether-mac-farm"] and .runner_id > 0) | .id') || break
+              if [[ "$worker" =~ ^[0-9]+$ ]] && (( SECONDS < 60 )); then
+                echo "run=$run" >> "$GITHUB_OUTPUT"
+                echo "worker=$worker" >> "$GITHUB_OUTPUT"
+                exit 0
+              fi
+            fi
+            if (( SECONDS < 60 )); then sleep "$((SECONDS < 55 ? 5 : 60 - SECONDS))"; fi
+          done
+          echo "No farm pickup. Requesting a hosted Mac."
+          echo "route=hosted" >> "$GITHUB_OUTPUT"
 
-  # macOS build check — runs on every PR (no path gating), same rationale
-  # as check-windows above.  Catches Q_OS_MACOS / CoreAudio / Cocoa-bridge
-  # breakage that Linux clang misses, which is otherwise only discovered
-  # at release tag time by macos-dmg.yml.  Build-only (no code signing,
-  # no DMG, no notarization — those stay in macos-dmg.yml on tag push).
-  # Apple Silicon runner only; Intel coverage remains release-time-only.
+      # The worker checks for this exact running step before checkout. A late
+      # pickup cannot start a build once the offer has closed.
+      - name: Follow farm run ${{ steps.offer.outputs.run }}
+        id: follow
+        if: steps.offer.outputs.run != ''
+        env:
+          RUN: ${{ steps.offer.outputs.run }}
+          WORKER: ${{ steps.offer.outputs.worker }}
+        run: |
+          echo "::notice::Following $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$RUN/job/$WORKER"
+          url="repos/$GITHUB_REPOSITORY/actions/jobs/$WORKER"
+          while true; do
+            # Once accepted, loss of visibility is not proof the Mac stopped.
+            job=$(timeout 15 gh api "$url") || { sleep 10; continue; }
+            result=$(jq -r 'select(.status == "completed") |
+              if any(.steps[]; .name == "Record that the build reached a verdict" and .conclusion == "success")
+              then .conclusion else "infrastructure" end' <<< "$job")
+            case "$result" in
+              success) echo "route=passed" >> "$GITHUB_OUTPUT"; exit 0 ;;
+              failure) echo "::error::Mac farm build or tests failed"; exit 1 ;;
+              infrastructure|cancelled|timed_out)
+                echo "::warning::Farm job ended without a verdict. Requesting a hosted Mac."
+                echo "route=hosted" >> "$GITHUB_OUTPUT"
+                exit 0 ;;
+              "") sleep 10 ;;
+              *) echo "::error::Unexpected farm result"; exit 1 ;;
+            esac
+          done
+
+  # The hosted path has a distinct name so older controllers never race it.
+  # main always builds here to publish caches.
   check-macos:
-    needs: macos-runner
-    # Without an answer from macos-runner it builds on a hosted Mac.
-    if: ${{ !cancelled() }}
-    runs-on: ${{ needs.macos-runner.outputs.passed == 'true' && 'ubuntu-latest' || 'macos-15' }}
+    name: check-macos-hosted
+    needs: macos-farm
+    if: >-
+      !cancelled() && (needs.macos-farm.result == 'skipped' ||
+      (needs.macos-farm.result == 'success' && needs.macos-farm.outputs.route == 'hosted'))
+    runs-on: macos-15
     permissions:
       contents: read
-      statuses: read
-      actions: read
 
     # One place each for the two versions this job pins, and for the deployment
     # target. MACOS_DEPLOYMENT_TARGET is consumed by setup-qtkeychain.sh and
@@ -834,38 +886,9 @@ jobs:
       MACOS_DEPLOYMENT_TARGET: '14.4'
 
     steps:
-      # While this job waited for a hosted Mac, a maintainer's Mac may have run
-      # the same build and tests on this PR's head (macos-backup.yml). A pass
-      # there counts here, so the job ends at once and frees one of the few
-      # hosted Macs. The status must come from a finished, successful run of that
-      # workflow on its own branch; anything else, an API error included,
-      # builds as usual. main always builds, because its runs save the caches.
-      - name: Accept a pass from the backup Mac
-        id: backup
-        if: github.event_name == 'pull_request'
-        env:
-          GH_TOKEN: ${{ github.token }}
-          SHA: ${{ github.event.pull_request.head.sha }}
-          PASSED: ${{ needs.macos-runner.outputs.passed }}
-        run: |
-          # On Linux the pass is already verified, and nothing here could build.
-          if [ "$PASSED" = true ]; then echo "passed=true" >> "$GITHUB_OUTPUT"; exit 0; fi
-          api="repos/$GITHUB_REPOSITORY"
-          url=$(gh api "$api/commits/$SHA/statuses?per_page=100" --jq '[.[] | select(.context == "macOS backup")][0]
-            | select(.state == "success" and .creator.login == "github-actions[bot]") | .target_url') || exit 0
-          run=${url##*/}
-          [[ "$run" =~ ^[0-9]+$ ]] || exit 0
-          from=$(gh api "$api/actions/runs/$run" --jq '"\(.path) \(.event) \(.head_branch) \(.conclusion)"') || exit 0
-          if [ "$from" = ".github/workflows/macos-backup.yml workflow_dispatch macos-backup success" ]; then
-            echo "passed=true" >> "$GITHUB_OUTPUT"
-            echo "::notice title=Built and tested on the backup Mac::$url"
-          fi
-
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-        if: steps.backup.outputs.passed != 'true'
 
       - name: Install dependencies via Homebrew
-        if: steps.backup.outputs.passed != 'true'
         # Mirrors macos-dmg.yml's apple-silicon path — which no longer takes Qt
         # from Homebrew, so neither does this. Leaving qt@6 here would put the
         # per-PR macOS check on a rolling Qt (Homebrew 6.11.x today) while the
@@ -882,7 +905,6 @@ jobs:
       # the entry is written once and then just restored. Saved from main only;
       # see "Compiler-cache strategy" below.
       - name: Restore Qt
-        if: steps.backup.outputs.passed != 'true'
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
         id: cache-qt-mac
         with:
@@ -971,9 +993,8 @@ jobs:
 
       - name: Install Qt LTS via aqtinstall
         if: >-
-          steps.backup.outputs.passed != 'true'
-          && (steps.cache-qt-mac.outputs.cache-hit != 'true'
-          || steps.qt-verify-mac.outputs.complete != 'true')
+          steps.cache-qt-mac.outputs.cache-hit != 'true'
+          || steps.qt-verify-mac.outputs.complete != 'true'
         run: |
           set -o pipefail
           # aqt goes in a venv, and is pinned: it is the tool that decides what
@@ -989,7 +1010,6 @@ jobs:
 
       # Separate from the install so it also runs on a cache hit.
       - name: Export Qt environment
-        if: steps.backup.outputs.passed != 'true'
         run: |
           set -o pipefail
           QT_ROOT="${{ github.workspace }}/Qt/$QT_VERSION/macos"
@@ -1021,7 +1041,6 @@ jobs:
       # install Qt" is not sufficient. CMAKE_PREFIX_PATH below still includes
       # $(brew --prefix) for fftw/portaudio/hidapi.
       - name: Assert no Homebrew Qt is discoverable
-        if: steps.backup.outputs.passed != 'true'
         run: |
           set -o pipefail
           if brew list --formula 2>/dev/null | grep -qE '^(qt|qt@[0-9]+|qtbase)$'; then
@@ -1037,7 +1056,6 @@ jobs:
           echo "No Homebrew Qt present; the aqt tree at $QT_ROOT is the only one."
 
       - name: Restore DeepFilterNet3
-        if: steps.backup.outputs.passed != 'true'
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
         id: cache-deepfilter
         with:
@@ -1045,11 +1063,10 @@ jobs:
           key: deepfilter-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('scripts/setup/setup-deepfilter.sh') }}
 
       - name: Setup DeepFilterNet3 (DFNR)
-        if: steps.backup.outputs.passed != 'true' && steps.cache-deepfilter.outputs.cache-hit != 'true'
+        if: steps.cache-deepfilter.outputs.cache-hit != 'true'
         run: bash scripts/setup/setup-deepfilter.sh
 
       - name: Restore qtkeychain
-        if: steps.backup.outputs.passed != 'true'
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
         id: cache-qtkeychain-mac
         with:
@@ -1069,11 +1086,10 @@ jobs:
       # Build it from source against the same aqt Qt the DMG uses, and pair it
       # with REQUIRE_KEYCHAIN=ON at configure so a regression is a red run.
       - name: Setup qtkeychain (SmartLink credential persistence)
-        if: steps.backup.outputs.passed != 'true' && steps.cache-qtkeychain-mac.outputs.cache-hit != 'true'
+        if: steps.cache-qtkeychain-mac.outputs.cache-hit != 'true'
         run: bash scripts/setup/setup-qtkeychain.sh
 
       - name: Set up ccache
-        if: steps.backup.outputs.passed != 'true'
         uses: hendrikmuhs/ccache-action@d13549f86cd58e3d99fb3f66158fef93990948af
         with:
           key: ccache-macos-ci
@@ -1097,7 +1113,6 @@ jobs:
           save: ${{ github.ref == 'refs/heads/main' }}
 
       - name: Identify the compiler for ccache
-        if: steps.backup.outputs.passed != 'true'
         # The build compiles through /usr/bin/c++, a macOS stub that starts the real
         # compiler. ccache-action's default (compiler_check=content) hashes the
         # stub, which changes with macOS and not with the compiler. Use the
@@ -1109,7 +1124,6 @@ jobs:
           echo "CCACHE_COMPILERCHECK=string:$v" >> "$GITHUB_ENV"
 
       - name: Ensure offline Metal toolchain
-        if: steps.backup.outputs.passed != 'true'
         # Build-time ASR kernel compilation (#4535) needs the offline Metal
         # compiler at configure. Xcode 16 bundles it (probe succeeds, no-op);
         # Xcode 26 ships it as a separate download, so this step keeps the job
@@ -1119,7 +1133,6 @@ jobs:
             sudo xcodebuild -downloadComponent MetalToolchain
 
       - name: Configure
-        if: steps.backup.outputs.passed != 'true'
         run: |
           # pipefail so the tee below can't mask a cmake failure — GitHub's
           # default bash is -e without it. The Linux build job cannot do this
@@ -1146,7 +1159,6 @@ jobs:
       # framework-layout probe. Homebrew Qt was carrying this leg; the pin
       # exposed that, which is exactly what a guard is for.
       - name: Assert GPU spectrum rendering actually enabled
-        if: steps.backup.outputs.passed != 'true'
         run: |
           grep -q "GPU spectrum rendering enabled" configure.log || {
             echo "ERROR: -DAETHER_GPU_SPECTRUM=ON but CMake disabled it. Relevant output:"
@@ -1156,22 +1168,18 @@ jobs:
           grep "GPU spectrum rendering enabled" configure.log
 
       - name: Build Opus (RADE dependency)
-        if: steps.backup.outputs.passed != 'true'
         run: cmake --build build --target build_opus -j$(sysctl -n hw.ncpu)
 
       # Builds aether_non_test_targets plus the two gate tests run below, on
       # PRs and main alike. Each ctest -R selection also needs its executable
       # in the target list so CTest can find it.
       - name: Build
-        if: steps.backup.outputs.passed != 'true'
         run: cmake --build build -j$(sysctl -n hw.ncpu) --target aether_non_test_targets mac_nr_filter_test asr_gpu_probe_test
 
       - name: Run macOS MNR regression test
-        if: steps.backup.outputs.passed != 'true'
         run: ctest --test-dir build -R '^mac_nr_filter_test$' --no-tests=error --output-on-failure
 
       - name: Run ASR GPU probe test (#4535 regression)
-        if: steps.backup.outputs.passed != 'true'
         # arm64 runner = Apple Silicon: exercises the real Metal device init and
         # embedded precompiled-metallib load on every PR. On the pre-#4553 code
         # this call could invoke the runtime shader compiler and hang.
@@ -1187,7 +1195,6 @@ jobs:
         run: ctest --test-dir build -R asr_gpu_probe_test -V --no-tests=error
 
       - name: Compile ASR Metal kernels with the Intel-DMG flag set
-        if: steps.backup.outputs.passed != 'true'
         # This job passes no CMAKE_OSX_DEPLOYMENT_TARGET, so it always takes the
         # metal3.1 branch of the ASR precompile logic. macos-dmg.yml builds the
         # Intel DMG at 13.0, which takes the other branch — metal3.0 plus the
@@ -1244,7 +1251,7 @@ jobs:
   # macos-runner-retry.yml re-runs starved jobs, and every merged commit runs
   # check-macos again on main.
   macos-gate:
-    needs: check-macos
+    needs: [macos-farm, check-macos]
     if: always()
     runs-on: ubuntu-latest
     permissions:
@@ -1253,17 +1260,24 @@ jobs:
       - name: Accept success or runner starvation
         env:
           GH_TOKEN: ${{ github.token }}
+          FARM: ${{ needs.macos-farm.result }}
+          ROUTE: ${{ needs.macos-farm.outputs.route }}
           RESULT: ${{ needs.check-macos.result }}
           REPO: ${{ github.repository }}
           RUN_ID: ${{ github.run_id }}
           ATTEMPT: ${{ github.run_attempt }}
         run: |
+          case "$FARM/$ROUTE/$RESULT" in
+            success/passed/skipped) echo "Built and tested on a maintainer's Mac"; exit 0 ;;
+            skipped//*|success/hosted/*) ;;
+            *) echo "::error::No valid macOS route ($FARM/$ROUTE/$RESULT)"; exit 1 ;;
+          esac
           if [ "$RESULT" = success ]; then exit 0; fi
           # A starved job reaches `needs` as "abandoned" (undocumented), not
           # "cancelled", so decide from the REST record, which reports it as
           # cancelled with no runner and no steps.
           job=$(gh api "repos/$REPO/actions/runs/$RUN_ID/attempts/$ATTEMPT/jobs" --paginate \
-            --jq '.jobs[] | select(.name == "check-macos") | "\(.conclusion) \(.runner_id // 0) \(.steps | length)"')
+            --jq '.jobs[] | select(.name == "check-macos-hosted") | "\(.conclusion) \(.runner_id // 0) \(.steps | length)"')
           if [ "$job" = "cancelled 0 0" ]; then
             echo "::warning title=check-macos never got a runner::GitHub's macOS pool had no runner for 15 minutes, so check-macos was cancelled untested. macos-runner-retry.yml will re-run it."
             exit 0
