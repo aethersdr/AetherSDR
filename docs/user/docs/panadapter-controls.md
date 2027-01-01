@@ -308,11 +308,11 @@ The top row of the panel holds **five favorite buttons** (by default VU, PWR, RX
 
 > **Upgrading from an older version:** your favorites and drawer are kept as you arranged them, and the new **BAND** button is added after your last button. Use **Customize Button Bar** to move it.
 
-<img src="/img/screens/customize-button-bar.png" width="440" alt="Customize Button Bar dialog. A note explains that the top five active buttons fill the row and the rest live in the drawer, while hidden buttons and their applets are disabled. The Active list holds VU, PWR, RX, TX and P/CW, a Favorites divider, then LOCK, PHN, EQ, WAV, VUDU, CAT, DAX, TCI, IQ, MTR, PROF, SS, MQTT and CTR2. The Hidden list is empty, with arrow buttons between the lists and OK and Cancel at the bottom." />
+<img src="/img/screens/customize-button-bar.png" width="440" alt="Customize Button Bar dialog with Active and Hidden lists. The Favorites divider separates the first five buttons from the drawer buttons. Arrows move buttons between lists and change their order." />
 
 *Customize Button Bar: choose which applet buttons are favorites and which go in the drawer.*
 
-<img src="/img/screens/applet-button-bar-drawer.png" width="260" alt="The top of the applet panel. The first row holds VU, PWR, RX, TX, P/CW and the drawer button, now an up arrow. The open drawer below lists LOCK, PHN, EQ, WAV, VUDU, CAT, DAX, TCI, IQ, MTR, PROF, MQTT, CTR2, CLK, MINI, KSDR, RADE, HLTH, GHE, AG and TUN, with VU, RX, TX, P/CW, PHN, EQ and WAV lit." />
+<img src="/img/screens/applet-button-bar-drawer.png" width="260" alt="Applet panel with the drawer expanded beneath VU, PWR, RX, TX and P/CW. The up arrow closes the drawer. VU, RX, TX, P/CW, PHN, EQ and WAV are lit." />
 
 *The applet button bar with its drawer open. Lit buttons are applets that are showing.*
 

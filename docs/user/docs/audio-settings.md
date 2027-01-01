@@ -89,7 +89,7 @@ The settings are listed under [Recording settings](#recording-settings).
 
 On a FlexRadio the microphone source is chosen in the P/CW applet. The sources are listed under [Mic sources](#mic-sources).
 
-AetherTX (the client-side transmit processing chain) works only on audio from the computer, so it needs **PC** selected. If another source is selected, the Aetherial Audio applet says so and shows how to fix it. See [Aetherial Audio](./aetherial-audio.md).
+AetherTX (the client-side transmit processing chain) works only on audio from the computer, so it needs **PC** selected. If another source is selected, AetherTX says so instead of opening, and shows how to fix it. See [Aetherial Audio](./aetherial-audio.md).
 
 ## Reference
 
@@ -182,7 +182,7 @@ The computer's microphone peaked below -24 dBFS in the first three seconds of a 
 2. If the notice says the level is at its maximum, check the microphone itself or speak closer to it.
 3. If you were not speaking in those three seconds, ignore the notice. When the microphone was silent, it offers no raise.
 
-### The Aetherial Audio applet says the mic source is not PC
+### AetherTX says the mic source is not PC
 
 AetherTX processes only audio from the computer, and the radio's mic source is set to MIC, BAL, LINE or ACC.
 

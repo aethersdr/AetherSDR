@@ -83,6 +83,7 @@ const sidebars = {
         "aethertx-record",
         "aethertx-tube",
         "aethertx-eq",
+        "aethertx-compression",
         "aethertx-multiband",
         "aethertx-cfc",
         "aethertx-compressor",

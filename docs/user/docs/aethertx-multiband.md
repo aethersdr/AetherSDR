@@ -6,6 +6,8 @@ description: "Keep your transmitted voice even from low to high with the AetherT
 
 Multiband splits your voice into four parts, from low to high, and evens out each one by itself.
 
+New to compressors? Read [Compression Explained](./aethertx-compression.md) first. It compares the ones you have.
+
 ## What it is for
 
 An EQ makes the same change all the time. Your voice doesn't stay the same: you lean in and it booms, you turn away and it thins out, one "s" is much sharper than the next. An EQ set for one moment is wrong for the other.
@@ -49,10 +51,11 @@ For most people that is all. The starting values are made for ordinary speech, a
 ## Common mistakes
 
 - **Noise comes up.** Makeup lifts the room along with your voice. Switch on [RN2](./aethertx-tube.md#rn2-noise-reduction) first.
-- **Everything compressed twice.** With Multiband on, keep the Compressor gentle or off.
+- **Everything compressed twice.** With Multiband on, keep the Compressor gentle or off, and turn **PROC** off in the radio.
 
 ## See also
 
 - [AetherTX Guide](./aethertx-guide.md)
 - [Multiband reference](./aetherial-audio.md#multiband-aethertx)
+- [Compression Explained](./aethertx-compression.md)
 - [CFC](./aethertx-cfc.md)

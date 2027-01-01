@@ -519,7 +519,7 @@
         "target": "FavoritesPickerDialog"
       },
       "caption": "Customize Button Bar: choose which applet buttons are favourites and which go in the drawer.",
-      "alt": "Customize Button Bar dialog. A note explains that the top five active buttons fill the row and the rest live in the drawer, while hidden buttons and their applets are disabled. The Active list holds VU, PWR, RX, TX and P/CW, a Favorites divider, then LOCK, PHN, EQ, WAV, VUDU, CAT, DAX, TCI, IQ, MTR, PROF, SS, MQTT and CTR2. The Hidden list is empty, with arrow buttons between the lists and OK and Cancel at the bottom."
+      "alt": "Customize Button Bar dialog with Active and Hidden lists. The Favorites divider separates the first five buttons from the drawer buttons. Arrows move buttons between lists and change their order."
     },
     {
       "id": "applet-button-bar-drawer",
@@ -550,7 +550,7 @@
         }
       ],
       "caption": "The applet button bar with its drawer open. Lit buttons are applets that are showing.",
-      "alt": "The top of the applet panel. The first row holds VU, PWR, RX, TX, P/CW and the drawer button, now an up arrow. The open drawer below lists LOCK, PHN, EQ, WAV, VUDU, CAT, DAX, TCI, IQ, MTR, PROF, MQTT, CTR2, CLK, MINI, KSDR, RADE, HLTH, GHE, AG and TUN, with VU, RX, TX, P/CW, PHN, EQ and WAV lit."
+      "alt": "Applet panel with the drawer expanded beneath VU, PWR, RX, TX and P/CW. The up arrow closes the drawer. VU, RX, TX, P/CW, PHN, EQ and WAV are lit."
     },
     {
       "id": "rx-applet",
@@ -880,58 +880,6 @@
       ],
       "caption": "The AetherClock applet with its settings drawer open, before it is enabled.",
       "alt": "AetherClock applet. An empty display reads no signal, above a status row with placeholder time fields. Below are Enable, Settings (expanded) and a DAX 1 selector, then the settings drawer with Station: WWV 10 MHz, a Tune slice → WWV 10 MHz button, the note dial 9.999 MHz USB, 1 kHz below carrier, and a Debug expander."
-    },
-    {
-      "id": "txdsp-docked-applet",
-      "page": "aetherial-audio",
-      "anchor_heading": "Using the docked applet",
-      "settle": 1.5,
-      "steps": [
-        {
-          "click_text": "▼",
-          "scope": "appletPanel",
-          "optional": true
-        },
-        {
-          "click_text": "VUDU",
-          "scope": "appletPanel",
-          "checked": true
-        },
-        {
-          "wait_visible": "tx_dsp"
-        }
-      ],
-      "grab": {
-        "target": "tx_dsp"
-      },
-      "crop": {
-        "box": [
-          0,
-          0,
-          0,
-          361
-        ]
-      },
-      "cleanup": [
-        {
-          "click_text": "▼",
-          "scope": "appletPanel",
-          "optional": true
-        },
-        {
-          "click_text": "VUDU",
-          "scope": "appletPanel",
-          "checked": false,
-          "optional": true
-        },
-        {
-          "click_text": "▲",
-          "scope": "appletPanel",
-          "optional": true
-        }
-      ],
-      "caption": "The docked Aetherial Audio applet (button VUDU) on the TX side: the chain strip, with the first stage tile below it.",
-      "alt": "Aetherial Audio applet. The top row has TX (selected), RX, a record button, a play button and BYPASS. Below, the transmit chain is drawn as connected boxes: an unlabeled green input stage, TUBE, EQ, MB, CFC, COMP, EVO, VERB, VOICE and TX, with the hint Click to bypass, Double click to edit, Drag to reorder. Under the strip is the Aetherial Mic-PreAmp tile with its curve and knobs for Drive, Tone, Bias, Output and Mix."
     },
     {
       "id": "cat-applet",
