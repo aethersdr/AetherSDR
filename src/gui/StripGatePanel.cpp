@@ -346,6 +346,7 @@ StripGatePanel::StripGatePanel(AudioEngine* engine, QWidget* parent, StageLook l
     for (int i = bottom->count(); i > 0; --i) {
         left->addItem(bottom->takeAt(0));
     }
+    delete bottom;
 
     root->addLayout(toolbar);
     root->addLayout(body, 1);
