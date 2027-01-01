@@ -200,13 +200,16 @@ void AgcTCalibrator::onManualSettle()
     if (!canWrite() || m_auto || m_pendingManualValue < 0) {
         return;
     }
+    // Ours, not a move by the operator: the sweep's result stands.
+    if (m_pendingIsOwnEcho) {
+        m_pendingManualValue = -1;
+        return;
+    }
     // No audio level since the slider settled: recording would use a stale RMS
     // (silent TCI source or PC Audio off). Skip the point and signal the dialog.
     if (m_levelCount == m_levelCountAtManual) {
         m_pendingManualValue = -1;
-        if (!m_pendingIsOwnEcho) {
-            emit manualNoAudio();
-        }
+        emit manualNoAudio();
         return;
     }
     recordPoint(m_pendingManualValue);

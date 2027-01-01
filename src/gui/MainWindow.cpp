@@ -2764,11 +2764,6 @@ MainWindow::~MainWindow()
         delete m_agcCalibrationDialog.data();
         m_agcCalibrationDialog = nullptr;
     }
-    // The same sweep on AetherRX's AGC page: put AGC-T back while there is a
-    // radio to put it back on.
-    if (m_rxDialog) {
-        m_rxDialog->agcPanel()->stopSweep({});
-    }
     if (m_aetherAgc) {
         m_aetherAgc->shutDown();
     }
@@ -5957,7 +5952,7 @@ void MainWindow::buildUI()
         entry.filterHigh = slice->filterHigh();
         entry.rxAntenna = slice->rxAntenna();
         entry.txAntenna = slice->txAntenna();
-        entry.agcMode = slice->agcMode();
+        entry.agcMode = slice->agcModeToKeep();
         entry.agcThreshold = slice->agcThreshold();
         entry.audioGain = static_cast<int>(slice->audioGain());
         entry.nbOn = slice->nbOn();
@@ -6120,7 +6115,7 @@ void MainWindow::buildUI()
         entry.filterHigh = slice->filterHigh();
         entry.rxAntenna = slice->rxAntenna();
         entry.txAntenna = slice->txAntenna();
-        entry.agcMode = slice->agcMode();
+        entry.agcMode = slice->agcModeToKeep();
         entry.agcThreshold = slice->agcThreshold();
         entry.audioGain = static_cast<int>(slice->audioGain());
         entry.nbOn = slice->nbOn();

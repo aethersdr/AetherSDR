@@ -50,7 +50,8 @@ public:
 
     // The radio closed the slice, as it can on a band change.
     void sliceClosed();
-    [[nodiscard]] QString speedBefore() const { return m_before; }
+    // A bookmark recalled meanwhile changes it.
+    [[nodiscard]] QString speedBefore() const;
 
     [[nodiscard]] bool isActive() const { return m_active; }
     [[nodiscard]] SliceModel* slice() const { return m_slice; }
@@ -64,6 +65,7 @@ signals:
     void letGo(const QString& why);
     void radioTookOver();  // before letGo(): somebody switched its AGC on
     void lostSlice();      // before letGo()
+    void gaveBack();       // the radio has its old speed again
 
 private:
     void radioModeChanged(const QString& mode);

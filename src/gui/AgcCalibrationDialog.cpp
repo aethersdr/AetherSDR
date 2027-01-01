@@ -297,6 +297,10 @@ AgcCalibrationDialog::AgcCalibrationDialog(RadioModel* radio,
             setSlice(s);
         }
     });
+    // While the radio can still be told: puts the value back.
+    connect(m_radio, &RadioModel::aboutToDisconnect, this, [this] {
+        if (m_engine.isRunning()) { m_engine.stop(); }
+    });
     connect(m_radio, &RadioModel::sliceAdded,
             this, [this](SliceModel*) { refreshSliceCombo(); });
     connect(m_radio, &RadioModel::sliceRemoved,

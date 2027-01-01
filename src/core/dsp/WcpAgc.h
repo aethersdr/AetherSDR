@@ -39,7 +39,7 @@ public:
     // from there on the AGC holds the output. -120..-1.
     void setThresholdDb(double dbfs);
     [[nodiscard]] double thresholdDb() const { return m_thresholdDb; }
-    // Peak level a full-scale input leaves with. -40..0. An input at the
+    // Peak level a full-scale input leaves with. -80..0. An input at the
     // threshold leaves 3.5 dB lower: the AGC's slope.
     void setOutputDb(double dbfs);
     [[nodiscard]] double outputDb() const { return m_outputDb; }

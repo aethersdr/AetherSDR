@@ -3,6 +3,7 @@
 #include "core/AetherAgcHandoff.h"
 #include "core/dsp/WcpAgc.h"
 
+#include <QHash>
 #include <QJsonObject>
 #include <QObject>
 #include <QPointer>
@@ -43,6 +44,7 @@ public:
     void setOn(bool on);
     // Why it went off by itself, until it is used again.
     [[nodiscard]] QString lastNote() const { return m_note; }
+    void clearNote() { m_note.clear(); }
 
     [[nodiscard]] QString speed() const { return m_speed; }  // "slow", "med", "fast"
     void setSpeed(const QString& speed);
@@ -70,6 +72,8 @@ private:
     bool takeOver();
     void followPlace();
     void putBackMarked();
+    void noteSlices();
+    void followVolume();
     void rememberThreshold();
     void startAuto();
     void loadRadio();
@@ -94,6 +98,15 @@ private:
     QJsonObject m_doc;
     QString m_place;
     QString m_markedBand;
+    // At the last look, to tell an AGC that is off because of this from one
+    // that the operator took along switched off from another band.
+    struct Seen {
+        QPointer<SliceModel> slice;
+        QString band;
+        bool off{false};
+    };
+    QHash<const SliceModel*, Seen> m_seen;
+    QMetaObject::Connection m_volume;
 };
 
 }  // namespace AetherSDR

@@ -44,6 +44,11 @@ AetherAgcHandoff::AetherAgcHandoff(QObject* parent)
 
 AetherAgcHandoff::~AetherAgcHandoff() = default;
 
+QString AetherAgcHandoff::speedBefore() const
+{
+    return m_active && m_slice ? m_slice->agcModeInReserve() : m_before;
+}
+
 void AetherAgcHandoff::setConditions(const Conditions& conditions)
 {
     m_conditions = conditions;
@@ -70,6 +75,7 @@ bool AetherAgcHandoff::takeOver(SliceModel* slice, const QString& before)
     m_slice = slice;
     m_before = before.isEmpty() ? slice->agcMode() : before;
     m_active = true;
+    slice->setAgcModeInReserve(m_before);
     connect(slice, &SliceModel::agcModeChanged, this, &AetherAgcHandoff::radioModeChanged);
     connect(slice, &QObject::destroyed, this, &AetherAgcHandoff::sliceClosed);
     m_switchedOff = slice->agcMode() == kOff;
@@ -121,15 +127,22 @@ void AetherAgcHandoff::radioModeChanged(const QString& mode)
 
 void AetherAgcHandoff::end(const QString& why, bool restore)
 {
+    m_before = speedBefore();
     m_active = false;
     const QPointer<SliceModel> slice = m_slice;
     m_slice = nullptr;
     if (slice) {
         disconnect(slice, nullptr, this, nullptr);
+        slice->setAgcModeInReserve({});
         // Not confirmed yet: "off" is still under way, so it has to be undone too.
         const bool asLeft = !m_switchedOff || slice->agcMode() == kOff;
-        if (restore && asLeft && m_before != kOff) {
-            slice->setAgcMode(m_before);
+        // With another receiver in its place the slice's AGC is that one's. The
+        // radio's comes back when the receiver goes.
+        if (restore && !slice->externalReceiveReplacementActive()) {
+            if (asLeft && m_before != kOff) {
+                slice->setAgcMode(m_before);
+            }
+            emit gaveBack();
         }
     }
     m_overlap.start();

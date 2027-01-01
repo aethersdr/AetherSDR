@@ -57,8 +57,24 @@ void AetherAgcStage::setOutputDb(double dbfs)
         return;
     }
     m_outputDb = dbfs;
+    applyLevels();
+}
+
+void AetherAgcStage::setVolumeDb(double db)
+{
+    if (!std::isfinite(db) || db == m_volumeDb) {
+        return;
+    }
+    m_autoThreshold.shift(db - m_volumeDb);
+    m_volumeDb = db;
+    applyLevels();
+}
+
+void AetherAgcStage::applyLevels()
+{
     if (m_agc) {
-        m_agc->setOutputDb(dbfs);
+        m_agc->setOutputDb(m_outputDb + m_volumeDb);
+        m_agc->setThresholdDb(m_thresholdDb + m_volumeDb);
     }
 }
 
@@ -69,16 +85,14 @@ void AetherAgcStage::setThresholdDb(double dbfs)
     }
     m_auto = false;
     m_thresholdDb = std::clamp(dbfs, -120.0, -1.0);
-    if (m_agc) {
-        m_agc->setThresholdDb(m_thresholdDb);
-    }
+    applyLevels();
 }
 
 void AetherAgcStage::setAuto(bool on, std::optional<double> startDb)
 {
     m_auto = on;
     if (on) {
-        m_autoThreshold.restart(startDb);
+        m_autoThreshold.restart(startDb ? std::optional<double>(*startDb + m_volumeDb) : std::nullopt);
     }
 }
 
@@ -95,8 +109,7 @@ bool AetherAgcStage::process(Place here, NrMethod method, float* stereo, int fra
     if (!m_agc || sampleRate != m_rate) {
         m_rate = sampleRate;
         m_agc = std::make_unique<WcpAgc>(sampleRate, m_speed);
-        m_agc->setOutputDb(m_outputDb);
-        m_agc->setThresholdDb(m_thresholdDb);
+        applyLevels();
     }
     if (!m_agc->isValid()) {
         return false;
@@ -113,8 +126,8 @@ bool AetherAgcStage::process(Place here, NrMethod method, float* stereo, int fra
     if (m_auto) {
         m_autoThreshold.feed(stereo, frames, sampleRate);
         if (const auto threshold = m_autoThreshold.thresholdDb()) {
-            m_thresholdDb = std::clamp(*threshold, -120.0, -1.0);
-            m_agc->setThresholdDb(m_thresholdDb);
+            m_thresholdDb = std::clamp(*threshold - m_volumeDb, -120.0, -1.0);
+            applyLevels();
         }
     }
     // Column by column, so that the picture keeps time whatever the block.
@@ -145,8 +158,9 @@ void AetherAgcStage::publish(float inPeak, float outPeak, int frames)
     if (m_columnFrames < m_rate * AetherAgcLive::kColumnMs / 1000) {
         return;
     }
-    const auto db = [](float peak) {
-        return peak > 1.0e-7f ? 20.0f * std::log10(peak) : AetherAgcLive::kFloorDb;
+    const auto db = [this](float peak) {
+        return peak > 1.0e-7f ? 20.0f * std::log10(peak) - static_cast<float>(m_volumeDb)
+                              : AetherAgcLive::kFloorDb;
     };
     m_next.ring[m_next.columns % AetherAgcLive::kKept] =
         {db(m_inPeak), db(m_outPeak), static_cast<float>(m_agc->gainDb()),

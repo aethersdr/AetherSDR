@@ -53,6 +53,9 @@ public:
     [[nodiscard]] bool isEnabled() const { return m_enabled; }
     void setSpeed(const WcpAgc::Speed& speed);
     void setOutputDb(double dbfs);
+    // What the radio has already turned the audio up or down by. Everything
+    // here is without it, and the output follows it: an AGC would undo it.
+    void setVolumeDb(double db);
     // By hand. Auto AGC lets go.
     void setThresholdDb(double dbfs);
     // `startDb`: remembered for this band and antenna.
@@ -61,7 +64,8 @@ public:
     [[nodiscard]] double thresholdDb() const { return m_thresholdDb; }
     // What Auto AGC would set for the noise it hears; nothing until it knows.
     [[nodiscard]] std::optional<double> autoThresholdDb() const
-    { return m_auto && m_autoThreshold.noiseDb() ? m_autoThreshold.thresholdDb() : std::nullopt; }
+    { return m_auto && m_autoThreshold.noiseDb() && m_autoThreshold.thresholdDb()
+          ? std::optional<double>(*m_autoThreshold.thresholdDb() - m_volumeDb) : std::nullopt; }
     [[nodiscard]] double gainDb() const { return m_agc && m_enabled ? m_agc->gainDb() : 0.0; }
     // Any thread.
     bool readLive(AetherAgcLive& live) const noexcept { return m_live.read(live); }
@@ -73,6 +77,7 @@ public:
 
 private:
     void publish(float inPeak, float outPeak, int frames);
+    void applyLevels();
 
     static constexpr std::size_t kMethods = static_cast<std::size_t>(NrMethod::Nnr) + 1;
 
@@ -81,6 +86,7 @@ private:
     AutoAgcThreshold m_autoThreshold;
     WcpAgc::Speed m_speed{WcpAgc::kMedium};
     double m_outputDb{kOutputDb};
+    double m_volumeDb{0.0};
     double m_thresholdDb{-60.0};
     int m_rate{0};
     bool m_enabled{false};

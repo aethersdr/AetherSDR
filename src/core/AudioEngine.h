@@ -407,6 +407,7 @@ public:
     bool aetherAgcEnabled() const;
     void setAetherAgcSpeed(const WcpAgc::Speed& speed);
     void setAetherAgcThresholdDb(double dbfs);  // Auto AGC lets go
+    void setAetherAgcVolumeDb(double db);  // the slice volume the audio comes with
     void setAetherAgcAuto(bool on, std::optional<double> startDb = std::nullopt);
     double aetherAgcThresholdDb() const;
     std::optional<double> aetherAgcAutoThresholdDb() const;

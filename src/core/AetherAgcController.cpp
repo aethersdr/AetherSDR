@@ -36,6 +36,14 @@ WcpAgc::Speed speedOf(const QString& speed)
         : speed == QLatin1String("fast") ? WcpAgc::kFast : WcpAgc::kMedium;
 }
 
+// The slice volume over the one AetherAGC was set up at. FLEX and the radios
+// that are demodulated here scale the audio by it before it arrives.
+constexpr double kReferenceVolume = 50.0;
+double volumeDb(float volume)
+{
+    return 20.0 * std::log10(std::clamp(static_cast<double>(volume), 1.0, 100.0) / kReferenceVolume);
+}
+
 bool audible(const SliceModel& slice)
 {
     return !slice.audioMute() && slice.audioGain() > 0.0f;
@@ -68,6 +76,18 @@ AetherAgcController::AetherAgcController(AudioEngine* audio, RadioModel* radio, 
         // The radio's AGC is on again: nothing is left to put back.
         setMark(m_markedBand, {});
     });
+    connect(&m_handoff, &AetherAgcHandoff::gaveBack, this, [this] { setMark(m_markedBand, {}); });
+    if (radio) {
+        // While the radio can still be told.
+        connect(radio, &RadioModel::aboutToDisconnect, this, [this] {
+            m_resumeTicks = 0;
+            if (m_handoff.isActive()) {
+                rememberThreshold();
+                m_handoff.giveBackNow();
+                emit changed();
+            }
+        });
+    }
     connect(&m_handoff, &AetherAgcHandoff::letGo, this, [this](const QString& why) {
         rememberThreshold();
         m_note = why;
@@ -139,6 +159,7 @@ void AetherAgcController::look()
         }
         m_radioKey.clear();
         m_resumeTicks = 0;
+        m_seen.clear();
         return;
     }
     loadRadio();
@@ -151,15 +172,32 @@ void AetherAgcController::look()
     }
     if (m_handoff.isActive()) {
         followPlace();
-        return;
+        followVolume();
+    } else if (m_resumeTicks > 0 && (--m_resumeTicks, takeOver())) {
+        // on again
+    } else {
+        putBackMarked();
     }
-    if (m_resumeTicks > 0) {
-        --m_resumeTicks;
-        if (takeOver()) {
-            return;
+    noteSlices();
+}
+
+void AetherAgcController::noteSlices()
+{
+    m_seen.clear();
+    for (SliceModel* slice : m_radio->slices()) {
+        if (slice && !slice->externalReceiveReplacementActive()) {
+            m_seen.insert(slice, {slice, BandSettings::bandForFrequency(slice->frequency()),
+                                  slice->agcModeToKeep() == kOff});
         }
     }
-    putBackMarked();
+}
+
+void AetherAgcController::followVolume()
+{
+    // Otherwise the AGC would turn up what the operator turned down.
+    if (m_audio && m_handoff.slice()) {
+        m_audio->setAetherAgcVolumeDb(volumeDb(m_handoff.slice()->audioGain()));
+    }
 }
 
 // ── On and off ──────────────────────────────────────────────────────────
@@ -174,7 +212,6 @@ void AetherAgcController::setOn(bool on)
     } else if (m_handoff.isActive()) {
         rememberThreshold();
         m_handoff.giveBack();
-        setMark(m_markedBand, {});
     }
     emit changed();
 }
@@ -200,6 +237,7 @@ bool AetherAgcController::takeOver()
         setMark(band, before);  // first: a crash may follow
     }
     if (m_audio) {
+        m_audio->setAetherAgcVolumeDb(volumeDb(slice->audioGain()));
         m_audio->setAetherAgcSpeed(speedOf(m_speed));
         m_audio->setAetherAgcThresholdDb(m_thresholdDb);
     }
@@ -207,6 +245,13 @@ bool AetherAgcController::takeOver()
     if (!m_handoff.takeOver(slice, before)) {
         return false;
     }
+    // At once, not at the next look: the volume is turned by hand.
+    disconnect(m_volume);
+    m_volume = connect(slice, &SliceModel::audioGainChanged, this, [this, slice] {
+        if (m_handoff.slice() == slice) {
+            followVolume();
+        }
+    });
     m_resumeTicks = 0;
     m_note.clear();
     emit changed();
@@ -218,9 +263,12 @@ void AetherAgcController::shutDown()
     m_tick.stop();
     m_resumeTicks = 0;
     if (m_handoff.isActive()) {
-        rememberThreshold();
-        m_handoff.giveBackNow();
-        setMark(m_markedBand, {});
+        if (m_radio && m_radio->isConnected()) {
+            rememberThreshold();
+            m_handoff.giveBackNow();
+        } else {
+            m_handoff.setConditions({});  // sends nothing, and the note stays
+        }
     }
 }
 
@@ -229,6 +277,9 @@ void AetherAgcController::followPlace()
     const SliceModel& slice = *m_handoff.slice();
     const QString place = placeKey(slice);
     if (place == m_place) {
+        // A bookmark may have brought another speed to go back to.
+        const QString before = m_handoff.speedBefore();
+        setMark(m_markedBand, isSpeed(before) ? before : QString());
         return;
     }
     rememberThreshold();
@@ -258,7 +309,10 @@ void AetherAgcController::putBackMarked()
             continue;
         }
         setMark(band, {});  // once, whatever it finds
-        if (slice->agcMode() == kOff) {
+        // Already off on the band it comes from: that was the operator.
+        const Seen was = m_seen.value(slice);
+        const bool broughtAlong = was.slice == slice && was.band != band && was.off;
+        if (slice->agcMode() == kOff && !broughtAlong) {
             qCInfo(lcAudio) << "AetherAGC: back to the radio's AGC" << mode << "on" << band;
             slice->setAgcMode(mode);
         }

@@ -28,6 +28,8 @@ public:
     // Another band or antenna: forget the noise. `startDb`, the threshold
     // remembered for it, stands until the noise is known.
     void restart(std::optional<double> startDb = std::nullopt);
+    // All it hears is this much louder from now on, the noise too.
+    void shift(double db);
 
     // Nothing for the first seconds after a restart without a start value.
     [[nodiscard]] std::optional<double> thresholdDb() const { return m_thresholdDb; }

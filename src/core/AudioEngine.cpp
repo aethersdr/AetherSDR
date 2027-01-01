@@ -6330,6 +6330,12 @@ void AudioEngine::setAetherAgcThresholdDb(double dbfs)
     m_aetherAgc.setThresholdDb(dbfs);
 }
 
+void AudioEngine::setAetherAgcVolumeDb(double db)
+{
+    std::lock_guard<std::recursive_mutex> lock(m_dspMutex);
+    m_aetherAgc.setVolumeDb(db);
+}
+
 void AudioEngine::setAetherAgcAuto(bool on, std::optional<double> startDb)
 {
     std::lock_guard<std::recursive_mutex> lock(m_dspMutex);

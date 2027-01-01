@@ -151,6 +151,7 @@ StripAgcPanel::StripAgcPanel(AudioEngine* audio, QWidget* parent)
     m_aetherThreshold->setPhysicalStep(1.0f);
     m_aetherThreshold->setLabelFormat([](float v) { return tr("%1 dB").arg(qRound(v)); });
     m_aetherThreshold->setRange(kLowestDb, kHighestDb);
+    m_aetherThreshold->setDefault(-60.0f);
     m_aetherThreshold->setValueFromNorm(
         [](float n) { return kLowestDb + n * (kHighestDb - kLowestDb); });
     m_aetherThreshold->setNormFromValue(
@@ -222,6 +223,8 @@ void StripAgcPanel::setRadio(RadioModel* radio)
         connect(&radio->meterModel(), &MeterModel::sLevelChanged, this, &StripAgcPanel::noteSLevel);
         // Not left to the tick: a sweep must not take one step on the air.
         connect(radio, &RadioModel::radioTransmittingChanged, this, &StripAgcPanel::refresh);
+        // While the radio can still be told: puts AGC-T back.
+        connect(radio, &RadioModel::aboutToDisconnect, this, [this] { stopSweep(tr("The radio disconnected.")); });
     }
     refresh();
 }
@@ -348,6 +351,10 @@ void StripAgcPanel::findKnee()
     m_calibrator.resetLevel();
     m_before = m_slice->agcThreshold();
     m_mhz = m_slice->frequency();
+    m_heardWith = heardWith();
+    if (m_controller) {
+        m_controller->clearNote();
+    }
     m_found = -1;
     m_sLevels.clear();
     m_outcome = Outcome::None;
@@ -360,6 +367,13 @@ void StripAgcPanel::findKnee()
     m_tick->start();
     m_calibrator.startAutoSweep();
     refresh();
+}
+
+// What changes the level of the noise besides AGC-T.
+QVariantList StripAgcPanel::heardWith() const
+{
+    return {m_slice->audioGain(), m_slice->mode(), m_slice->filterLow(), m_slice->filterHigh(),
+            m_slice->rfGain(), m_slice->rxAntenna()};
 }
 
 void StripAgcPanel::stopSweep(const QString& why)
@@ -464,6 +478,10 @@ void StripAgcPanel::refresh()
             stopSweep(tr("You retuned."));
             return;
         }
+        if (heardWith() != m_heardWith) {
+            stopSweep(tr("The volume, mode, filter or antenna changed."));
+            return;
+        }
     } else if (!isVisible()) {
         m_tick->stop();
     }
@@ -533,6 +551,8 @@ void StripAgcPanel::refresh()
         m_threshold->setRange(low, high);
         m_threshold->setValueFromNorm([=](float n) { return low + n * (high - low); });
         m_threshold->setNormFromValue([=](float v) { return (v - low) / (high - low); });
+        // A double-click: the radio's own start values.
+        m_threshold->setDefault(external ? static_cast<float>(level) : off ? 10.0f : 65.0f);
         m_threshold->setValue(static_cast<float>(level));
     }
 

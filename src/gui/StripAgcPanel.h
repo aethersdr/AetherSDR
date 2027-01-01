@@ -4,6 +4,7 @@
 
 #include <QMetaObject>
 #include <QPointer>
+#include <QVariantList>
 #include <QWidget>
 
 #include <vector>
@@ -73,6 +74,7 @@ private:
     void chooseAetherAgc(bool aether);
     void refreshAetherAgc();
     [[nodiscard]] float sLevelSpreadDb() const;
+    [[nodiscard]] QVariantList heardWith() const;
 
     AudioEngine* m_audio{nullptr};
     QPointer<RadioModel> m_radio;
@@ -87,6 +89,7 @@ private:
     int m_before{0};
     int m_found{-1};
     double m_mhz{0.0};
+    QVariantList m_heardWith;  // when the sweep began
     std::vector<float> m_sLevels;
 
     QPointer<AetherAgcController> m_controller;

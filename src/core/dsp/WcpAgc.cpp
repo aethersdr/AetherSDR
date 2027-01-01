@@ -91,7 +91,7 @@ void WcpAgc::setOutputDb(double dbfs)
     if (!std::isfinite(dbfs)) {
         return;
     }
-    m_outputDb = std::clamp(dbfs, -40.0, 0.0);
+    m_outputDb = std::clamp(dbfs, -80.0, 0.0);
     m_outputGain = static_cast<float>(linear(m_outputDb));
 }
 

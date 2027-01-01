@@ -54,6 +54,18 @@ void AutoAgcThreshold::restart(std::optional<double> startDb)
     m_thresholdDb = startDb && std::isfinite(*startDb) ? startDb : std::nullopt;
 }
 
+void AutoAgcThreshold::shift(double db)
+{
+    if (!std::isfinite(db)) {
+        return;
+    }
+    for (float& level : m_levels) {
+        level += static_cast<float>(db);
+    }
+    if (m_noiseDb) { *m_noiseDb += db; }
+    if (m_thresholdDb) { *m_thresholdDb += db; }
+}
+
 void AutoAgcThreshold::feed(const float* stereo, int frames, int sampleRate)
 {
     if (m_holding || !stereo || sampleRate <= 0) {

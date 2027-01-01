@@ -901,6 +901,10 @@ void SliceModel::setAgcMode(const QString& mode)
 
 void SliceModel::recallAgcMode(const QString& mode)
 {
+    if (!m_agcModeInReserve.isEmpty() && !m_externalReceiveAudioReplacement) {
+        m_agcModeInReserve = mode;
+        return;
+    }
     applyAgcMode(mode, SliceAgcRequest::Origin::Recall);
 }
 
