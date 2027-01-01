@@ -3341,7 +3341,7 @@ void voiceTailYieldsToEveryStop()
         Access::transmitDelta(f.radio, delta);
     });
     stops("a radio interlock", [](TailFixture& f) {
-        f.radio.handleStatusForTest(QStringLiteral("interlock"), CommandParser::parseKVs(
+        FlexStatusTestPeer::status(f.radio, QStringLiteral("interlock"), CommandParser::parseKVs(
             QStringLiteral("state=NOT_READY reason=CLIENT_TX_INHIBIT tx_allowed=0")));
     });
     stops("a transmit inhibit", [](TailFixture& f) {
@@ -3629,7 +3629,7 @@ void voiceTailMeetsAnotherKeyDown()
         TxOperationIntegrationTestAccess::injectTcp(f.radio, connection, wire);
         TxOperationIntegrationTestAccess::setClientIdentity(connection, 0x12345678);
         const auto interlock = [&f](const char* owner) {
-            f.radio.handleStatusForTest(QStringLiteral("interlock"), CommandParser::parseKVs(
+            FlexStatusTestPeer::status(f.radio, QStringLiteral("interlock"), CommandParser::parseKVs(
                 QStringLiteral("tx_client_handle=%1 state=TRANSMITTING source=SW tx_allowed=1")
                     .arg(QLatin1String(owner))));
         };
