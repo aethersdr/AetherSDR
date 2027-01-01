@@ -1,0 +1,886 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="color-scheme" content="dark light">
+<title>AetherForecast</title>
+<link rel="icon" href="data:,">
+<style>
+/* Colors are the color.canon.* tokens of resources/themes/default-{dark,light}.json. */
+:root{color-scheme:dark;--ground:#060b13;--raised:#0a121e;--nested:#0e1a2a;--control:#12233a;--ink:#eaf2fb;--soft:#c4d4e8;
+--muted:#8598b4;--line:rgba(120,165,210,.12);--hi:rgba(120,190,230,.28);--edge:#5b7596;--cyan:#5de3ff;--aqua:#8ef7e6;--danger:#ff4d4d;
+--warn:#f0a35e;--bloomA:rgba(58,167,255,.16);--bloomB:rgba(123,242,220,.1);--brand:linear-gradient(100deg,#3aa7ff,#5de3ff,#8ef7e6);--on:#5de3ff;--onInk:#041019}
+@media(prefers-color-scheme:light){:root{color-scheme:light;--ground:#f5f5f8;--raised:#fff;--nested:#fff;--control:#e6ecf2;--ink:#1a2a3a;
+--soft:#3a4e62;--muted:#506070;--line:#c0c8d0;--hi:#5a7288;--edge:#5a7288;--cyan:#005f85;--aqua:#00556f;--danger:#b31616;--warn:#8a5200;
+--bloomA:rgba(11,107,196,.08);--bloomB:rgba(18,160,140,.06);--brand:linear-gradient(100deg,#1f5fbf,#005f85,#0e7f70);--on:#005f85;--onInk:#fff}}
+*{box-sizing:border-box;min-width:0}
+[hidden]{display:none!important}
+body{margin:0;color:var(--soft);font:16px/1.5 Inter,system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;
+background:radial-gradient(900px 480px at 100% 0,var(--bloomA),transparent),radial-gradient(800px 420px at 0 0,var(--bloomB),transparent),var(--ground)}
+.wrap{max-width:1240px;margin:auto;padding:16px clamp(12px,3vw,32px) 40px}
+h1,h2,h3{color:var(--ink);line-height:1.2;margin:0}h1{font-size:22px;letter-spacing:-.01em}h2{font-size:20px}h3{font-size:16px}
+p{margin:0;max-width:75ch}.small{font-size:14px;color:var(--muted)}
+.sr{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
+.skip{position:absolute;left:12px;top:-60px;background:var(--control);color:var(--cyan);padding:10px 14px;border-radius:8px;z-index:9}.skip:focus{top:12px}
+.word b{background:var(--brand);-webkit-background-clip:text;background-clip:text;color:transparent}
+header{display:flex;flex-wrap:wrap;gap:8px 14px;align-items:center;margin-bottom:16px}
+.tag{font-size:13px;font-weight:600;color:var(--warn);border:1px solid currentColor;border-radius:99px;padding:1px 10px}
+#who{margin-left:auto;color:var(--ink);font-weight:600;overflow-wrap:anywhere}
+.card{background:var(--nested);border:1px solid var(--line);border-radius:12px;padding:16px;margin-bottom:16px}
+.stack>*+*{margin-top:12px}
+.row{display:flex;flex-wrap:wrap;gap:10px 16px;align-items:end}
+button,input,select{font:inherit;color:var(--ink);background:var(--control);border:1px solid var(--edge);border-radius:8px;min-height:44px;padding:0 14px;max-width:100%}
+button{color:var(--cyan);font-weight:600;cursor:pointer}button:hover{color:var(--aqua);border-color:currentColor}
+button:disabled{color:var(--muted);cursor:default;border-style:dashed}button.danger{color:var(--danger)}
+:focus-visible{outline:3px solid var(--aqua);outline-offset:2px}
+label,legend,.lab{display:block;font-size:14px;color:var(--muted);margin-bottom:4px;padding:0}
+fieldset{border:0;margin:0;padding:0}
+input[type=text]{width:100%}input::placeholder{color:var(--muted);opacity:1}
+input[type=range]{width:100%;padding:0;border:0;background:none;accent-color:var(--on)}
+input[type=file]{padding:8px;width:100%;font-size:14px}
+.check{display:flex;gap:10px;align-items:center;min-height:44px;color:var(--ink);font-size:16px;margin:0}
+.check input{width:20px;height:20px;min-height:0;accent-color:var(--on);flex:none}
+.bands{display:flex;flex-wrap:wrap;gap:6px}
+.bands label{position:relative;margin:0}.bands input{position:absolute;inset:0;width:100%;height:100%;opacity:0;cursor:pointer;margin:0}
+.bands span{display:flex;align-items:center;min-height:44px;padding:0 11px;border:1px solid var(--edge);border-radius:8px;background:var(--control);color:var(--ink);font-weight:500;white-space:nowrap}
+.bands input:checked+span{background:var(--on);color:var(--onInk);border-color:var(--on);font-weight:700}
+.bands input:focus-visible+span{outline:3px solid var(--aqua);outline-offset:2px}
+#notices{list-style:none;margin:0;padding:0}
+#notices li{border:1px solid var(--line);border-left:4px solid var(--edge);background:var(--nested);border-radius:8px;padding:10px 14px;margin-bottom:10px;display:flex;flex-wrap:wrap;gap:8px 14px;align-items:center}
+#notices li.bad{border-left-color:var(--danger)}#notices li.warn{border-left-color:var(--warn)}
+#notices p{flex:1 1 260px;overflow-wrap:anywhere}#notices b{color:var(--ink)}
+#map-card{padding:0;overflow:hidden}
+#stage{position:relative;line-height:0}#map{display:block;width:100%;cursor:crosshair;touch-action:manipulation}
+#over{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;padding:16px;line-height:1.45;pointer-events:none}
+#over p{background:var(--raised);border:1px solid var(--hi);border-radius:10px;padding:12px 16px;color:var(--ink);max-width:52ch;overflow-wrap:anywhere}
+.pad{padding:14px 16px 16px}
+#head{font-size:clamp(20px,3.2vw,28px);font-weight:800;letter-spacing:-.02em;color:var(--ink);line-height:1.15;max-width:none;overflow-wrap:anywhere}
+#head span{display:block}#when{color:var(--cyan)}
+.key{display:flex;flex-wrap:wrap;gap:6px 18px;align-items:center;font-size:14px;color:var(--muted)}
+.ramp{display:grid;grid-template-columns:repeat(4,auto);justify-content:space-between;width:210px;font-size:12px}
+.ramp i{grid-column:1/-1;height:10px;border-radius:3px;border:1px solid var(--edge)}
+.ctl{display:grid;grid-template-columns:minmax(0,auto) minmax(220px,1fr);gap:14px 28px;align-items:end}
+#regions{display:grid;grid-template-columns:repeat(auto-fill,minmax(168px,1fr));gap:6px;list-style:none;margin:0;padding:0}
+#regions button{width:100%;display:flex;justify-content:space-between;gap:8px;align-items:center;padding:0 10px;font-size:14px;font-weight:500;color:var(--ink);text-align:left}
+#regions b{font-variant-numeric:tabular-nums;white-space:nowrap}#regions [aria-pressed=true]{border:2px solid var(--on);font-weight:700}
+.scroll{overflow-x:auto;padding:4px 4px 10px 0;scrollbar-width:thin}
+#grid{border-collapse:separate;border-spacing:2px;width:100%;min-width:890px;font-variant-numeric:tabular-nums}
+#grid th{font-weight:500;font-size:13px;color:var(--soft);text-align:center;padding:0}
+#grid tr>:first-child{position:sticky;left:0;z-index:2;background:var(--nested);width:52px;min-width:52px;text-align:left;white-space:nowrap}
+#grid .loc th{font-size:11.5px;color:var(--muted)}#grid .half{font-size:10.5px;letter-spacing:-.02em}#grid .bestrow{font-weight:800;color:var(--ink)}
+#grid td{height:30px;border-radius:3px;text-align:center;font-size:13px;font-weight:600;cursor:pointer;padding:0;position:relative}
+#grid td.low{background:var(--control);color:var(--muted);font-weight:400}
+#grid td.open{box-shadow:inset 0 3px var(--ink),inset 0 -3px var(--ink)}
+#grid td.open.a{box-shadow:inset 0 3px var(--ink),inset 0 -3px var(--ink),inset 3px 0 var(--ink)}
+#grid td.open.z{box-shadow:inset 0 3px var(--ink),inset 0 -3px var(--ink),inset -3px 0 var(--ink)}
+#grid td.open.a.z{box-shadow:inset 0 0 0 3px var(--ink)}
+#grid td[aria-selected=true]{outline:2px dashed var(--ink);outline-offset:1px;z-index:1}
+#grid td:focus-visible{outline:3px solid var(--aqua);outline-offset:1px;z-index:3}
+.facts{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:10px;margin:12px 0 0}
+.facts div{border:1px solid var(--line);border-radius:10px;padding:10px 12px;background:var(--raised)}
+.facts dt{font-size:14px;color:var(--muted)}.facts dd{margin:0;color:var(--ink);font-weight:700;font-size:19px;overflow-wrap:anywhere;line-height:1.3}
+.facts dd small{display:block;font-size:14px;font-weight:400;color:var(--soft)}
+.days{display:flex;height:110px;align-items:end;border-bottom:1px solid var(--edge);border-top:1px dashed var(--line)}
+.days span{flex:1;height:100%;display:flex;align-items:end;justify-content:center;gap:1px}
+.days i{width:min(42%,14px);border-radius:2px 2px 0 0;background:var(--on)}.days i.tx{background:none;border:1.5px solid var(--edge);border-bottom:0}
+.ends{display:flex;justify-content:space-between;font-size:13px;color:var(--muted)}
+.sw{display:inline-block;width:12px;height:12px;border-radius:2px;background:var(--on);margin-right:6px;vertical-align:-1px}.sw.tx{background:none;border:1.5px solid var(--edge)}
+details summary{cursor:pointer;color:var(--cyan);font-weight:600;min-height:32px;padding:4px 0}
+.plain{border-collapse:collapse;font-size:14px;font-variant-numeric:tabular-nums}.plain th,.plain td{padding:5px 18px 5px 0;text-align:left;border-top:1px solid var(--line)}
+.two{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,400px),1fr));gap:16px}.two .card{margin:0}
+.fields{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:12px}
+.fields>div{align-self:start}.unit{display:grid;grid-template-columns:1fr 88px;gap:6px}.unit select{padding:0 8px}
+.token{border:2px solid var(--on)}.token input{font-family:ui-monospace,monospace;font-size:15px;flex:1 1 260px;width:auto}
+.ask{border:1px solid var(--edge);border-radius:10px;padding:12px}
+.msg{color:var(--ink);overflow-wrap:anywhere}.msg:empty{margin:0!important}.msg.bad{color:var(--danger)}
+footer{font-size:14px;color:var(--muted)}footer p+p{margin-top:6px}
+@media(max-width:720px){.ctl{grid-template-columns:1fr}#who{margin-left:0;width:100%}.bands{display:grid;grid-template-columns:repeat(5,1fr)}.bands span{justify-content:center;padding:0 2px;font-size:15px}
+.card{padding:14px 12px}#map-card{padding:0}.pad{padding:12px}#regions{grid-template-columns:1fr 1fr}.facts{grid-template-columns:1fr 1fr}#over{font-size:14px;padding:8px}#over p{padding:8px 10px}}
+</style>
+</head>
+<body>
+<a class="skip" href="#main">Skip to the forecast</a>
+<div class="wrap">
+<header>
+<h1 class="word">Aether<b>Forecast</b></h1><span class="tag">Experimental</span><span id="who"></span>
+</header>
+<div id="live" class="sr" role="status"></div>
+<section class="card token stack" id="token-new" aria-labelledby="tn-h" hidden>
+<h2 id="tn-h" tabindex="-1">Save your admin token</h2>
+<p>This is the password for this page. Anyone on your network can look at the forecast, but only a browser with this token can see your days on the air, change settings or download, restore or delete the history. This browser keeps it. Copy it for your other devices: <b>it is shown only once.</b></p>
+<div class="row"><input id="tn-v" type="text" readonly aria-label="Admin token" autocomplete="off" spellcheck="false"><button type="button" id="tn-copy">Copy</button><button type="button" id="tn-done">I saved it</button></div>
+<p class="msg" id="tn-m" role="status"></p>
+</section>
+<ul id="notices" aria-label="Messages"></ul>
+<main id="main" tabindex="-1">
+<section class="card" id="map-card" aria-labelledby="map-h">
+<div class="pad stack">
+<h2 id="map-h">Who will hear you</h2>
+<p id="head"><span id="what"></span><span id="when"></span></p>
+<form class="row" id="to-form" novalidate>
+<div style="flex:1 1 230px;max-width:380px"><label for="to">Place: a grid locator, or latitude, longitude</label><input id="to" type="text" placeholder="PM95 or 35.7, 139.7" autocomplete="off" autocapitalize="characters" spellcheck="false" aria-describedby="to-m"></div>
+<button>Show this place</button>
+<p class="small" style="flex:1 1 200px">You can also click or tap the map, or choose a region below it.</p>
+</form>
+<p class="msg bad" id="to-m" role="alert"></p>
+</div>
+<div id="stage"><canvas id="map" role="img" aria-label="World map"></canvas><div id="over" hidden><p id="over-t"></p></div></div>
+<div class="pad stack">
+<div class="key"><div class="ramp" aria-hidden="true"><i id="ramp"></i><span>0%</span><span>20%</span><span>40%</span><span>60%+</span></div>
+<span><span class="lab" style="margin:0" id="map-t"></span></span><span id="under" aria-hidden="true"></span></div>
+<div class="ctl">
+<fieldset><legend>Band on the map</legend><div class="bands" id="bands"></div></fieldset>
+<div><label for="hour">Hour on the map: <b id="hour-t" style="color:var(--ink)"></b></label><input type="range" id="hour" min="0" max="23" step="1"></div>
+</div>
+<div><h3 id="reg-h" style="margin-bottom:4px">The map in words</h3><p class="small" id="sum" style="margin-bottom:8px"></p><ul id="regions" aria-labelledby="reg-h"></ul></div>
+</div>
+</section>
+<section class="card stack" id="place-card" aria-labelledby="pl-h">
+<h2 id="pl-h">Every band and hour</h2>
+<p id="area"></p>
+<div class="scroll" id="scroll" role="region" aria-labelledby="pl-h" tabindex="0"><table id="grid" role="grid" aria-labelledby="pl-h"></table></div>
+<p class="small" id="grid-n">Percent, for each UTC hour. The solid outline marks the best opening. The dashed outline is the hour on the map: choose another with a click or the arrow keys. "&lt;1" means under 1 percent.</p>
+</section>
+<section class="card stack" id="trust" aria-labelledby="tr-h">
+<h2 id="tr-h">How far to trust it</h2>
+<p><b>This forecast is experimental.</b> It was trained on WSPR beacons. Its percentages are not yet checked on FT8, so read them as a guide. Voice needs a much stronger signal.</p>
+<p>In a geomagnetic storm (K index 5 or more), chances above about 40% are too high.</p>
+<p>A percentage is the chance that a station within 500 km of a place reports you in that hour, if someone there is listening. It assumes that you transmit at least once in the hour, for about two minutes.</p>
+<p id="sun"></p>
+</section>
+<section class="card stack" aria-labelledby="le-h">
+<h2 id="le-h">What it learned from</h2>
+<p id="learned"></p>
+<dl class="facts" id="facts"></dl>
+<div id="act" class="stack">
+<h3>Your last 28 days</h3>
+<div class="key"><span><i class="sw"></i>Hours in which someone reported you</span><span><i class="sw tx"></i>Hours in which you transmitted</span></div>
+<div><p class="ends"><span id="day-top"></span></p><div class="days" id="days" role="img"></div><div class="ends"><span id="day-a"></span><span id="day-z"></span></div></div>
+<details><summary>Show these days as a table</summary><div class="scroll" role="region" aria-label="Activity per day" tabindex="0"><table class="plain" id="day-t"></table></div></details>
+</div>
+<p id="act-n" class="small"></p>
+</section>
+<div class="two">
+<section class="card stack" id="settings" aria-labelledby="se-h">
+<h2 id="se-h" tabindex="-1">Settings</h2>
+<div id="ask" class="ask stack" hidden><h3>Admin token needed</h3><p id="ask-why"></p>
+<form class="row" id="ask-form"><div style="flex:1 1 220px"><label for="ask-v">Admin token</label><input id="ask-v" type="text" autocomplete="off" autocapitalize="none" spellcheck="false"></div><button>Use this token</button></form></div>
+<p id="claim" class="small" hidden>Nobody has saved a setting yet. The first save creates an admin token and shows it to you. After that, changes need the token.</p>
+<form id="cfg" class="stack" novalidate>
+<div class="fields">
+<div><label for="call">Callsign</label><input id="call" type="text" autocomplete="off" autocapitalize="characters" spellcheck="false" aria-describedby="call-n"><p class="small" id="call-n"></p></div>
+<div><label for="qth">Grid</label><input id="qth" type="text" maxlength="6" autocomplete="off" autocapitalize="none" spellcheck="false" aria-describedby="qth-n"><p class="small" id="qth-n"></p></div>
+<div><label for="pw">Transmit power</label><div class="unit"><input id="pw" type="text" inputmode="decimal" autocomplete="off" aria-describedby="pw-n"><select id="pu" aria-label="Unit of power"><option value="w">watts</option><option value="d">dBm</option></select></div><p class="small" id="pw-n"></p></div>
+</div>
+<p class="small">The power is only used in the calculation. It does not change your radio.</p>
+<label class="check"><input type="checkbox" id="keep" aria-describedby="keep-n">Keep my report history</label>
+<p class="small" id="keep-n">Saves on the radio, for 30 days, who reported your signal and when you transmitted. The forecast learns your antenna and location from it. Nothing is uploaded.</p>
+<button id="save">Save settings</button>
+<p class="msg" id="cfg-m" role="status"></p>
+</form>
+</section>
+<section class="card stack" id="history" aria-labelledby="hi-h">
+<h2 id="hi-h">Report history</h2>
+<p>Download a copy before you update or remove this container. You can restore it afterward.</p>
+<div><button type="button" id="down">Download history</button></div>
+<form id="up" class="stack"><div><label for="file">Restore from a downloaded file. It adds to what is saved.</label><input type="file" id="file" accept=".tsv,.txt,text/plain"></div><button>Restore history</button></form>
+<div><button type="button" class="danger" id="del">Delete history…</button></div>
+<div id="sure" class="ask stack" role="group" aria-labelledby="sure-h" hidden><h3 id="sure-h">Delete the whole report history?</h3><p>This removes every saved report from the radio. You cannot undo it. A new history starts if keeping is on.</p>
+<div class="row"><button type="button" id="del-no">Cancel</button><button type="button" class="danger" id="del-yes">Delete history</button></div></div>
+<p class="msg" id="hi-m" role="status"></p>
+</section>
+</div>
+</main>
+<footer style="margin-top:16px"><p id="ver"></p><p>Reports: PSK Reporter. Solar values: NOAA. The forecast was trained on WSPR reports from wsprnet.org through wspr.live, for non-commercial use, and on Kp, ap and F10.7 from GFZ Potsdam (CC BY 4.0). Map: Natural Earth. This page never tunes or keys the radio.</p></footer>
+</div>
+<script>
+'use strict';
+(() => {
+const $ = id => document.getElementById(id);
+// Every text goes through textContent: names and errors come from outside.
+const el = (tag, props = {}, ...kids) => {
+  const e = document.createElement(tag);
+  for (const [k, v] of Object.entries(props)) {
+    if (k in e && !k.startsWith('aria')) e[k] = v; else e.setAttribute(k, v);
+  }
+  e.append(...kids);
+  return e;
+};
+const put = (id, text) => { if ($(id).textContent !== text) $(id).textContent = text; };
+const say = text => { $('live').textContent = ''; setTimeout(() => put('live', text), 50); };
+const store = (() => {  // private windows may refuse localStorage
+  const mem = {}, name = k => 'aetherforecast.' + k;
+  return {
+    get(k) { try { return localStorage.getItem(name(k)) ?? mem[k] ?? ''; } catch { return mem[k] ?? ''; } },
+    set(k, v) { mem[k] = v; try { localStorage.setItem(name(k), v); } catch { /* kept in memory */ } },
+  };
+})();
+
+const POLL_MS = 30000, NEAR_KM = 500, OPEN = 3, SHARE = .6, FULL = 60;
+const LOST = 'The radio does not answer.';
+const REGIONS = [['Western USA', 37, -120], ['Central USA', 39, -96], ['Eastern USA', 40, -77], ['Alaska', 62, -150], ['Hawaii', 20, -156],
+  ['Caribbean', 18, -67], ['Brazil', -23, -47], ['Argentina', -35, -59], ['United Kingdom', 52, -1], ['Spain', 40, -4], ['Germany', 51, 10],
+  ['Ukraine', 49, 31], ['Israel', 32, 35], ['Kenya', -1, 37], ['South Africa', -28, 27], ['India', 20, 78], ['Thailand', 15, 101],
+  ['Japan', 36, 138], ['Eastern Australia', -33, 150], ['New Zealand', -41, 174]];
+
+const S = {
+  status: null, config: null, claimed: null, lost: false, issue: 0, gen: 0, stamp: '', unsure: 0,
+  band: 20, hour: 0, picked: false, place: null, jump: false,
+  maps: new Map(), map: null, table: null, tableKey: '', fault: '',
+  activity: null, activityKey: '', dirty: false, filled: null, saves: 0, again: null,
+};
+try {
+  const p = JSON.parse(store.get('place') || 'null');
+  if (p && Number.isFinite(p.lat) && Number.isFinite(p.lon)) S.place = { lat: p.lat, lon: p.lon, name: String(p.name) };
+} catch { /* start without a place */ }
+S.band = +store.get('band') || 20;
+
+/* ---- words ---- */
+const two = n => String(n).padStart(2, '0');
+const utc = h => two(((h % 24) + 24) % 24) + ':00';
+const local = h => { const d = new Date(h * 36e5); return two(d.getHours()) + ':' + two(d.getMinutes()); };
+const because = t => ` Reason: ${t}${/[.!?]$/.test(t) ? '' : '.'}`;
+const pct = p => p < 1 ? 'under 1%' : Math.round(p) + '%';
+const count = (n, one, many) => Number(n).toLocaleString('en-US') + ' ' + (n === 1 ? one : many);
+const watts = dbm => { const w = 10 ** ((dbm - 30) / 10); return +(w < 100 ? w.toPrecision(2) : w.toFixed(0)); };
+const day = d => new Date(d * 864e5).toLocaleDateString('en-US', { timeZone: 'UTC', month: 'short', day: 'numeric' });
+const ago = t => {
+  const m = Math.max(0, Math.floor((Date.now() / 1000 - t) / 60));
+  return m < 1 ? 'just now' : m < 60 ? count(m, 'minute', 'minutes') + ' ago' : m < 2880 ? count(Math.floor(m / 60), 'hour', 'hours') + ' ago'
+    : count(Math.floor(m / 1440), 'day', 'days') + ' ago';
+};
+
+/* ---- places ---- */
+const RAD = Math.PI / 180, clamp = (v, a, b) => Math.min(b, Math.max(a, v));
+const wrap = lon => ((lon + 180) % 360 + 360) % 360 - 180;
+const km = (a, b) => 6371 * Math.acos(clamp(Math.sin(a.lat * RAD) * Math.sin(b.lat * RAD)
+  + Math.cos(a.lat * RAD) * Math.cos(b.lat * RAD) * Math.cos((a.lon - b.lon) * RAD), -1, 1));
+function parsePlace(text) {
+  const t = text.trim();
+  if (/^[A-R]{2}\d{2}([A-X]{2})?$/i.test(t)) {
+    const u = t.toUpperCase(), n = i => u.charCodeAt(i) - 65;
+    let lon = n(0) * 20 + +u[2] * 2 - 180, lat = n(1) * 10 + +u[3] - 90;
+    if (u.length === 6) { lon += (n(4) + .5) / 12; lat += (n(5) + .5) / 24; } else { lon += 1; lat += .5; }
+    return { lat: +lat.toFixed(4), lon: +lon.toFixed(4), name: u.length === 6 ? u.slice(0, 4) + u.slice(4).toLowerCase() : u };
+  }
+  const m = /^([+-]?\d{1,2}(?:\.\d+)?)(?:\s*,\s*|\s+)([+-]?\d{1,3}(?:\.\d+)?)$/.exec(t);
+  if (!m || Math.abs(+m[1]) > 90 || Math.abs(+m[2]) > 180) return null;
+  return { lat: +m[1], lon: +m[2], name: locator(+m[1], +m[2]) };
+}
+function locator(lat, lon) {
+  const x = clamp(lon + 180, 0, 359.999), y = clamp(lat + 90, 0, 179.999), c = n => String.fromCharCode(65 + n);
+  return c(Math.floor(x / 20)) + c(Math.floor(y / 10)) + Math.floor(x % 20 / 2) + Math.floor(y % 10);
+}
+const station = () => parsePlace(S.status?.grid || '');
+const cellAt = (m, lat, lon) => m.chance[clamp(Math.floor((90 - lat) / 180 * m.rows), 0, m.rows - 1) * m.columns
+  + clamp(Math.floor((wrap(lon) + 180) / 360 * m.columns), 0, m.columns - 1)];
+
+/* ---- talking to the radio ---- */
+class Refused extends Error { constructor(code, text) { super(text); this.code = code; } }
+async function api(path, { body, type = 'application/json', secret = false, text = false, wait = 20000 } = {}) {
+  const stop = new AbortController(), timer = setTimeout(() => stop.abort(), wait);
+  const headers = {}, token = store.get('token');
+  if (body !== undefined) headers['Content-Type'] = type;
+  if (token && (secret || body !== undefined)) headers.Authorization = 'Bearer ' + token;
+  try {
+    const r = await fetch(path, { method: body === undefined ? 'GET' : 'POST', body, headers, signal: stop.signal, cache: 'no-store' });
+    if (!r.ok) {
+      let why = '';
+      try { why = String((await r.json()).error || ''); } catch { /* no reason given */ }
+      throw new Refused(r.status, why || 'error ' + r.status);
+    }
+    return text ? await r.blob() : await r.json();
+  } catch (e) {
+    throw e instanceof Refused ? e : new Error(LOST);
+  } finally { clearTimeout(timer); }
+}
+const reason = e => e instanceof Refused ? 'The radio answered: ' + e.message + '.' : e.message;
+
+let timer = 0, polling = false;
+async function poll() {
+  clearTimeout(timer);
+  if (polling || document.hidden) return;
+  polling = true;
+  try {
+    const s = await api('/v1/status');
+    S.status = s; S.lost = false; S.lostWhy = '';
+    if (s.forecast.state === 'ready') {
+      // The radio also makes a new forecast within the hour: for late reports, new solar values, new settings.
+      S.issue = s.forecast.issue_hour;
+      const f = s.forecast, stamp = f.id;
+      if (stamp !== S.stamp) { S.stamp = stamp; S.maps.clear(); }
+    }
+    else if (s.forecast.state !== 'calculating' && S.issue) forget();
+    settleHour();
+    // Every time: another browser may have changed them.
+    const saves = S.saves, c = await api('/v1/config');
+    if (saves === S.saves) { S.config = c.config; S.claimed = c.claimed; }
+    const token = store.get('token'), key = [s.callsign, s.history.reports, s.history.last_hour, Math.floor(Date.now() / 6e5), token].join();
+    if (key !== S.activityKey) {
+      try { S.activity = token && S.claimed ? (await api('/v1/activity?hours=672', { secret: true })).hours : null; }
+      catch (e) { if (!(e instanceof Refused && e.code === 401)) throw e; S.activity = null; }
+      S.activityKey = key;
+    }
+  } catch (e) { S.lost = true; S.lostWhy = reason(e); }
+  polling = false;
+  render();
+  pump();
+  if (!document.hidden) timer = setTimeout(poll, S.lost ? 10000 : S.status?.forecast.state === 'calculating' || Date.now() < S.unsure ? 10000 : POLL_MS);
+}
+document.addEventListener('visibilitychange', () => document.hidden ? clearTimeout(timer) : poll());
+
+function forget() { S.gen++; S.maps.clear(); S.map = S.table = null; S.tableKey = ''; S.issue = 0; }
+function settleHour() {
+  if (!S.issue) return;
+  const now = Math.floor(Date.now() / 36e5);
+  if (!S.picked) S.hour = now;
+  S.hour = clamp(S.hour, firstHour(), firstHour() + 23);
+}
+const firstHour = () => S.table && S.table.issue_hour === S.issue ? S.table.first_hour : S.issue + 1;
+const mapKey = () => [S.stamp, S.band, S.hour].join();
+const placeKey = () => S.place ? [S.stamp, S.place.lat, S.place.lon].join() : '';
+
+// One request at a time: the radio has little to spare. It always asks for the
+// newest choice, so a dragged slider does not queue up.
+let pumping = false;
+async function pump() {
+  if (pumping) return;
+  pumping = true;
+  try {
+    while (S.status?.forecast.state === 'ready' && S.issue && !S.lost) {
+      const gen = S.gen, mk = mapKey(), pk = placeKey();
+      if (S.maps.has(mk)) S.map = S.maps.get(mk);
+      if (pk && pk !== S.tableKey) {
+        busy(); const t = await api(`/v1/place?lat=${S.place.lat}&lon=${S.place.lon}`, { wait: 90000 });
+        if (gen !== S.gen || pk !== placeKey()) continue;
+        S.table = t; S.tableKey = pk;
+        if (S.jump) { S.jump = false; const b = best(t); if (b && b.chance >= OPEN) { S.band = b.band; S.hour = t.first_hour + b.peak; S.picked = true; } say(headline().join(', ')); }
+        settleHour(); render(); continue;
+      }
+      if (!S.maps.has(mk)) {
+        busy(); const m = await api(`/v1/map?band=${S.band}&hour=${S.hour}`, { wait: 90000 });
+        if (gen !== S.gen || mk !== mapKey() && !mk.startsWith(S.stamp)) continue;
+        if (S.maps.size > 60) S.maps.clear();
+        S.maps.set(mk, m); if (mk === mapKey()) S.map = m;
+        render(); continue;
+      }
+      break;
+    }
+    S.fault = '';
+  } catch (e) { S.fault = reason(e) + ' This page tries again by itself.'; }
+  pumping = false; clearTimeout(slow);
+  render();
+}
+let slow = 0;
+function busy() { clearTimeout(slow); slow = setTimeout(() => { if (pumping && !S.map) render(); }, 400); }
+
+/* ---- what the forecast says ---- */
+function best(t) {
+  if (!t || !t.chance) return null;
+  let b = { row: 0, peak: 0, chance: -1 };
+  t.chance.forEach((r, row) => r.forEach((c, peak) => { if (c > b.chance) b = { row, peak, chance: c }; }));
+  const line = t.chance[b.row], limit = b.chance * SHARE;
+  let a = b.peak, z = b.peak;
+  while (a > 0 && line[a - 1] >= limit) a--;
+  while (z < line.length - 1 && line[z + 1] >= limit) z++;
+  return { ...b, a, z, band: t.bands[b.row] };
+}
+const forPlace = () => S.table && S.place && S.table.lat !== undefined && S.tableKey.endsWith([S.place.lat, S.place.lon].join());
+function headline() {
+  if (!S.place) return ['Choose a place', 'to see its best band and hours'];
+  if (!forPlace()) return S.fault ? [`No forecast for ${S.place.name}`, S.fault] : [`Looking at ${S.place.name}…`, ''];
+  const b = best(S.table), t = S.table;
+  if (!b) return [`${S.place.name} is too close`, 'The forecast covers paths longer than 500 km'];
+  if (b.chance < OPEN) return [`No good opening to ${S.place.name}`, `best is ${b.chance >= 2.5 ? 'under 3%' : pct(b.chance)}, ${b.band} m at ${utc(t.first_hour + b.peak)} UTC`];
+  const what = `${b.band} m is best to ${S.place.name}`;
+  return b.a === 0 && b.z === 23 ? [what, `all day, up to ${pct(b.chance)}`]
+    : [what, `${utc(t.first_hour + b.a)}–${utc(t.first_hour + b.z + 1)} UTC, up to ${pct(b.chance)}`];
+}
+const STATES = {
+  none: 'This version has no trained forecast yet. It can already keep your report history, so that a later version can learn from it.',
+  no_station: 'The forecast needs your callsign and grid. Enter them under Settings.',
+  calculating: 'Calculating the forecast… This can take a while on the radio. The page updates by itself.',
+  failed: 'The forecast could not be calculated. This page checks again by itself.',
+};
+function trouble() {
+  if (!S.status) return S.lost ? '' : 'Asking the radio…';
+  const f = S.status.forecast;
+  if (f.state === 'calculating' && S.map) return '';
+  if (f.state !== 'ready') return (STATES[f.state] || `The forecast is not ready (${f.state}).`) + (f.problem ? because(f.problem) : '');
+  return S.map ? '' : S.fault || 'Loading the map…';
+}
+
+/* ---- colors: color.map.forecast.ramp of the two themes ---- */
+const RAMPS = {
+  dark: [[0, 10, 18, 36, .5], [.05, 16, 34, 84, .565], [.17, 22, 82, 190, .706], [.33, 22, 160, 240, .8], [.53, 30, 214, 205, .816], [.73, 70, 224, 110, .816], [1, 246, 242, 60, .878]],
+  light: [[0, 220, 232, 250, 0], [.05, 180, 210, 250, .314], [.17, 110, 170, 240, .627], [.33, 30, 120, 220, .706], [.53, 10, 150, 140, .753], [.73, 45, 140, 50, .8], [1, 210, 120, 0, .847]],
+};
+const PAINT = {
+  dark: { sea: [10, 18, 36], night: [3, 6, 14], land: 'rgba(130,160,200,.17)', coast: 'rgba(220,235,255,.62)', border: 'rgba(200,220,255,.24)', sun: 'rgba(255,255,255,.45)', route: '#fff', dest: '#f6f23c', halo: '#060b13', text: '#fff', cell: [14, 26, 42] },
+  light: { sea: [226, 235, 244], night: [176, 190, 208], land: 'rgba(255,255,255,.55)', coast: 'rgba(40,60,85,.75)', border: 'rgba(40,60,85,.28)', sun: 'rgba(20,40,60,.5)', route: '#1a2a3a', dest: '#a85a00', halo: '#fff', text: '#1a2a3a', cell: [255, 255, 255] },
+};
+const lightQ = matchMedia('(prefers-color-scheme: light)');
+const mode = () => lightQ.matches ? 'light' : 'dark';
+function shade(percent) {
+  const r = RAMPS[mode()], at = clamp(percent / FULL, 0, 1);
+  let i = 1; while (i < r.length - 1 && at > r[i][0]) i++;
+  const a = r[i - 1], b = r[i], t = (at - a[0]) / (b[0] - a[0]);
+  return [1, 2, 3, 4].map(k => a[k] + (b[k] - a[k]) * t);
+}
+const over = (c, back) => back.map((v, k) => v + (c[k] - v) * c[3]);
+const css = c => `rgb(${c.map(Math.round)})`;
+const lum = c => c.reduce((s, v, k) => { v /= 255; return s + (v <= .04045 ? v / 12.92 : ((v + .055) / 1.055) ** 2.4) * [.2126, .7152, .0722][k]; }, 0);
+
+/* ---- the map ---- */
+// Natural Earth outlines: rings of longitude, latitude in tenths of a degree,
+// each the step from the last, in base 32 digits with a continuation bit.
+const LAND = 'nlB_xBFJFJpBCrBAXGACLEuBAqBBQIKIUH.vjD1xBlBBZGLIBALGMImBDUFOFGJ.nc3wBaJILCHCJfFfFlBDpBDvBAZIEIqBGSGMIKIMGMKKAeEeD.3rC9tBaDYELFRFbCTGEIYD.vuC9tBgBHLCZCbEOGUF.79B9sBWDWCMJPCXBXCbBTEJIMEaDcA.5qBrsBEHDHFHXBVDZAKIXBVDPGAIWIOCWAGKCIAQKKSCMHEFIJIHEJ.vwD90BCAQMkBHECECICGCCAEACAcHaIEA6BEUDKBeH4BDuBFsCF6BG2CDwBF0BG4BGEItCChCEPI1BEEKIIGGDKfEPIdGwBBuBEeFiBGiBGQIHIZEbGpBCjBClBCNIZGPIFWKBSFiBCgBCQHgBCaEaGWGeCAIHIGGaEMFeEYEcAaCcGWEYEQBOAcCcDaAcEaBeBcAcAeAcAUGYEaDYCWIMFIHMFUGYHcBWFeCYEeBcBcDKINIJGXCLIDGHQQDaAaAYBUFIHcAaCaEaCUDaCSOQHWDaCQHaAYBYFQIIIUHcCUDOHaCUEWGYCcEaCSEMGGKDIFIFGFIFIAICIIGIKEGDKBIIIMGMIOGQGIIMGMGUAMGOEQCOGMGQCMDHHTFHDPEPBNDNFJFBHAHKFNDRBLFLFLJDHIHKFQDQFIHEHGHKFGHCRGHCHGHBJLHLFZDHFNHdFZDXDbDPHfBjBCfBfAGHeDWFMFVFhBCbFBHAHYFEHYHsBBkBFcFkBFyBDwBDiBFmBHUHKHYGgBGkBGqBGiBGyBAyBBoBFMIcG0BCmBEmBEqBCsBEeGNGHIAGlBApBDlBAFICQKEcEiBEYGYGSIcEaCOCgBCcCaEYEWGcGSGSGGIVEIIOIUCWGUGQIKKOEYAKHYAAIKIWBGHYBaEYCWAKHWGUEWCWCWGWCQGMGQDUCQJKFYEIIUEaAIHQIWCYAWAWBWBIFOFWEWAYAWAUEWCQGUCUCQGKMMGUDIFSDUAOFOFWGGISEWGSCYEQEQGQESBSGOGSASECISGQCUESCSBUBQDCJQFMFYBOFQFUAQESISDUBSDUAUAQVADBJTDPHCHYADHJFJJQFYBWEMIGIMGMGEGMKMCWCUCUCKIGIOIUEQEMIMCOEUBSCUCWAOEKOIFIJSBSBUCUBSAOCQBQDSEWASCUBOGKGOGYOOBOFOFaLUBSAWEUCSGMGYAOEQDKFOFWAODYFYBWCQGMGSCSBWBSCSASBSBSEWEUAWAUCSCEKCIMFEHGHIHSDWCaASCaAUAaAWBOFDHMFWDWFaDcBUDWAOGSDOFSFYBYBKHWDQHWBWAWBYAYAWDWDUDOFBHJFJJFFJJZBLHZDJHLFPHHHDFBJAHMHEFIHmBBIJjBBdDlBBRJDJHHJFaHKHSHYFcFeFuBFKJ6BDEBOF4BEuBF9_GD.rqBzhBaNcDHJTAJGFHPFVCPGTCZMTKbYSDcNaHKKGOUIOBGJKN.xkB9fQHFHbFHIRJJKYKQDOI.-rBhffBAMEIAEOFSDCDFH.86CvZUFKCQEMBCXHFBPFGNNDANCLQBOLQAKOB.ksDxZEHQIEHAJFHNPJHIJPAPFFNLTPJJDRALGVCDGKQaUMEQGQMMKKOIGCKOKEH.ktDzWOTCOIFEPQFMBMIKBDRFLPCFFCJBDHJJNPHBGHCKQFMVICIOGCQAMHOAEJINSJOIAMJOFGR.uoD7NHDJGNINMLODGKAKHKFGFQLKJ.wvD5KGFBLNBJCBKIGIBGE.vwDrK0gHDNDBIKEGAzgHGECBJBB.8oDpKFBFIAGML.uoDpJEPFCDBBGBQKF.qfvICXGHBJDFFMDFEPBHFDBRHVJbLlBHbHVPFRHLGPGDKBSHQAOCQKCAIKOCOFIDOASGKCOKAMEIEIAMMQMGKBIIBKOCMGKGJGHGN.45CzIGNOGGHKHBHERCJGBGRBJGNWJOJMHBDMNITIEIJEEEVOLKHQPEPCJBNKPBRDJDRAJDNJTNHHPFJFRHJDNDNCFLHVARHJHLHPILECKJDRNRGJCLCTGLMDQDKJITCGKDOJNRDMMCMIKBOPRLFHPPIAMLOJIEEZMNATKjBBZFVHTCTJRFDJFHRALBRENBNBLJFAJDJHNCNATMLEAMKCEEAICOBMJUDMAKHOAGHIDQJQDIKHHSKFGHAKJQBGDGCMEECKBMIOCNIOSGIIQIKCEBQGMCEGGAKAWGKKGKKKCIAKOSIRKEHKGKKDCOKKGIKEAGIBAEKCKEOJMLMAMBDMKQIEBGIMMGKBSEAKPGMEMFMHQDGCMFMEIAECKJFJHHFACHFJHJCFQLQFKFOLGAKFEFSFOGEMEICMGQBIAGBMEQCEBGEKEMAGIGGJCLEBCHGJCLAH.qlDxGGFNAHMMDEB.urCrGHBZOSEKFIFBD.ykDlGHALCFECIODGDEF.ilD_FDDNSDMGAIPIJ.4tCpGPFBECGIMUICEQGOAICGBFFVHPFNN.2pChFIFMCEHVDNBLAIKKCGG.6sChFBLdDbCAIQEMFOASI.-jDlFADPIJGHIECIFQHGF.uiDxEDBHEHIAEMHIF.8jCnEmBBGIkBHINeDYLVHVKRBVCREXINCHDjBIDKRAOUYBQFIBCH.m0C7DJNBQEGEIEFAJ.uhDnEFBHIJMDQECCFGFILKFBF.g_CtDJBDDJFLDJAPGLGCGSDKCEKCACJMAGIKGBMMCEDALFL.wvClCFFNEDIUCEH.yxC9BGPPKPALANAEMaAWF.2_C5CFFDMDIHGLKNGEEMFGDIDIJIFCJ.6zCXGfWLQWWMSASHOFWDiBNmBLOJKJELgBLGJRBENSLMVMAAHODFDWHBFNBDGRCTEPMJMLQZKPFLFCPPFJCVCRQTEDFZAIQOGFWJQlBSPAdUFJHBDIAIPKWGOABGdAHMREHKcEKGgBHCH.ouCcPTNDTEfARDDNSRMIkBIAJJEHLRHUZDFSXALLFHGKQTHDGCINMCUNFCXAbLDHGGSDUHAFOIOCOKgBEISOQFYBYAUOCD.uwCWBPJCBNIJFBHMFaEQGICLMBCH.kiC1DVAPSZQHMPQJOPcPSFQHQROJQPMTWBKMBgBDSRONMHSVWAQNMPOJHPMHIACNIJOBKNDXBf.2pCkBWRXBFNARRNBTHdBGVHHMNCJGXHHKNAPCBaJGJQBSCSMOOFQEEQIEYEOQKMIISKOOKQIAKJCHMFSFBHNAEJNHLRORBJ.gvCoFCLALFRHUHJGPFHXMFOGKLIFHJCNLDGIQMGMIGJQGEKOABQQJCJCH.4yB8DRDHQDcIgBOJKNKVDTHF.hmBqGRBDCGGAIMCEAAP.wtCuGHHFLFFLOEGEGCMMADLQSBR.iqC6FZRKOOMMOKUEPNLJN.msCuHMFMAAHJJLFAKAKBK.uuC0HGXPGAFGLJFAOFCDMMBAILQSBGF.-rCmIDRJKJQSBGF.6rCyLMFGGCFBHGNDPLHDPEPMBICaJBLGDBJPKHMDHNMRDJGCIGEFGBHJMDIAUIHCgBGSMA._oBsLDDPALBAKCCQAKBED.hwBmLFDLEJGCGIAEAOBKDEFNA.rtBuMSDCEQAMFEAEFMABFKAKHHHJEHAHABDHADEFBHNFEAENEHBNCHDLGCIUDOBIGJIAILCEGMA.-kC2LPJPGBSKIWGMAEHHHFL.lhD-LDDDEAEDICCCEAEACCBIBEBCBGHAAHFFB.xhD8MFADEBCAACCGBGBBD._hDoNABJAACKA.xiDqNAABAFADEACGCCAEH.xjD4NDBFECACCEACD.5xBoOIHUCGDSLMJGAMDBFQAOHBDNDLANCdBOKHGLAHGDMLAREFEZEHEIETCNJHADFHBJCMGEIIEKEQCECSBQASF.twB8OFBDMHGEMGAIRAJ.4rCoOJPJQBQMSQQKFDLLf.zwB0QVDBIKCOBAD.jwB0QDNDCCKJIACQH.k0CqVEFLLHGJDFLLGAKKMMDIKOF.0VqWNJCBABTHJCDIIACACGQASG.6OqWKFQAQABDMCBFdBAEXEEI.2J8XFPCFDJPIJCbKEKWBWCOC.4F4ZMNBZJAHFHGAYDMKBKG.k4CmXHPEJJNZHjBBbVNGAQjBDVJXAUPNfLJJIESLGHOUGKMUMOMoBGWDUkBOJeUKIOYDYIMWEKbAPRTAV.gGsaHPHEFOEGOIEP.-5C0bODOIEVbFRTfOJVVADUKOWCGcGQWVQF.5nBidQBSAJHHAXIFGIGGJ.zmB2eJAZGRKGCaFWHAD.ltCqeJBhBIFIPGDGVEFKAGWDMDSBIHKHUHIL.hjB2fNROGMDFFSFIGUHFNOECJINJPHBNEEQDEXRLAOKTETAnBABGMIHEQMUgBOMQGKADFJL.9yC4hBUCHVSPHALIHKJGBKAGKD.45C2fWhBdGLbSVANPMLNDQCUBWEOCcLSCcSKHIKEENITBRIV.nE2gBjBLbCQWJUcQOISCULJNENPR.-H4iBLPVMBIeGGJ.z_C2jBTHJGDKSGMEMBKFRJ.7B0kBVTUCWADPRRUBUZOBMXGHYDBLLFIJRJZAhBFJELJRCNFLEeUSEfEFIWGLKEOeBEMNMXEFGIIFGLJAULKIUQQQAYA.vnDulBLBLCNGUEQBCH.xxB8mBHLHCFGCCIGIAED.lzBmnBXJNADGQIaAAD.prD8nBMDMCQFUBBBNDPEHERBDCCI.n1BipBEJKEMFWFYFAJQCOHRFdGLITJbJHKZBQKEQGSOA.hJypBDNWNZN5BNRDZC3BIUIrBKkBEAGpBEMOgBCeNeMaFgBKiBA.tvB-pBVADKIKSEQFAHBDNF.vwDkrByBP0BTBLOFFQ2BDoBRTJfBBRHDRAPGZGDKTCXBJGEIXDKJLHghHAZJZCSJMPKFCHFFjBE3BNRBfPbLHHbOzBPJIRJbEFNXTCHWDBbTBHPIHhBLHVdDFVbRHOHeLsBKcSMAIgBGiBYkBUkBQQeXBLRzBVPazBHxBfQNrBDdBAOdEZJ7BChCF_BlBtCvBgBBKLUDMKWBcVCRPTBXHfdbHNZXbVLLbLLALKbNBHHCHHFFANJDDDHFLDJDAJBBIBMJQXGLAXHJRDPHRBBKEQJUQENQJEBBFBBEDAFEGIEEBCGMBELCHEbFPHTFKKDIQMLKPFXNLLTBJJMLQDAJQDWOSHOACLbDJLRJJNUJITMROPAPLDELMFDPDPLBNTPbRXbRbPVBLJHGLHbJTDHVJAFOGIbGJBZRPRDNOVUZSLMPIlBBhBPNXLPRXRHMGOPMPCHMJURIRAEQRABVJdFPAPOAIRERKJMDKJGBMLILANBJCFCLIFGRAFNBRQXQBKLMBSHKCODKHGDKJMJKDLDKEOGSBQGOHMCWHKFYDaHQNJVNLCLEGaDSPYEGLENQFKBKDKHMRACHFLJEBBFCHCBHNAXDAPJJbNXXNLTNAHJFRFJBFPEZCPHRAhBLBHPGFRFHLHFRSJcHUFKJSFaDMRcHmBFaAYDUbLNCZYIIFGVSPEFQNOlBDfAbBlBGVEVCHaJCPBTJXGTQTGLSPaJBNGFHLCEJBDGNIRKDEHOHAHBHCFGFEFCDBOGKGCGFALDLEHECAFQEQAMBOOOMOOGGCBBHBDCPINMFODMBKLEFIDADHLBFHFHNJCDFBJCLBDJALFBJDDLAHFAHJFLCLFJANFDJAFTHfJRNJBFCJHNDPBFADFFABFJAFBNAFMCMDGDOFIECBICEAIBKHGAIJGLSFQNOHCNUBOCMLWJIJEFMAEFKFEFQNQJOJAEKAIEIBCFHDPDJFDFIJINeBBIVMTQfIJGLSVDBANYREDGTDDCTIXIDKHMXGRKJcRKLMLGFKFEFAHLFIDIDEHIJKAUGUCSGKCIEKAIAIEMCIGIAAFBJALDFDVJVLZRdRVVZTRdRTPVXDJDFNHFHFBDNFHDLHHJXCLMFCFFLCFBJGLKTGDEJBTEPAfEJFNHNLLTHVJVVHBNPHDBNKPEJAFEABTBHEDBHJHPFXLHFCHEBBJDPBPFJNJDBHJFJJNXVNLNHVHJBBDLCJDVELBHAVHPBLHJAHGFCJIABDECMHOGEAOLUJQAAPaNQHODUFOFeAYBMHIJQLYDOPSBQBMESGSCKGSEIMMGKCOAMFGFMDMAEGIFUDOJMCEBGFQPUTUNSLUAGEGGQEODEGWEQHMJEDKDCAGTHHCHFPCJMHONONARAPDPDfLLFRFRGHANELAXDNFTHDCFATIRQRKLOFCNIJKDIBOJMHIDCFEBKBEFCLKHADGAEFEBEBQCIHQJGIEKOEKBMGKESDUBKCKDKLICIAKIGGKAGGOMOGCGMAKIOMGOUKISCQOKGQQDaIQCMMMUKQIOUGOOAMJUCUDIAUKWEMIUGiBEgBCKDUIUAIDOAWKODAJQICDJJAJGDBRLJCJMAEJIDYFICQDaHKRSDcHWJKEKKFQGIQKMCcDGHIAGDUBGFaAUFSFKBQGIGSCODGJEIQFQAKEGGBCGKEOCGAAIQKOAABQEIFKIILBRENLdBPKVCDHNDTMVALUNKKQLKWSeCIOmBBYMYGiBAiBNcHYESBYKCKDMLILCFGZSXIPKOEQQJIcIAGRDPBLFTBPFALKFUCDHVDZJLEEITGCEUIFEfEAITBFLPNAFJDFCDXLHFNGLCHSFDDXBHFPJHICENCJAXDOLJBLAJKDDGLKJHDKJKFAJREGJLBIRNAPIHQDOHKJKAGDCAELIBICOCGBEDCFGJERGLIRGPOECJIAILCFHFGAIAAECPCPFCJBFGJSJKPWPQAGFFDSFOFSJCDDHLKPCHLOHBJJBJPHBAGEMEEHKFKHEFILEJINCPIRONKFUJCPIJDLHHBRLlBGdFBLALRNZDBFLLHPILLHDNNDNNZATALHHHJCFIFKTEHFJEJBEQBMJCDGCOIIAIEMAIDGAIAOHIcOYBcAWDQCgBBKMEoBTWPKdIBOaEiBFFYSJuBQGQSEQEKGSecIQAEEQAEDOKDIBMHKAUEGEGSCIEQGBJDFCFKBDHFCPNGJAHUDAHWEKGWHKFOGgBIYIUDCFUAEKcGDQAQKMSIQPQAEQCMFBNGBMaGaCUDWCWKTKjBBjBFfFLMTGEUHSIMSMuBWOEBIbKhBFTNELfPnBRNbONUJRVVFHhBJRXCLPXAFSPWPeLMnBXZDbKHWFuBSM2BSmBUmBcwBmBgBQ4BYsBKgBBeQmBAkBE-BNZFWLUGiBL2BDsCXQHANVJfF5CQNDgBNCdaFQDCILKOGwBLQGLOuBUSBUFKOPMKMNM4BHKJXBALOFgBEEMqBKmCSQBTLYBOGmBCeIWLYMVMMI6BHcFoCVOKTKBGXCIILQAGkBSOSOE2BDELTPOFGNDbWLJNlBbWBIGWGGKSKLKIOVCDKQUZQkBODOKCKLHTWBJOiBIqBAkBLRSBUkBGwBBqBCPMYMWAoBK0BEGE2BCQDsBKmBAEKUIwBIiBFbFuBBEJUE6BAsBJQHDJVFzBJPFYDeDSEKNKGgBEgCDEJ0CBCOqBBgBAgBLKLLHYPgBHUUgBHiBGmBHOGiBBPScI0FLSL0BPwCEoBBQHBPYFcEkBCkBDmBCkBRYGPOKI-BFqBC6BJjgHH.2e6ZKNKBGDPBDPDHFDAJGNSDOJeDeGCEDOEWPGGONAESUFQINMFKPDBPFOBEGIDIXGHSLGAGUBAOSEQBESDOTBPEXHRDJLRDTTSRBNWXKJ.37BmrBNFZGPBbISGOIUDMDGDOH.vwD2sBghHNVADGlgHI.vwD2sBCCSAcFBDTDZBAO.x4BurBATaQYNFNUNUOOSCWcBeBaJCJPLOJBJlBNbBVGFJRRFHXNbBPHBLVDZPTVHPBXeBITKNcEmBHUHOJYFWHgBBWBBPGTOVeTQGKWJeNMgBIWOMOBONSXOYWJSFeOGiBFUBSESFYLGHkBAARGXSDOLeMUWMIQRaXWXHNaJSLgBFOFIPODIFCXNFNHhBFXRhBBrBEdATBPNZHdbVRQEgBaqBQeCSJRLGVGPaJiBEUWANOHXLtBLRHXPNCBSkBQfAVDCFTJVFTFLNBBALGJIABGGDBFLBJAPDHALBPFeEGDbFNAAEFFGBDNNPBGDAFGEJEDAHFHJPBCGMJIDQBHELNCOFARGBCFETNPTFNLJAJHBFVNLJHLDNENGPKNAJIVANAHFLFBJCBIHGJQJQDIEODKPQHETJDCJKLEVBRCPBHBEFAHEDDBHCHDNANMRBNELBRDRPTHJJFHANCJEFAAAAHRDNBbBJEJGJEPONELIJWDIJSGOCQEMEMIGMAQEGOGWEQAMAGDAJLJDNEBDJDNFEDAABEBADDJCBBHCBDJDDBBDFGDCEGDCAEEGACBCAKAKAGCCCGAGBEAECKBCBGDGDIBGFBBBDCHDFBHBJCDAJBBBHAFDDCFCDGJIHKHGHADIACAGDKCIEMEGGMABBMBIDIFGDMBOOICAIEQMKMACEQBQKIGIIIAGFDFBFJBGHALJJIPIAGQHGAQYIBIIIGNOBOJAFSBWCKHQBMGAEYCYAPFGJQAQJCPKAIDOHMNAJIAMJIFYDCEQAUDIDODWPCHIAELMhBKDCNPPGFkBBATQMYFiBNKJDLYGmBJeAePaVOFSAIHGXELHhBJLbbNXNPFBFNClBFdBNFHDZTZBTRJDLVAdHPHVFVPRTBNCLDTDJNJVjBRPNHHTNLHLVLPEJBRKNBLMBJaRDNOHBJRZdJnBDVCELDPEJLFVDRIHFCTOFKIGLRFPLBTFJRAPLFNUNUDHRXLLXRHHHGVMLHCRAHDRHDRHBXIVOXKHOGMJMBiBIUWQdGSQGiBYHKqBNGFZLEGcGmBKMFUBWICMgBOgBKeFeGQBYMaEmBGqBGsBBgBDeTKBIlBUjBWPOHQCGPaTkBRoBHKHONOPIIIJUGOQMKODKHJLKEEBSGEEMIOBIMEMIBGICBKGGKCIMIKHGEMDSEEDSHKFGDMEEDCDGJGJBDFHFDABDKLFBBBJBDMBDFCDIHCFCHAADDCJEDGCCAGFEHEFCBGFECFDDDEHCBEAGCIDCEEHGHIDGJIJICEEDCCDGFCBFLCFCJEJAFEJELAJEJIXWJGPGLBPFJBNENERKPCVKRIDGLCTGHIVMJMDKGCBGEGAGFKBIFKRUTOJORIBECMJGLKDOLALMHKBGJOHQCIPIFBLGBHCJCNIHONEFCAEHCAELGFGFMJGTGHGJAJKAIJIHADJHBAFMNMNKJEAQBKJGNKBDDGNELMCCIBIIAKNOLGHMHMHQHSDKLMJCBGLCFETCDEBMTUPcAEJGNSDQJKEQASFQISEkBDcFQFKCEeHKRGGDQFQDAlBUNIjBILSEMZKDQXOAKLIRGDSZQLSRCfAXGpBUREjBIbBlBKXIVDENLBVDRFVDDKKUWGFGZLNLbNOJRPVHTFFHdJFJXHNARDTHRFhBFBEWISGWMYCKIcMEEQICOMMXFFELHLKFFHKTHLABMEGLIZDRKLEBMNIIMQKGKQCOBQIQAOGDIJEOILAVDFFNGdDbGHIZMcIsBKQABJqBAPMXINKTIbIMKkBAYKGKUIUCmBKSBeMeFQHIEiBBBDgBDUCqBFmBBQBaEeFWDmBDgBJUBSIYGeBeIgBGOHOEGKOBgBRcOCPYEIGYBgBHuBHcDUCaJbJkBD2BCSEULWKTIMIYASCQDULWCiBJgBEeADMSEgBHARMQQAKUVMXICWYOaBUJcVRJmBD.rnC2tBJHuBGaJYKSHQRKINUSCUBWHMTGNiBJkBJBHfBMHFFjBCjBGVBlBF7BDZBLKZGRBXQMCgBCcAaElBErBBbAJIuBIfAhBGQOOI2BMUD.phC8tBRLdOGCaAQD.1vB2tBAFTCVAVDFCVKCIICuBBkBL.j2B4tBQNSQ0BKiBVDLoBGUIsBLcHCJmBGUNwBHSHSRjBJuBLgBFeReAFNhBXXIfUZBBLULcJIDMTFNZExBQcPWLCH1BIpBMXKGGdKbKAF5BDRIOOmBAoBEFGIKYUDIHIdKpBGOEVORAPIJFjBDnCGrBGfCPIUIbAFUQSUI0BGPL.3-BkuBYDkBEGFTJgBHDRhBHRCNGxBQAGqBBVOWI.45C4tBdApBCBCSIaCcHCF.n6BwtBVPVCLQAKKKUEqBAmBDdRXD.prC0sBzBJJItBMGGQQSOTMkCCcDyBAUFWHZFvBNZNAH.m-C-uBVHfClBIGGkBDyBD.v6B8uBLHbCXEKKcESFIF.26CovBPPpCAfDnBOKMaE2BAoCJ.x9B-vBQHALJNfBVEAKfABOWAeGcACC.zjC0vBIHSEUAEJLJjCBxBJdADGqBK5CDbEcUSG4BHkBLiBAbSSIUBIJ.-jBmsBLB_BEFIjBGBKUEBMoBQREwBQFKuBKiCOiCCiBIoBCOHNFnCJ7BH9BTdTfRERmBP.l7BmwBWFoBASFFHYFMDcAcBgBEoBCiBBUHGHNDbFZE5BDnBAhBCzBGHMBKTIpBCVIIIoBB.zoCwwBBNPHRAlBHfDbEiBQqBMeAcC.z6BuwBJAlBCDEoBAODBB.7kCywBlBFbGQIcCcDFF.uP2wBrBJjBGOELIqBEIHcD.xkCkxBXDfAAEUGKBaD.77B6wBdFPGJIAIaBKAYHDF.x-B-wBIHfCfGtBCUGXEBIoBB2BHOJ.2hC-wBxDHmBaQCOA0BLFH.uL6xBgCNxBHJPRDJPXApBMSGdGnBSPQ4BGKFcAIGeCaH.8PoyBoBFdL5BB5BEDEbCVI-BGcDUGyBF.-fqyBZBRBBBXDVEMItBAoBEeAEFMGSCeDHD.u-BqxBpBB3BEhBIPOZE0BOqBGoBLuBRFR.r2B6xBYHbFjBNjBBpBCVKCGQGlBAVGLKOIOGUCHEuBCaLiBDgBDQL.5qB-zB2BBqBBkBFADvBJxBDRDsBAtBLhBFhBPnBDND7BBcBNDQJRFfFJHbFEDiBAAD1BLzBG5BDdClBCBKkBEJOOC0BJZOhBEQIkBEGGbIHM2BBQBgBItBClCBjBIPIXGDGeEYAmBEeIYBWFQMaCkBC8BCMB6BCqBAsBB.9Qm0B-DPlBHrCArDBKDmCC-BFmBGQHVJ0BGgDI8BDMHxCNJF_BBuBBXNPLAXYLdBhBFmBJERVAaRrBBYHHFbDbAaNAHnBIJFcDaLGPhBDPIXKGLXL2BAcB1BP1BP7BHVATHbTrBNLBbDbDRNANJLfPIPJPJTbBdSnBARKNUhBYJODSbSIONIUYeGIIEQVFLDRBXGBOIKUAoBDhBMRGTBPGWSLIPOXUZIAI1BMpBC1BBvBAXGhBM0BGoBCzCEtBICIsCKqCKII1BGSIkCOeCHKuBE-BE-BAWF0BKwBFcBqBFvBKCIkCMmCAaGmCCgFB';
+const BORDERS = 'qvD9KGEGFBLNBJCBKIGIB.vwDhKECBJBB0gHDNDBIKEGAMG_gHA.mVTEBoCnBCLcT.wY9CJXCLMFCFFLCFBJGLKTGD.mZtGPLVHLAFFNAFBXGNB.0VlHFaHKDGRE.wU3FLGLCHEJG.mTlFJYLMDMCKDS.qS5CKAGIIKGEBIDEAI.iTvBGCAMHM.gTVICWAoBA.tFqRABAD.tFkRAdhCACxBTBDJEdtCAFF.1KkNCI.zKsNAAsBCEIIIGccWKYGCGQSCGBKAGEMAAMCA.3sC0eDAlBUNIjBILSEMZKDQXOAK.xxCoiBKKAMhBOTWNORKLILKTFTLPONITGTAAyDAqC.j4CyrBmBDgBJUBSIYGeBeIgBGOHOEGKOBgBRcOCPYEIGYBgBHuBHcDUCaJbJkBD2BCSEULWKTIMIYASCQDULWCiBJgBEeADMSEgBHARMQQAKUVMXICWYOaBUJcVRJmBDATaQYNFNUNUOOSCWcBeBaJCJPLOJBJlBNbBVGFJRRFHXNbBPHBLVDZPTVHPBXeBITKNcEmBHUHOJYFWHgBBWBBPGTOVeTQGKWJeNMgBIWOMOBONSXOYWJSFeOGiBFUBSESFYLGHkBAARGXSDOLeMUWMIQRaXWXHNaJSLgBFOFIPODIFCXNFNHhBFXRhBBrBEdATBPNZHdbVRQEgBaqBQeCSJRLGVGPaJiBEUWANOHXLtBLRHXPNCBSkBQfAVD.9pBmcNMAcHGNDFEPNFPHHHDFABFjBAfAHDVNBBFHRATAJBEDCFABZJVDVJFAFCBEACEGKMGMDQFSTKCEBCFADEAEDBFACCFCBGPGPIRGTIRFFAXGPDTITCNCFCDMHAAHnBAlCAjCA5BA9BA5BA7BATA7BA3BA.v0BinBQIaAADXJNADG.7xBwtBVKCIICuBBkBLAFTCVAVDFC.lyB6mBIGIAEDHLHCFGCC.v6B8uBLHbCXEKKcESFIF.z6BuwBJAlBCDEoBAODBB.v8BoxBYHDFdFPGJIAIaBKA.h3BwuBhBCzBGHMBKTIpBCVIIIoBBWFoBASFFHYFMDcAcBgBEoBCiBBUHGHNDbFZE5BDnBA.xlC8wBcDFFlBFbGQIcC.rlCoxBaDXDfAAEUGKB.3iBigBJLNROGMDFFSFIGUHFNOECJINJPHBNEEQDEXRLAOKTETAnBABGMIHEQMUgBOMQGKADF.t0B2oBWFYFAJQCOHRFdGLITJbJHKZBQKEQGSOAEJKEMF.nxBotBUIsBLcHCJmBGUNwBHSHSRjBJuBLgBFeReAFNhBXXIfUZBBLULcJIDMTFNZExBQcPWLCH1BIpBMXKGGdKbKAF5BDRIOOmBAoBEFGIKYUDIHIdKpBGOEVORAPIJFjBDnCGrBGfCPIUIbAFUQSUI0BGPLQNSQ0BKiBVDLoBG.h7BquBqBAmBDdRXDVPVCLQAKKKUE.5sCyvBiBQqBMeAcCBNPHRAlBHfDbE.9yC4hBUCHVSPHALIHKJGBKAGKD.9hCyxBoBB2BHOJIHfCfGtBCUGXEBI.ltCqeJBhBIFIPGDGVEFKAGWDMDSBIHKHUHIL.9rCwuBcDyBAUFWHZFvBNZNAHzBJJItBMIIOOSOTMkCC.rjCsvBSEUAEJLJjCBxBJdADGqBK5CDbEcUSG4BHkBLiBAbSSIUBIJIH.xiC2tBWHMTGNiBJkBJBHfBMHFFjBCjBGVBlBFxBDjBBLKZGRBXQMCgBCcAaElBErBBbAJIuBIfAhBGQOOI2BMUDJHuBGaJYKSHQRKINUSCUB.3-ButBVOWIYDkBEGFTJgBHDRhBHRCNGxBQAGqBB.ziCguBaAQDRLdOGC.x9B-vBQHALJNfBVEAKfABOWAeGcACC._7BsyBOGUCHEuBCaLiBDgBDQLYHbFjBNjBBpBCVKCGQGlBAVGLKOI.n5BmzBeEYAmBEeIYBWFQMaCkBC8BCMB6BCqBAsBB2BBqBBkBFADvBJxBDRDsBAtBLhBFhBPnBDND7BBcBNDQJRFfFJHbFEDiBAAD1BLzBG5BDdClBCBKkBEJOOC0BJZOhBEQIkBEGGbIHM2BBQBgBItBClCBjBIPIXGDG._uBkqBNFVADKIKSEQFAHBD.l8BurBOHNFZGPBbISGOIUDMDGD.poBmfGCaFWHADJAZGRK._nBsdGJQBSAJHHAXIFGIG.9pBmcCFTJVFTFJLDDALGJIABGGDBFLBJAPDHALBPFeEGDbFNAAEFFGBDNNPBGDAFGEJEDAHFHJPBCGMJIDQBHELNCOFARGBCFETNPTFNLJAJHBFVNLJHLDNENGPKNAJIVANAHFLFBJCBIHGJQJQDIEODKPQHETJDCJKLEVBRCPBHBEFAHEDDBHCHDNANMRBNELBRDRPTHJJFHANCJEF.18BmQHBNGPGFIDOLMHMJONIPALPPGLGDKFKLKJGHIhBAAJPAnBAtBOdKCEZBVB.lpCqUDKLMJCBGLCFETCDEBMTUPcAEJGNSDQJKEQASFQISCSCSDcFQFKCEeHKRGGDQFQ.jhDyMEBCBGHAAHFFBDDDEAEDICCCEAEACCBIB.vhDgNBDFADEBCAACCGBGB._hDoNABJAACKA.3iDyNCAEHAABAFADEACGC.zjD8NCDDBFECACCEA.hoD4lBQBCHLBLCNGUE.3_CokBMBKFRJTHJGDKSGME.xxCoiBLIRGDSZQLSRCfAXGpBUREjBIbBlBKXIVDENLBVDRFVDDKKUWGFGZLNLbNOJRPVHTFFHdJFJXHNARDTHRFhBFBEWISGWMYCKIcMEEQICOMMXFFELHLKFFHKTHLABMEGLIZDRKLEBMNIIMQKGKQCOBQIQAOGDIJEOILAVDFFNGdDbGHIZMcIsBKQABJqBAPMXINKTIbIMKkBAYKGKUIUCmBKSBeMeFQHIEiBBBDgBDUCqBFmBBQBaEeFWD.prD8nBMDMCQFUBBBNDPEHERBDCCI.02B4ePNPABTJJnBGNjBLDlBHShBNFCJ.myBwaNCJIbChBAHBbILDBLhBGLBDH.ssBuaLDZNJNFAFIZCDQJACUXOhBBXBRSRIdODCzBLCpC.gjB6ZJANONGXDHF.6gBkaBEGIDIXGHSLGAGUBAOSEQBESDOTBPEXHRD.2egdJECKLMPAPOKQDEQWULCOqBWeAsBNYHWIgBCYLGGcAGKfOSIDGUGNOIGsCIKEyBISIkBDGVUGaHBJUAyBUHFaPsBxBMKaLeGKDKLODIHaCML.ssBuaGBRNQHOGYJZPPC.ssBkZHABGEKbFFLJLPCFJQDENLV.sqBmXNGLA.ypBsXAMZITKNKVOJUHETBHEBQbMPLRHEJVA.k4CzBiBNmBLOJKJELgBLGJRBENSLMVMAAHODFDWHBFNBDGRCTEPMJMLQZKPFLFCPPFJCVC.k4C1FAgCAiC.s_CpCIFCJFFDMDIHGLKNGEEMFGDIDIJ.y-CzDJFLDJAPGLGCGSDKCEKCACJMAGIKGBMMCEDALFLJBDD.4gDpDGFILKFBFFBHIJMDQECCF.k4C1FRQTEDFZAIQOGFWJQlBSPAdUFJHBDIAIPKWGOABGdAHMREHKcEKGgBHCHGfWLQWWMSASHOFWD.kuCxFCDAF.muC7FNNPFBECGIMUI.8zCpEBQEGEIEFAJJN.2pCyCLRORBJWRXBFNARRNBTHdBGVHHMNCJGXHHKNAPCBaJGJQBSCSMO.ykCoBCNOJOEMBMKKCSFQEKcIIIWWASD.8wC3BWFGPPKPALANAEMaA.qvCrCNEDIUCEHFF.-vCsBCLMBCHBPJCBNIJFBHMFaEQGI.6sCSYAUOCDPTNDTEfARDDNSRMIkBIAJJEHLRHUZDFSXALLFHGKQTHDGCINMCUNFCXAbLDHGGSDUHAFOIOCOKgBEISOQFYB.mrCtGZOSEKFIFBDHB.6rCpFOASIBLdDbCAIQEMF.-pCnFMCEHVDNBLAIKKCGGIF.6jC_DCHmBBGIkBHINeDYLVHVKRBVCREXINCHDjBIDKRAOUYBQFIB.ohCVCNIJOBKNDXBfVAPSZQHMPQJOPcPSFQHQROJQPMTWBKMBgBDSRONMHSVWAQNMPOJHPMHIA.7qB7gBGJKNaNcDHJTAJG.7pBpiBLATAAuB._jB7SFPDTATFFAL.vkBlVBJaRDNOHBJRZdJnBDVCELDPEJLFVDRIHFCTOFKIGLRFPLBTFJRAPLFNUNUDHRXLLXRHHHGVMLHC.7qB1gBREvBCHMAONAFGBWQIGOBKKQGaBMKEBIJEGIHIFWKEDaEUGSMGFUASOOAQMUASFEHiBMWBSGSOUOMFIEGAiBWKGUBG.9pBlOQSaFMNIQYACD.lnB7NmBhBQBYPUHEHTdUFWBQCSQES.jiBhQKEKLAPRLNHVTZZ.7pBpiBFHPFJALCPGTCZMTKbYSDcNaHKKGOUIOB.vrB_KKNCNMHHTMVIbOE.7qB1gBRAHDRHDRHBXIVOXKHOGMJMBiBIUWQdGSQGiBYHKqBNGFZLEGcGmBKMFUBWICMgBOgBKeFeGQBYMaEmBGqBGsBBgBDe._rBtLKEGK.mTlFHCZDFBFNGHDXBTEDOHGECVPCHKFIPEDKLFPCHKLCJBAGHC.-O5GHANBHADBAYFIBMCMDIAMXACIJABDLBDJDFJEHDLBHMDGFMFO5BAHBFAHB.2H5DBG.0HzDECCKCEIE.kI_CGBGIKACFIDMOMIEIAQIUKKMKCGCGCIAMCQEOGKCM.yLmCAOIKMGQFMHQBODGMCCKBWKIDGAEGICOBMBIC.kRoDMPIBGEKBKEGHQN.oTmCAXIBFHHDHJDJBPDHAN.wSZFFALDBBJ.kS3BGJAX.gahBLQAqCSW.mauCEGOCSOaA4B8B.8dgFOQIOAKAUAIAA.yekHIAIEMCIGIAAFBJALDFDVJVLZRdRVVZTRdRTPVXDJDF.mVTAWGIKOGOHYBKJO.oV2CMKOO.iWuDKDAJIHOAYPGAGAEBOBGISKIHOA.gahBNHFHFBDNFHDLHH.sPkFPKFGBGEIAILMBI.qO-GAGHGAMDGHACIGIBIGGDEGMIQSBBwC.8OoMAIYAAoB.0P4NwCAuCAwCA.iX4NGTDDCTIXIDKH.gYoLJLNBFFBNJdCH.4WgJBPHTLJJPBHHFFTAR.oVuFAQDAAKBGJIBOCQJAADLAEFCLJLJNLBPMHDBFJDADTADENAFBFCJKDGNBFJFRFDFBOH.qO-GNBJHNVRJTCFBCHJFHHZHDEDCDFPB.yJ0ECGFOBIJEJKEKIBGCMALSCOBMHO.iJiICILCAMJIKaYSCaIqBEIHGAGHGDgB.qJqOUKuClBwClB.5sBqMCJBHDDEFAF.5sBoLNEHBNCHDLGCIUDOBIGJIAILCEGMASD.5sBqMCEQAMFEAEFMABFKAKHHHJEHAHABDHADEFBHNFEAE.06B0yBqBGoBLuBRFRpBB3BEhBIPOZE0BO.ogCyxB0BLFHxDHmBaQCOA.42CyvB2BAoCJPPpCAfDnBOKMaE.08CivByBDVHfClBIGGkBD.u3C8tBSIaCcHCFdApBCBC.gcsyBoBEeAEFMGSCeDHDZBRBBBXDVEMItBA.mO-hBjBAXC.qMgiBEKcG.qNwiBUDKBDFCF.uhBkuBwBQFKuBKiCOiCCiBIoBCOHNFnCJ7BH9BTdTfRERmBPLB_BEFIjBGBKUEBMoBQRE.q5CyhBITBRIVWhBdGLbSVANPMLNDQCUBWEOCcLSCcSKHIKEEN.4xCsaDE.0xCwaAKKAEYFSSGYDOUGWIIKSfFRHdAHSXOhBIHSHOFINUPIdGbBXBPJKFAJJHRTAJbLXI.-oCmfXBJGLCdNZBRFZERALKTKTCZBRDbIDQXERCVIVTILRNdGTANKTARGdJlBPTD.82B6eHB.2egdJLRDTTSRBNWX.sekaLHDDHANMFC.gdmaLEFITELBBCbKdEPEBD.gZkbZSXIPKOEQQJIcIAGRD.8XudCIKGSCEGDMIKAGdGLALKPDXIAEHIPCBGGELKVBFCDDHA.8TygBFMDIECQBIGFENECEHELMEGBKTEJBDETG.0RkjBFMBIJG.iR-jBIGFSOMBE.wRmlBWKTK.yR6lBqBaSMIKdOIMROOSVWSQfOEO.8RmrBQCiBI.uTwrBUGiBL2BDsCXQHANVJfF5CQNDgBNCJATaFQDCILKOGwBLQGLOuBUSBUFKOPMKMNM4BHKJXBALOFgBEEMqBKmCSQBTLYBOGmBCeIWLYMVMMI6BHcFoCVOKTKBGXCIILQAGkBSOSOE2BDELTPOFGNDbWLJNlBbWBIGWGGKSKLKIOVCDKQUZQkBODOKCKLHTWBJOiBIqBAkBLRSBUiBGyBBqBCPMYMWAoBK0BEGE2BCQDsBKmBAEKUIwBIiBFbFuBBEJUE6BAsBJQHDJVFzBJPFYDeDSEKNKGgBEgCDEJ0CBCOqBBgBAgBLKLLHYPgBHUUgBHiBGmBHOGiBBPScI0FLSL0BPwCEoBBQHBPYFcEkBCkBDmBCkBRYGPOKI-BFqBC6BJjgHHyBP0BTBLOFFQ2BDoBRTJfBBRHDRAPGZGDKTCXBJGEIXDKJLHghHAZJZCSJMPKFCHFFjBE3BNRBfPbLHHbOzBPJIRJbEFNXTCHWDBbTBHPIHhBLHVdDFVbRHOHeLsBKcSMAIgBGiBYkBUkBQQeXBLRzBVPazBHxBfQNrBDdBAOdEZJ7BChCF_BlBtCvBgBBKLUDMKWBcVCRPTBXHfdbHNZXbVLLbLLALKbNBH.vwD2sBCCSAcFBDTDZBqgHADGlgHI.8U4cGEODGAEDCB.8VycAAKFUCDHVDZJLEEITGCEUIDC.rxB4QKCOBADVDBI.zwB8QQHDNDCCKJIAC.7wB4PGAIRAJFBDMHGEM.nmBrgBYKQDOIQHFHbFHIRJJK.uJ6xBIGeCaHgCNxBHJPRDJPXApBMSGdGnBSPQ4BGKFcA.8RmrBIOZIdHJNTJTGZBXMLF.8MmrBLABNlBEFLRANNTVdbGHFHTCNTCZMJFXPNJJ.8G6kBLMnBXbDZKHWFuBSM2BSmBUmBcwBmBgBQ4BYsBKgBBeQmBAkBE-BNZFWL.kRiyBdL5BB5BEDEbCVI-BGcDUGyBFoBF.uP2wBrBJjBGOELIqBEIHcD.nd0zBkCMmCAaGmCCgFB-DPlBHrCArDBKDmCC-BFmBGQHVJ0BGgDI8BDMHxCNJF_BBuBBXNPLAXYLdBhBFmBJERVAaRrBBYHHFbDbAaNAHnBIJFcDaLGPhBDPIXKGLXL2BAcB1BP1BP7BHVATHbTrBNLBbDbDRNANJLfPIPJPJTbBdSnBARKNUhBYJODSbSIONIUYeGIIEQVFLDRBXGBOIKUAoBDhBMRGTBPGWSLIPOXUZIAI1BMpBC1BBvBAXGhBM0BGoBCzCEtBICIsCKqCKII1BGSIkCOeCHKuBE-BE-BAWF0BKwBFcBqBFvBKCI.irBreOFSDCDFHfBAMEIAE.kuCxFCEQGOAICGBFFVHPF.mK7RKKIFEHIBOBKASKAqC.uMvPGBMTBLEFOCKIKGEKKEIBKFQAOECGCKMCGIGMSQcO.sS5NIAKDICKB.wT9NKbENBVAF.8TjQJCFAAFFHAFMLMCEK.iU1QOA.wU1QDPBPFJNJDBHJFJJNXVNLNHVHJBBDLCJDVELBHAVHPBLHJAHGFCJIABDECMHOGEAOLUJQAAPa.kSjSJIHFLFJNQNGCEGKCEIGIFG.18BmQHRDNBbBJEJGJEPONELIJWDIJSGOCQEMEMIGMAQEGOGWEQAMAGDAJLJDNEBDJDNFEDA.l3ByLDAFLDCBAAD.13BkLTARAAJJAIHIDCDEBBFXAJPCDBFAF.z5BiJXWJGPGLBPFJBNENERKPCVKRIDGLCTGHIVMJMDKGCBGEGAGFKBIFKRUTOJORIBECMJGLKDOLALMHKBGJOHQCIPIFBLGBHCJCNIHONEFCAEHCAELGFGFMJGTGHGJAJKAIJIHADJHBAFMLMPKJEAQBKJGNKBDDGNELMCCIBIIAKNOLGHMHMHQHS._jB7SMCUPIAULQJMNHJEL.rhBjVHLVLPEJBRKNBLM.jiBhQEKCMAMHEFDHABIBSDGNGHDTEAcFK.rkBzMGEBMGIEQDMLGBIEMnBAFYEAAKDEAMLGLAHGNEHIVCVSCOBICOZBLHPHFFJANA.trB7GLBHCAePLRAHMLAEKLMHSGEAIMGBKEICIYOQECCSA.1rB1CK2BAKDMHGAOKEEBCILCAMmBAIGEFELEE.5pBaMLQCCGQEIECIOGAERCBMAOHGEAOBQDGEOEWGIIBG.9lBoDKAEDBHGDGHFHDPGLCHMJKACEGAIEIEKAGA.pjBmBKBCEDECGIBKCMD.hiBuBIDGGEBEDKAGIIOKU.pgB0CIAELMhBKDCNPPGFkBBATQMYFiBNKJDLYGmBJeAePaVOFSAIHGXELHhBJLbbNXNPFBFNClBFdBNFHDZTZBTRJDLVAdHPHVFVPRTBNCLDTDJNJVjBRPNHHTNL.rkBzMAGRKRCjBFJRALHV.vrB_KMWHQEIBGIKASAOEGPgB._rBtLTKBIlBUjBWPOHQCGPaTkBRoBHKHONOPIIIJUGOQM.lyBjCCHFFCFICIDIJMKCMOSYIWUGODO.jvBDGCOHGJIFMTQBKEIBMAQHNTGBKJ.jvBDHGJGFBPCFIDATM.pxBcBGICBKGGKCIMIKHGEMDSEEDSHK.1wBwECKIBEGFMCE.rwBuFMBOOICAIEQMKMACEQBQKIGIIIAGFDF.xsBsHNDDJHFFFBPFJKBCJGDAHBHCDEBEFaCMBORICOAMCIDDJDHBNENGFADJJIDEHGR.1wBwEFGDMEEDCDGJGJBDFHFDABDKLFBBBJBDMBDFCDIHCFCHAADDC.7zBkFCECEBEECDEAIIC.xzBgGGHADIACAGDKCIEMEGGMABBMBIDIFGD.7zBkFJEDGCCAGFEHEFCBGFECFDDDEHCBEAGCIDCEE.x1B-GCCODECGBEDGBEE.p0B6GGJIHKH.x1B-GHGHIDGJIJICEEDCC.x2BkIGACGEABKGAEAEEGDCEECGGCEAAEECAEBEBECEAIECCIA.9zBsJBBBDCHDFBHBJCDAJBBBHAFDDCFCD.x2BkIDGFC.72BsICIDCDCHDAEFCFEFC.73BgJGGBEAEKEKI.j3B6JCAEEGACBCAKAKAGCCCGAGBEAECKBCBGDGDIBGF.72BsIBFLCFCJEJAFE.p4ByIAEIEECBEEA.13BkLAPBVGA.x3B-JGDCEGD.p4ByIJELAJEJI.l3ByLABEBADDJCBBHCBDJDDBBDF.xsBsHBFJBGHALJJIPIAGQHGAQYIBIIIGNOBOJAFSBWCKHQBMGAEYCYAPFGJQAQJCPKAID.rlBoFPLAHGHDBNDCJFDOP.rlBoFOHMNAJIAMJIF.1jB4DDRLFADBJIPGAEJMR.1jB4DYDCEQAUD.3hB0DJRCNILDHBJDH.3hB0DIDODWPCH.8D-eKFcDJNBN.2E4dFDJCCDPLAHKCGH.oE4cAFGHHFGNMDDH.0EqbRLlBGdFBL.8ByaXDVKHDjBIHI.lBkbKMEoBTWPKdIBOaEiBFFYSJuBQGQSE.yB-fEFIAKHOJKCSJ.yD-eEBGC.uF0aOIEPHPHEFOEG.lyBjCKODKHJLKEEBSGEEMIOBIMEMI.tpByLKBEDDDPALBAKCCQA.vwByLOBKDEFNAFDLEJGCGIAEA.tzBwOSBQASFIHUCGDSLMJGAMDBFQAOHBDNDLANCdBOKHGLAHGDMLAREFEZEHEIETCNJHADFHBJCMGEIIEKEQCEC.sS5NLKPCFMAIHCVWFMFEFQ.6PhLWBGDGCMMSQGCCIMIQC.-S1JAHSAIDGDIBKFAZBNBNEFBLDBFNTX.uMvPA8BUAAmCQCeGIHMIGAME.2PhLEA.mK7RNQHODUFOFeAYBMHIJQLYDOPSBQ.qH5KKEMEOBMHCAyCCOJwBBkBI.wO9KQEOBIDAB.tKwIHQJGIEKOEK.pKiKIIKBKEKAKFOFMNMN.zHkJCLELGFCFAH.lH4HDAJCBBDBNGJA.xI8HjBAFBFALB.tK4HBQ.vKoISBEEEAIEIDIAKEDGHDFAHGFADFVA.zHkJIECMIAMFMEIAEEwCAEODCJ2CJ4CgBA.hD0PkCrBiCrBGJMDIDCLWC.2CgMAtBLNBLRDZBHFLB.IqJNADELBRHDHPHBFHDJEFFBNPPAFFHCL.rDwGHDDBDIFBDABFPAFEBB._EsGFGAGBCDBAGEGHIBGDEDAFBFBFFHCFGBAFBDAAG.tFkRsCvB.pKiKBMGKESDUBKCKDKLI.2B-DPD.mB6DFOCuBDEBKFIFGCK.S8GGCEIKCGG.sBuHGGGAQJ.oCqHAHELDHCDJNFFDLALAf.iJiIFBAF.8I6HDANWDAPLPGJCFDLCLHJBXKJDJAHITITDFDBJFHBR.sBuHAOXGAILOBICK.2CgMcI6BoBkCmB.wH2OgBJKJQI.8I6HIHBDBFPPFLBLDDDNLHBJFHBHLHLKHBLJFBHRFN.qFgDTHHCHFPCJMHONONARA.yJ0EJTFDANCJBFKJAFILKFAHCF.gKuBBLPGPEXC.mIuBBALBLCJA.iHuBhBA.gGuBEQHMJEDKDCAG.mB6DPD.W2DFIDMBKESDIBQAOHKAG.A8GSA.W2DfLLFRFRG.5BkDCIHSEWIQDc.3BgGDQCMiBAIBIEIB.rDwGIDEHKDGGKAOF.5BkDHANELAXDNFTHDC.5E4CCQCCBIHIFCFGEIBKCG.nF6ECACIBECEICFQDICGEC.nF6EFADHFADECIJMDBDA.rGoFFBAIDGCGDIFGPAFBDBDDBFJH.nIyFJMHIDCFEBKBEFC.tJ8GIKGAGEEAECBGCCAI.tJ8GLKHADGAEFEBE.5E4CFATIRQRKLO.jHoEEGCGIKKK.jHoEFCNIJKDIBO.yLmCNCNCLJJR.sPkFKHAFOJIJGLOFEH.kI_CHIFDHH.uHjDPU.-GvCQMHMGGOCCKKJSBGKCOBOJMKYFENBFKCK.-GvCTUNSLUAGEGGQEO.-FUGCeAAY.-FUDEGW.wU3FIJGPDFDPEPFHFRKF.4U3I7BPCN.wO9KLMNQAgCqBABGEIDKCKBG.0VlHFPGZGAIFINCZJDFNLMBOEKAIHEFBLK.mZtGEJBTEPAfEJFNHNLLTHVJVVHBNPHDBNKPEJAFEABTBHEDBHJHPFXLHFCHEBBJ.iU1QBIDK.0HzDFQ.qH5KBMESGSCKGSEIMMGKCOAMFGFMDMAEGIFUDOJMCE.kS3BMBGMMB.qWuUDF.mWoUFCDLEBDDBDKC.kW2TAHJf.6VuSBGJc.uVwTGGBCGKEOCGAA.-V2UIACEEA.sW6UAHBDAA.-V2UIQKOAA.wW0VIAEHJHFJ.-e5HGHGNCXGHBJDFFMDFEPBHFDBRHVJbLlBHbHVPFRHLGPGDKBSHQAOCQKCAIKOCOFIDOASGKCOKAMEIEIAMMQMGKBIIBKOCMGKGJ.mWoUALBF.vKoICI.-F-SHkBNIAEPMBQMMGQDSEK.oFiXWKODAJQICDJJAJGDBRLJCJMAEJID.mH2UBNJFFFNHEHBJJD.tFqRAWgBQUCSGGKYICOKCKIaEEIFEFUBMHO.rBgWUKWEMIUGiBEgBCKDUIUAIDOA.-F-SGRCHDRCHDLCLHHMNAJIJKEQJIL.qWuUWHoBW.oY8UIX.wYkUDDnBJUTFDDFPBDHHFVE.8VsSBC.ogBkPECAFQEQAMBOOOMOO.ijBqQEH.mjBiQCP.ojByPJABLEDJDAHFHAH.wiBmODD7BKHUAE.4fwPBOGKGCGFALDL.kgBsPFAFE.ge4SEJBDGN.oe8RNBDKRC.kdmSOUOB.oY8UsBUIYBQKEKM.uaoXKEWBIFKE.gcoXMXOFCLJHFNOTYJKPBNGAAJML.se2SLC.kdmSlBC3BoBdOXG.ojByPINMFODMBKLEFIDADHLBFHFHNJCDFBJCLBDJALFBJDDLAHFAHJFLCLFJA.mhBuKFMPiB.wgB8L8BUOoBJO.ijBqQGGCBBHBD.woD9JMLFBFIAG.ooD5JBGBQKFEPFCDB.kgC0HFYOQaESB.4hC-IQHKOSH.kjC8IENBXhBNILTBRH.mhCyGPCHMJU.kgC0HRIRAEQRABVJdFPAPOAIRERKJMDKJ.6_B8DFHLBBKPIDB.y-BiEHGDKJMJKDLDKEOGS.09BmGIWMSHSAKBKNQDKGEISHMLQJQIEKWOCKIME.y-B4MIFCLOAFVCRUMGDMCEGQBOPCTQPBRFH.y-B4MEISM.o_BsNCDKABWKE.8_BiOMPIRYAIRLFFFYLQXORONGNDT.09BmGBQGOHMCWHKFYDaHQNJVNLCLEGaDSPYEGLENQ.45B-MBQIDAO.-5B4NKGBIEGAWQDKQAKMQBMaOODAMGEBI.68B2RMAGLKDAPAPTPBXWEETMDFPQHIBOECH.8_BiOKEQAUCQMKHSDBLIHUD.wjCwNZRPRDNOVUZSLMPIlBBhBPNXLPRXRHMGOPM.4xCsaAA.4xCsaHCHHFFANJDDDHFLDJDAJBBIBMJ.owCkYDDHBNAHJJAAB.8uCyXJEBBFBBEDAFEGIEEBCGMBELCHE.2tC-YQOWKOOIFSABKeIIMML.owCkYQXGLAXHJRDPHRBBKEQJUQENQ.-oCmfJPNTEHMEUDQIQHSNBFPCdBNFNNdHTJVEJCLLIHCHNFNJXHdAfHVJJGXAdMTEZDnBEXAJMJSLEXMbCXEFIIYNQbIRKDO.-5B4NLgBDADLJKGMIAKSLCRATEBOHAPIHLOLLFDHMFDLINCP.03B6NBHNAXDAPJJbNXXNLTNAHJFRFJBFPEZCPHRAhBLBHPGFRFHLHFRSJcHUFKJSFaDMRcHmBFaAYDUbLNCZYIIFGVS.0qB6OMOsBADQJKBQNIWWYBUWMUUUAOSMPKHMHSKIgBDWESQ.0wBmWWXBPIJAJNCEVULcN.2yB8SLJHRUHSJaJcDMJOBYDSACIDMCK.i3BuRMECP.w3BiRADSHOEQBQACOHG.q5BsRQCSOYOQFOKKNHHWB.45B-MFKBKDKHMRACHFLJEBBFCHC.w3BiROOKGODMBID.2yB8SIEQFULMDGJQDQHYDWB.0qB6OPEFQNOlBDfAbB.umB2PIWcMBIHEBSRIHMJK.imB0SgBJUEMDEGOBaICQKMQACGQCGBIGAMIMMGHMUAGGBIKKBKDIKIWEYCKEMC.gvBmXOHGPgBH.sqBmXGBQGGBGIMAECCIIIKDBFGBBPIHIEICOKOBUA.8uBsXEF.imB0SSSBOPCAOHQKKJEGOIY.omBoWUFQCEKQCKGEQSECIKFGA.ssBkZHFTEBLUCaFmBC.iuB0YERICMDBHEL.myBwaDFfJFHZBHNTENDTJEDFF.omBoWBSNAXSPCVKNCHDNCNLRD.2hBoXDOEWPGGONAESUFQINMFKPDBPFO.gcoXLQEGFWOG.gc6YEHKHMD.6cmYIC.idoYYOICGFHJMJGA.ye-XGNSDOJeDeGCE.umB2PlBGVEVCHaJCPBTJXGTQTGLSPaJBNGFH.wW0VBQEI.yWsWGEGGAKIDWGKDQAYIKAWC.6cmYHMAEHAFEDA.gc6YHGNGCIDI.ob2ZcC.kc4ZEDIDDDKHFFIFKBAN.8MmrBcJeNCdGH.-OopBhBFTNELfPnBRNbONUJRVVFHhBJRXCLPXAFSPWPe.8TygBRBFDAJHCRAFEHDHENAXETCNALFJA.2OogBAIFKMEAIFIAI.2O2hBSAWIGKQIBI.yQ4iBMEWI.8XudPBLFTBPFAL.8U4cBCfEAITBFLPN.wSqcHEJDJE.0RucGCEGEIACECCBMBECDCCEFEDIFEAGHGHCPGLBFD.0QkeHAFDNBFDJGLANCHD.mO-dBGJE.6NoeEIGG.kO2eEBFKSQKCCGJS.kO2eTINDJCLDJIHDAC.6L-eJKPAAINCDFJEAGNCJG.sJ-fHMCIFKFIGEFM.6I0hBOGgBIYIUDCFUA.mO-hBKBGF.0KieBHLAEDFL.kKqdDDRAJFPC.0IidbGDGTDBBNC.wGqdJAHECEAE.gG2dGCKFCGSBOEKAGDCCBOGCIK.wIyeOFMIIAOFKCKD.0KseBBCH.mO-dLDJNLNPD.0M6cLCPF.4L2cFBRENIFC.sKidDGDC.0KieKDIBQCCEIAKECBICGGGAWFEC.0RucBICKBIJMHIFGFC.wSqcAFJDFCDX.8RqbLCPIVFJDdAPEHBDI.mO0bDEEEDCHDJGBILEBGLI.qNwiBDQ.mNgjBWGiBAUCCDKBUJ.mNgjBAQKMSIQPQAEQ.mPkkBSEIDSFQA.mPkkBCMFBNGBMaGaCUDWC.sJ-fHBFCDDPDFDPDEFCJKDMH.gG2dVGDDPA.8D-eAIDE.4DqfEO.8D4fDWMAEGGSDI.qEuhBEEQAEDOKDIBM.qFsiBQDME.mGsiBAHUDAHWEKGWHKF.8RqbLHFNGL.wRoaRCTF.qQkaAJRBNIPFNA.sO6ZBOJG.gOuaCEBCEGIGJIBIGE.uQiWBFdBAEXEEIKFQAQABDMC.qQkaKDFNDB.qQwZNCJAXDOLJBLAJKDDGLKJHDKJKFAJREGJLBIRNAPIHQDOHKJKAG.0M4YIKCGGEAE.kNwZOCIGKBEEEA.yWsWFKIILBRENLdBPKVCDHNDTMVALUNKKQLKWSeCIOmBBYMYGiBAiBNcHYESBYK.ga-ZUCUJ.wRoaCHSFDDXBHFPJHICE.0M4YDCAELIBICOCGBE.kMmaBGIKCDGC.yM0aEFEBCF.8MmaBHCHIF.4L2cGHGFHF.8LicHENARCJADDFEFHKHGHIFIFIHSH.0L0aDB.wLyaRGLIRGPOECJIAILCFHFGAIAA.yIucOAECGBIAAEICCIQG.wGqdAHJDNCDHJADEJHJAJE.yD-eCMEA.yB-fQE.iCigBOAUEMJMD.iCigBKGSecIQA.zFmaGEIEGJMACCMAGJJFAPBBBJHBILFLIFDFFHAF.1EmXHFJEJBEQBMJCDGCOIIAIEMAIDGAI.zFmaAOHIcOYBcAWDQCgBB.8ByaALRNZDBFLLHPILLHDNNDNNZATALHHHJCFIFKTE.7D2hBENPRjBLbCQWJUcQOI.3EuiBEJDJMAQD.0nDlNQLKJHDJGNINMLODGKAKHKFGF.qlDxGGFNAHMMDEB.ilD_FDDNSDMGAIPIJ.ykDlGHALCFECIODGDEF.4jD_EGFADPIJGHIECIFQH.miDrEIFDBHEHIAEMH.yuDhZHJJNPHBGHCKQFMVICIOGCQAMHOAEJINSJOIAMJOFGROTCOIFEPQFMBMIKBDRFLPCFFCJBD.iqDnbQMMKKOIGCKOKEHEHQIEHAJFHNPJHIJPAPFFNLTPJJDRALGVCDGKQaUMEQG.q8CvZMBCXHFBPFGNNDANCLQBOLQAKOBUFKCQE.6uCjUTJRFDJFHRALBRENBNBLJFAJDJHNCNATMLEAMKCEEAICOBMJUDMAKHOAGHIDQJQDIKHHSKFGHAKJQBGDGCMEECKBMIOCNIOSGIIQIKCEBQGMCEGGAKAWGKKGKKKCIAKOSIRKEHKGKKDCOKKGIKEAGIBAEKCKEOJMLMAMBDMKQIEBGIMMGKBSEAKPGMEMFMHQDGCMFMEIAECKJFJHHFACHFJHJCFQLQFKFOLGAKFEFSFOGEMEICMGQBIAGBMEQCEBGEKEMAGIGGJCLEBCHGJCLAHGNOGGHKHBHERCJGBGRBJGNWJOJMHBDMNITIEIJEEEVOLKHQPEPCJBNKPBRDJDRAJDNJTNHHPFJFRHJDNDNCFLHVARHJHLHPILECKJDRNRGJCLCTGLMDQDKJITCGKDOJNRDMMCMIKBOPRLFHPPIAMLOJIEEZMNATKjBBZFVHTC.kzB2EDTHFRDHQDcIgBOJKNKV.ukCsLPGBSKIWGMAEHHHFLPJ.2tC-YbFPHTFKKDIQMLKPFXNLLTBJJMLQDAJQDWOSHOACLbDJLRJJNUJITMROPAPLDELMFDPDPLBNTPbRXbRbPVBLJHGLHbJTDHVJAFOGIbGJB.ksCoPLfJPJQBQMSQQKFDL.0IidBJEH.2IwcPCPFCJBFGJSJKPWPQAGFFDSFOFSJCDDHLKPCHLOHBJJBJPHBAGEMEEHKFKHEFILEJINCPIRONKFUJCPIJDLHHB.oJ6XOCFPCFDJPIJCbKEKWBWC.uFyZKGMNBZJAHFHGAYDMKB.qFsiBHKAUEGEGSCIEQGBJDFCFKBDHFCPNGJ.4HijBGJLPVMBIeG.3EuiBSCULJN.9BshBAAEMNMAAXEFGIIFGLJAULKIUQQQAYAVTUCWADPRRUBCBSXOBMXGHYDBLLFIJRJZAhBFJELJRCNFLEeUSEAAfEFIWGLKEOeB.hJypBDNWNZN5BNRDZC3BIUIrBKkBEAGpBEMOgBCeNeMaFgBKiBA.sekaKJKNKBGDPBDPDHFDAJ.kc4ZEEQFKACCJKGE.ga-ZCKDMLILCFG.wrC-HJQSBGFDRJK.0sCoGEGCMMADLQSBRHHFLFFLOEG.gvCoFCLALFRHUHJGPFHXMFOGKLIFHJCNLDGIQMGMIGJQGEKOABQQJCJCH.iqC6FZRKOOMMOKUEPNLJN.usCsLBHGNDPLHDPEPMBICaJBLGDBJPKHMDHNMRDJGCIGEFGBHJMDIAUIHCgBGSMAMFGGCF.osCkHBKMFMAAHJJLFAKAK.uuC0HGXPGAFGLJFAOFCDMMBAILQSBGF.6_B8DGBMLILANBJCFCLIFGRAFNBRQXQBKLMBSHKCODK.ykCoBOFQEEQIEYEOQKM.snC6CKJEGIACOCI.moCsDOOKQIAKJCHMFSFBHNAEJNH.snC6CIISK.yIucEC.yR6lBjBBjBFfFLMTGEUHSIMSMuBWOEBIbK.0KseCEIAICACEACGEAEEGA.gYoLMXGRKJcRKLMLGFKF.-a-HFDHA.wa6HHIHMHGFGRINADELDLKFPXE.24CwYRTAVHPEJJNZHjBBbVNGAQjBDVJXAUPNfLJJIESLGHOUGKMUMOMoBGWDUkBOJeUKIOYDYIMWEKbAP.s6CwbOIEVbFRTfOJVVADUKOWCGcGQWVQFOD.4yC-UKMMDIKOFEFLLHGJDFLLGAK.mhBuKNFDJAFTHfJRNJBFCJHNDPBFADFFABFJAFBNAFMCMDGDOFIECBICEAI.4amKIIBIGKIFGCWAEBUBGCGHKEOWSI6BI.oe8RIRKDEHOHAHBHCFGFEFCD.kgBsPEH.4amKDKFGAIJGLSFQNOHCNUBOCMLWJIJEFMAEFKFEFQNQJOJAEKAIEI.te3wBKAeEeDaJILCHCJfFfFlBDpBDvBAZIEIqBGSGMIKIMGMK.tpBlyBuBAqBBQIKIUHFJFJpBCrBAXGACLE.luBxsBOCWAGKCIAQKKSCMHEFIJIHEJEHDHFHXBVDZAKIXBVDPGAIWI.9_B9sBMEaDcAWDWCMJPCXBXCbBTEJI.zsChuBEIYDaDYELFRFbCTG.xvC9tBOGUFgBHLCZCbE.pmDjxBMImBDUFOFGJlBBZGLIBALG.vwD90BCAQMkBHECUGEACAcHaIEA6BEUDKBeH4BDuBFsCF6BG2CDwBF0BG4BGEItCChCEPI1BEEKIIGGDKfEPIdGwBBuBEeFiBGiBGQIHIZEbGpBCjBClBCNIZGPIFWKBSFiBCgBCQHgBCaEaGWGeCAIHIGGaEMFeEYEcAaCcGWEYEQBOAcCcDaAcEaBeBcAcAeAcAUGYEaDYCWIMFIHMFUGYHcBWFeCYEeBcBcDKINIJGXCLIDGHQQDaAaAYBUFIHcAaCaEaCUDaCSOQHWDaCQHaAYBYFQIIIUHcCUDOHaCUEWGYCcEaCSEMGGKDIFIFGFIFIAICIIGIKEGDKBIIIMGMIOGQGIIMGMGUAMGOEQCOGMGQCMDHHTFHDPEPBNDNFJFBHAHKFNDRBLFLFLJDHIHKFQDQFIHEHGHKFGHCRGHCHGHBJLHLFZDHFNHdFZDXDbDPHfBjBCfBfAGHeDWFMFVFhBCbFBHAHYFEHYHsBBkBFcFkBFyBDwBDiBFmBHUHKHYGgBGkBGqBGiBGyBAyBBoBFMIcG0BCmBEmBEqBCsBEeGNGHIAGlBApBDlBAFICQKEcEiBEYGYGSIcEaCOCgBCcCaEYEWGcGSGSGGIVEIIOIUCWGUGQIKKOEYAKHYAAIKIWBGHYBaEYCWAKHWGUEWCWCWGWCQGMGQDUCQJKFYEIIUEaAIHQIWCYAWAWBWBIFOFWEWAYAWAUEWCQGUCUCQGKMMGUDIFSDUAOFOFWGGISEWGSCYEQEQGQESBSGOGSASECISGQCUESCSBUBQDCJQFMFYBOFQFUAQESISDUBSDUAUAQVADBJTDPHCHYADHJFJJQFYBWEMIGIMGMGEGMKMCWCUCUCKIGIOIUEQEMIMCOEUBSCUCWAOEKOIFIJSBSBUCUBSAOCQBQDSEWASCUBOGKGOGYOOBOFOFaLUBSAWEUCSGMGYAOEQDKFOFWAODYFYBWCQGMGSCSBWBSCSASBSBSEWEUAWAUCSCEKCIMFEHGHIHSDWCaASCaAUAaAWBOFDHMFWDWFaDcBUDWAOGSDOFSFYBYBKHWDQHWBWAWBYAYAWDWDUDOFBHJFJJFFJJZBLHZDJHLFPHHHDFBJAHMHEFIHmBBIJjBBdDlBBRJDJHHJFaHKHSHYFcFeFuBFKJ6BDEBOF4BEuBFiBD_gHA.uU-VCACGQASGNJCB.oV-VBADBDAAAACBCDAFBDA.oV-VABTHJCDIIA.zKsNAKIGGKAGGOMOGCGMAKIOMGOUACKGSCQOKGQQDaIQCMMMUKQIOUGOOAMJUCUDIA.0P4NAqCAmCFQGODIIK.4P4TaAUFSFKBQGIGSCODGJEIQFQAKE.6VuSFHDPDJFDFIJINeBBIVMTQfIJGLSVDBANYRED.mH2UYFICQDaHKRSDcHWJKEKKFQGIQKMCcDGHIAGDUBGF.iWuDLWJEBIJKLCGMKAEG.wa6HHHFJADCFKBGCED.4a6GDFGLIJIFgCXSA.-a-HEFAHLFID.-amHFL.-amHIDEHIJKAUGUCSGKCIEKA.gTVLFDC.oTmCIGODQEOAMK.8LicIAFJKHBHFB.gMmbDBFDBL.8MmaCBCGMCEA.wNsaGCKA.wNsaBCECCGDADEBADEBADEDBBFDB.2M4aACFEHCBEFC.kMmaDCFGJE.2M4aDD.xmB4GMCEAAPRBDCGGAI';
+const unpack = text => text.split('.').map(ring => {
+  const out = [], at = [0, 0]; let n = 0, s = 0;
+  for (const c of ring) {
+    const v = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_'.indexOf(c);
+    n |= (v & 31) << s; s += 5;
+    if (v & 32) continue;
+    out.push((at[out.length % 2] += n & 1 ? -(n + 1) / 2 : n / 2) / 10); n = s = 0;
+  }
+  // A ring across 180 degrees runs on past it, so no line crosses the map.
+  for (let i = 2; i < out.length; i += 2) out[i] -= 360 * Math.round((out[i] - out[i - 2]) / 360);
+  return out;
+}).filter(ring => ring.some((v, i) => i % 2 && v > -60));
+const land = unpack(LAND), borders = unpack(BORDERS);
+const TOP = 84, BOTTOM = -60, canvas = $('map'), g = canvas.getContext('2d');
+let W = 0, H = 0, middle = 0;
+const X = lon => (wrap(lon - middle) + 180) / 360 * W, Y = lat => (TOP - lat) / (TOP - BOTTOM) * H;
+function spline(pos, n, around) {
+  const b = Math.floor(pos), t = pos - b, u = 1 - t;
+  return { at: [-1, 0, 1, 2].map(i => around ? ((b + i) % n + n) % n : clamp(b + i, 0, n - 1)),
+    w: [u * u * u / 6, (3 * t * t * t - 6 * t * t + 4) / 6, (3 * u * u * u - 6 * u * u + 4) / 6, t * t * t / 6] };
+}
+function sunAt(hour) {  // where the sun is overhead, half past the hour; good to about a degree
+  const d = (hour + .5) / 24 - 10957.5, m = (357.53 + .9856 * d) * RAD, l = (280.46 + .98565 * d) * RAD + (1.915 * Math.sin(m) + .02 * Math.sin(2 * m)) * RAD;
+  const eq = Math.atan2(Math.cos(.40907) * Math.sin(l), Math.cos(l)) / RAD - (280.46 + .98565 * d);
+  return { lat: Math.asin(Math.sin(.40907) * Math.sin(l)) / RAD, lon: wrap(-15 * ((hour + .5) % 24 - 12) + wrap(eq)) };
+}
+// The sea with day and night, and the forecast that lies above the land.
+function rasters(paint, me) {
+  const m = S.map, w = 480, h = Math.round(w * H / W), images = [new ImageData(w, h), new ImageData(w, h)];
+  const set = (im, i, c, alpha) => { im.data[i] = c[0]; im.data[i + 1] = c[1]; im.data[i + 2] = c[2]; im.data[i + 3] = alpha * 255; };
+  const sun = S.issue ? sunAt(m ? m.hour : S.hour) : null, tones = m ? Array.from({ length: 256 }, (_, i) => shade(FULL * i / 255)) : null;
+  const across = m && Array.from({ length: w }, (_, x) => spline((wrap(middle - 180 + (x + .5) * 360 / w) + 180) / 360 * m.columns - .5, m.columns, true));
+  const line = m && new Float32Array(m.columns);
+  for (let y = 0; y < h; y++) {
+    const lat = TOP - (y + .5) / h * (TOP - BOTTOM), sl = Math.sin(lat * RAD), cl = Math.cos(lat * RAD);
+    if (m) { const s = spline((90 - lat) / 180 * m.rows - .5, m.rows, false); for (let c = 0; c < m.columns; c++) line[c] = s.at.reduce((t, r, i) => t + s.w[i] * m.chance[r * m.columns + c], 0); }
+    for (let x = 0; x < w; x++) {
+      const lon = middle - 180 + (x + .5) * 360 / w, i = (y * w + x) * 4;
+      let c = paint.sea;
+      if (sun) { const up = Math.asin(sl * Math.sin(sun.lat * RAD) + cl * Math.cos(sun.lat * RAD) * Math.cos((lon - sun.lon) * RAD)) / RAD, dark = clamp(-up / 6, 0, 1); c = c.map((v, k) => v + (paint.night[k] - v) * dark); }
+      set(images[0], i, c, 1);
+      if (m) {
+        const s = across[x], p = s.w[0] * line[s.at[0]] + s.w[1] * line[s.at[1]] + s.w[2] * line[s.at[2]] + s.w[3] * line[s.at[3]];
+        const t = tones[Math.round(clamp(p / FULL, 0, 1) * 255)];
+        const near = me ? clamp((6371 * Math.acos(clamp(sl * Math.sin(me.lat * RAD) + cl * Math.cos(me.lat * RAD) * Math.cos((lon - me.lon) * RAD), -1, 1)) - NEAR_KM) / 350, 0, 1) : 1;
+        set(images[1], i, t, t[3] * near);
+      }
+    }
+  }
+  return images.map(im => {
+    const out = document.createElement('canvas');
+    out.width = w; out.height = h; out.getContext('2d').putImageData(im, 0, 0);
+    return out;
+  });
+}
+function rings(list, stroke) {
+  g.beginPath();
+  for (const shift of [-360, 0, 360]) for (const r of list) {
+    const x = i => (r[i] - middle + shift + 180) / 360 * W;
+    let on = false;
+    for (let i = 0; i < r.length; i += 2) {
+      // The seam at 180 degrees is no coast.
+      const seam = stroke && i > 0 && Math.abs(Math.abs(r[i]) - 180) < .2 && Math.abs(Math.abs(r[i - 2]) - 180) < .2;
+      if (on && !seam) g.lineTo(x(i), Y(r[i + 1])); else g.moveTo(x(i), Y(r[i + 1]));
+      on = true;
+    }
+  }
+}
+function pin(p, text, color, paint) {
+  const x = clamp(X(p.lon), 9, W - 9), y = clamp(Y(p.lat), 9, H - 9);
+  g.beginPath(); g.arc(x, y, 7, 0, 7); g.fillStyle = paint.halo; g.fill(); g.lineWidth = 3; g.strokeStyle = color; g.stroke();
+  g.beginPath(); g.arc(x, y, 2.5, 0, 7); g.fillStyle = paint.text; g.fill();
+  const label = text.length > 24 ? text.slice(0, 23) + '…' : text, w = g.measureText(label).width, lx = Math.max(6, x + 13 + w > W - 6 ? x - 13 - w : x + 13), ly = clamp(y + 5, 16, H - 6);
+  g.lineWidth = 4; g.strokeStyle = paint.halo; g.strokeText(label, lx, ly); g.fillStyle = paint.text; g.fillText(label, lx, ly);
+}
+let drawn = '';
+function draw() {
+  W = $('stage').clientWidth;
+  if (!W) return;
+  H = Math.round(W < 600 ? W * .66 : Math.min(W * .42, 520));
+  const me = station(), scale = Math.min(devicePixelRatio || 1, 2);
+  middle = me ? Math.round(me.lon) : 0;
+  const key = JSON.stringify([W, H, scale, mode(), me, S.status?.callsign, S.place, S.map && [S.stamp, S.map.band, S.map.hour, S.map.chance.reduce((a, c, i) => (a * 31 + c + i) % 1e9, 7)], S.gen, S.map ? 0 : S.hour]);
+  if (key === drawn) return;
+  drawn = key;
+  canvas.width = W * scale; canvas.height = H * scale; canvas.style.height = H + 'px';
+  g.setTransform(scale, 0, 0, scale, 0, 0);
+  const paint = PAINT[mode()];
+  const [ground, heat] = rasters(paint, S.map && me);
+  g.imageSmoothingQuality = 'high'; g.drawImage(ground, 0, 0, W, H);
+  g.lineJoin = g.lineCap = 'round';
+  rings(land, false); g.fillStyle = paint.land; g.fill('evenodd');
+  g.drawImage(heat, 0, 0, W, H);
+  rings(borders, true); g.strokeStyle = paint.border; g.lineWidth = .7; g.stroke();
+  rings(land, true); g.strokeStyle = paint.coast; g.lineWidth = .9; g.stroke();
+  if (me && S.place) {
+    const v = p => [Math.cos(p.lat * RAD) * Math.cos(p.lon * RAD), Math.cos(p.lat * RAD) * Math.sin(p.lon * RAD), Math.sin(p.lat * RAD)];
+    const a = v(me), b = v(S.place), w = Math.acos(clamp(a[0] * b[0] + a[1] * b[1] + a[2] * b[2], -1, 1)), s = Math.max(Math.sin(w), 1e-6);
+    g.beginPath(); let last = null;
+    for (let i = 0; i <= 90; i++) {
+      const f = i / 90, p = a.map((n, k) => (Math.sin((1 - f) * w) * n + Math.sin(f * w) * b[k]) / s), x = X(Math.atan2(p[1], p[0]) / RAD), y = Y(Math.atan2(p[2], Math.hypot(p[0], p[1])) / RAD);
+      if (last === null || Math.abs(x - last) > W / 2) g.moveTo(x, y); else g.lineTo(x, y);
+      last = x;
+    }
+    g.setLineDash([1, 7]); g.lineWidth = 3; g.strokeStyle = paint.route; g.stroke(); g.setLineDash([]);
+  }
+  g.font = '600 14px Inter,system-ui,sans-serif';
+  if (S.place) pin(S.place, S.place.name, paint.dest, paint);
+  if (me) pin(me, S.status.callsign || 'Your station', mode() === 'dark' ? '#5de3ff' : '#005f85', paint);
+}
+new ResizeObserver(draw).observe($('stage'));
+const spot = e => {
+  const r = canvas.getBoundingClientRect();
+  return { lat: +(TOP - (e.clientY - r.top) / r.height * (TOP - BOTTOM)).toFixed(1), lon: +wrap(middle - 180 + (e.clientX - r.left) / r.width * 360).toFixed(1) };
+};
+canvas.addEventListener('click', e => { const p = spot(e); choose({ ...p, name: locator(p.lat, p.lon) }); });
+canvas.addEventListener('pointermove', e => {
+  if (!S.map || e.pointerType === 'touch') return;
+  const p = spot(e), me = station();
+  put('under', `${locator(p.lat, p.lon)}: ${me && km(me, p) <= NEAR_KM ? 'within 500 km of you' : pct(cellAt(S.map, p.lat, p.lon))}`);
+});
+canvas.addEventListener('pointerleave', () => put('under', ''));
+
+/* ---- choices ---- */
+function choose(place) {
+  S.place = place; S.jump = true;
+  store.set('place', JSON.stringify(place));
+  $('to').value = place.name; put('to-m', ''); $('to').removeAttribute('aria-invalid');
+  render(); pump();
+}
+function look(band, hour) { S.band = band; S.hour = hour; S.picked = true; S.jump = false; store.set('band', String(band)); render(); pump(); }
+$('to-form').addEventListener('submit', e => {
+  e.preventDefault();
+  const p = parsePlace($('to').value);
+  if (p) return choose(p);
+  $('to').setAttribute('aria-invalid', 'true');
+  put('to-m', 'That is not a place. Enter a grid locator such as PM95, or latitude and longitude such as 35.7, 139.7.');
+  $('to').focus();
+});
+$('hour').addEventListener('input', e => look(S.band, firstHour() + +e.target.value));
+if (S.place) $('to').value = S.place.name;
+
+/* ---- drawing the page ---- */
+function renderBands() {
+  const bands = S.table?.bands || [80, 60, 40, 30, 20, 17, 15, 12, 10];
+  if (!bands.includes(S.band)) S.band = 20;
+  if ($('bands').dataset.key !== bands.join()) {
+    $('bands').dataset.key = bands.join();
+    $('bands').replaceChildren(...bands.map(b => el('label', {}, el('input', { type: 'radio', name: 'band', value: String(b), onchange: () => look(b, S.hour) }), el('span', {}, b + ' m'))));
+  }
+  for (const i of $('bands').querySelectorAll('input')) i.checked = +i.value === S.band;
+}
+function renderMap() {
+  const s = S.status, state = s?.forecast.state, none = state === 'none';
+  for (const id of ['map-card', 'place-card', 'trust']) $(id).hidden = none;
+  if (none) return;
+  const why = trouble(), usable = !!S.issue && (state === 'ready' || !!S.map);
+  $('over').hidden = !why; put('over-t', why);
+  renderBands();
+  $('head').hidden = !usable;
+  const [what, when] = headline(); put('what', what); put('when', when);
+  $('hour').disabled = !usable; $('bands').parentElement.disabled = !usable;
+  $('hour').value = S.hour - firstHour();
+  const time = h => `${utc(h)} UTC (${local(h)} your time)`;
+  put('hour-t', usable ? time(S.hour) : ''); $('hour').setAttribute('aria-valuetext', usable ? time(S.hour) : 'no forecast');
+  const m = S.map;
+  $('regions').parentElement.hidden = !m;
+  put('map-t', m ? `${m.band} m at ${time(m.hour)}. The darker part is night.` : '');
+  $('ramp').style.background = `linear-gradient(90deg,${Array.from({ length: 13 }, (_, i) => css(over(shade(i * 5), PAINT[mode()].sea)))})`;
+  if (m) {
+    const me = station(); let top = -1, at = null, wide = 0;
+    m.chance.forEach((c, i) => {
+      const p = { lat: 90 - (Math.floor(i / m.columns) + .5) * 180 / m.rows, lon: -180 + (i % m.columns + .5) * 360 / m.columns };
+      if (me && km(me, p) <= NEAR_KM) return;
+      if (c >= 20) wide += Math.cos(p.lat * RAD);
+      if (c > top) { top = c; at = p; }
+    });
+    const share = Math.round(wide / (m.columns * m.rows * 2 / Math.PI) * 100);
+    const text = top < 1 ? `${m.band} m at ${utc(m.hour)} UTC: under 1% everywhere.`
+      : `${m.band} m at ${utc(m.hour)} UTC: the best chance is ${pct(top)}, around ${locator(at.lat, at.lon)}. ${share < 1 ? 'Almost none' : 'About ' + share + '%'} of the world is at 20% or more.`;
+    put('sum', text + ' Choose a region to see every band and hour.');
+    canvas.setAttribute('aria-label', 'World map of the chance that someone reports you. ' + text + ' The regions below give the map in words.');
+    const list = $('regions');
+    if (!list.children.length) list.replaceChildren(...REGIONS.map(([name, lat, lon]) => el('li', {}, el('button', { type: 'button', onclick: () => choose({ lat, lon, name }) }, el('span', {}, name), el('b')))));
+    REGIONS.forEach(([name, lat, lon], i) => {
+      const b = list.children[i].firstChild, near = me && km(me, { lat, lon }) <= NEAR_KM, c = cellAt(m, lat, lon), t = near ? 'too close' : c < 1 ? '<1%' : pct(c);
+      if (b.lastChild.textContent !== t) b.lastChild.textContent = t;
+      b.setAttribute('aria-pressed', String(S.place?.name === name));
+    });
+  } else canvas.setAttribute('aria-label', 'World map without a forecast. ' + why);
+  draw();
+}
+let built = '';
+function renderTable() {
+  const t = forPlace() ? S.table : null, b = best(t);
+  $('place-card').hidden = !S.issue || !S.place || S.status?.forecast.state === 'none';
+  put('pl-h', S.place ? `${S.place.name}: every band and hour` : 'Every band and hour');
+  $('scroll').hidden = $('grid-n').hidden = !b;
+  if (!t) { put('area', S.fault || (S.status?.forecast.state === 'calculating' ? 'This place shows when the new forecast is ready.' : 'Asking the radio…')); built = ''; return; }
+  const far = `${Math.round(t.distance_km).toLocaleString('en-US')} km away. `;
+  put('area', !b ? 'This place is 500 km or closer to you. The forecast covers longer paths only.'
+    : t.receivers === 0 ? far + 'No station within 500 km of there has reported you in the last 28 days. This is the chance of one typical station there, if it is listening.'
+      : far + `The chance that a station within 500 km of there reports you in that hour, if someone there is listening: ${t.receivers === 1 ? 'the only one that did in the last 28 days.' : `the best of the ${t.receivers.toLocaleString('en-US')} that did in the last 28 days.`}`);
+  if (!b) { built = ''; return; }
+  const key = [S.tableKey, S.gen, mode()].join(), moved = key !== built;
+  let refocus = false;
+  if (moved) {
+    built = key;
+    const hours = t.chance[0].map((_, i) => t.first_hour + i), back = PAINT[mode()].cell;
+    const cells = (row, r) => row.map((c, i) => {
+      const td = el('td', { role: 'gridcell', tabIndex: -1, 'aria-label': `${t.bands[r]} m, ${utc(hours[i])} UTC, ${pct(c)}` }, c < 1 ? '<1' : String(Math.round(c)));
+      if (c < 1) td.className = 'low';
+      else { const rgb = over(shade(c), back); td.style.background = css(rgb); td.style.color = lum(rgb) > .179 ? '#000' : '#fff'; }
+      if (b.chance >= OPEN && r === b.row && i >= b.a && i <= b.z) td.classList.add('open', ...(i === b.a ? ['a'] : []), ...(i === b.z ? ['z'] : []));
+      td.dataset.r = r; td.dataset.i = i;
+      return td;
+    });
+    refocus = $('grid').contains(document.activeElement);
+    $('grid').replaceChildren(
+      el('thead', {}, el('tr', {}, el('th', { scope: 'col' }, 'UTC'), ...hours.map(h => el('th', { scope: 'col' }, utc(h).slice(0, 2)))),
+        el('tr', { className: 'loc' }, el('th', { scope: 'row' }, 'Local'), ...hours.map(h => el('th', { className: local(h).endsWith(':00') ? '' : 'half' }, local(h).endsWith(':00') ? local(h).slice(0, 2) : local(h))))),
+      el('tbody', {}, ...t.chance.map((row, r) => el('tr', {}, el('th', { scope: 'row', className: r === b.row ? 'bestrow' : '' }, t.bands[r] + ' m'), ...cells(row, r)))));
+  }
+  const r0 = t.bands.indexOf(S.band), i0 = S.hour - t.first_hour;
+  let any = false;
+  for (const td of $('grid').querySelectorAll('td')) {
+    const on = +td.dataset.r === r0 && +td.dataset.i === i0;
+    td.setAttribute('aria-selected', String(on)); td.tabIndex = on ? 0 : -1; any ||= on;
+  }
+  if (!any) $('grid').querySelector('td').tabIndex = 0;
+  if (moved) reveal($('grid').querySelector('td[aria-selected=true]'));
+  if (refocus) $('grid').querySelector('td[tabindex="0"]').focus({ preventScroll: true });
+}
+function reveal(td) {  // sideways only, and clear of the sticky column
+  if (!td) return;
+  const box = $('scroll'), left = td.offsetLeft - 60, right = td.offsetLeft + td.offsetWidth + 8;
+  if (left < box.scrollLeft) box.scrollLeft = left; else if (right > box.scrollLeft + box.clientWidth) box.scrollLeft = right - box.clientWidth;
+}
+$('grid').addEventListener('click', e => { const td = e.target.closest('td'); if (td) { look(S.table.bands[td.dataset.r], S.table.first_hour + +td.dataset.i); td.focus({ preventScroll: true }); } });
+$('grid').addEventListener('keydown', e => {
+  const td = e.target.closest('td'), step = { ArrowLeft: [0, -1], ArrowRight: [0, 1], ArrowUp: [-1, 0], ArrowDown: [1, 0], Home: [0, -99], End: [0, 99] }[e.key];
+  if (!td || !step || e.ctrlKey || e.altKey || e.metaKey) return;
+  e.preventDefault();
+  const r = clamp(+td.dataset.r + step[0], 0, S.table.bands.length - 1), i = clamp(+td.dataset.i + step[1], 0, 23);
+  look(S.table.bands[r], S.table.first_hour + i);
+  const to = $('grid').querySelector(`td[data-r="${r}"][data-i="${i}"]`);
+  to.focus({ preventScroll: true });
+  reveal(to);
+  to.scrollIntoView({ block: 'nearest' });
+});
+
+function renderFacts() {
+  const s = S.status;
+  if (!s) return;
+  put('who', [s.callsign || 'No callsign', s.grid || 'no grid'].join(' · '));
+  const h = s.history, sun = s.solar, r = s.radio, exact = (s.feed.last_report || 0) >= (h.last_hour || 0) * 3600, last = exact ? s.feed.last_report : h.last_hour * 3600;
+  const heard = new Set((S.activity || []).filter(a => a.stations > 0).map(a => Math.floor(a.hour / 24))).size;
+  const unknown = [sun.f107 === null && 'solar flux', sun.ap === null && 'A index', sun.k === null && 'K index'].filter(Boolean);
+  put('sun', `Solar flux ${sun.f107 ?? 'unknown'}. A index ${sun.ap ?? 'unknown'}. K index ${sun.k ?? 'unknown'}.` + (unknown.length ? ' The forecast assumes quiet conditions for what is unknown.' : ''));
+  const power = S.config ? ` It is calculated for ${watts(S.config.power_dbm)} W, set under Settings.` : '', none = s.forecast.state === 'none';
+  const fc = s.forecast, other = h.saved - h.reports;
+  put('learned', (none ? h.reports ? `Saved so far: ${count(h.reports, 'report', 'reports')} from ${count(h.stations, 'station', 'stations')}.` : 'No reports of your signal are saved yet.'
+    : fc.state !== 'ready' ? 'There is no forecast at the moment.'
+      : fc.reports ? `Learned from your own reports: ${count(fc.reports, 'report', 'reports')} from ${count(fc.stations, 'station', 'stations')}, up to the last full hour.` + power
+        : `This is a general forecast. It has not learned from your station, because ${h.reports ? 'no full hour with reports of your signal is saved yet' : 'no reports of your signal are saved yet'}.` + power)
+    + (other > 0 ? ` ${count(other, 'more saved report is', 'more saved reports are')} of another callsign and not used.` : ''));
+  const facts = [
+    ['Reports', h.reports.toLocaleString('en-US'), 'kept for 30 days'],
+    ['Stations', h.stations.toLocaleString('en-US'), 'that reported you'],
+    ['Days with reports', S.activity ? String(heard) : '–', 'of the last 28, in UTC'],
+    ['Last report', !last ? 'None yet' : exact || Date.now() / 1000 - last >= 7200 ? ago(last) : 'Under 2 hours ago', last ? (exact ? '' : 'in the hour from ') + new Date(last * 1000).toLocaleString('en-US', { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }) + ' your time' : ''],
+    ['History', s.collect ? '✓ On' : '✕ Off', s.collect ? 'new reports are saved' : 'nothing new is saved'],
+    ['PSK Reporter feed', s.feed.connected ? '✓ Connected' : '✕ Not connected', s.feed.connected ? 'for ' + ago(s.feed.since).replace('just now', 'less than a minute').replace(' ago', '') : s.collect ? '' : 'only used while history is on'],
+    ['Radio', r.connected ? '✓ Connected' : '✕ Not connected', r.connected ? [r.band ? r.band + ' m' : '', r.mode, r.transmitting ? 'transmitting' : ''].filter(Boolean).join(', ') : ''],
+  ];
+  const key = JSON.stringify(facts);
+  if ($('facts').dataset.key !== key) { $('facts').dataset.key = key; $('facts').replaceChildren(...facts.map(([k, v, n]) => el('div', {}, el('dt', {}, k), el('dd', {}, v, el('small', {}, n))))); }
+  const f = s.forecast;
+  put('ver', `AetherForecast ${s.version}. ` + (f.issue_hour ? `Forecast made at ${utc(f.issue_hour)} UTC in ${count(Math.round(f.seconds), 'second', 'seconds')}, for ${count(f.receivers, 'known receiver', 'known receivers')}. ` : '') + (f.weights ? `Model ${f.weights}. ` : '') + `Memory ${Math.round(s.load.rss_kb / 1024)} MB.`);
+}
+function renderActivity() {
+  const rows = S.activity || [], key = S.activityKey + rows.length;
+  $('act').hidden = !rows.length;
+  put('act-n', rows.length || !S.activityKey ? '' : S.activity ? 'Your days show here once reports are saved.' : S.claimed ? 'Your days on the air show only in a browser with the admin token. Enter it under Settings.' : 'Your days on the air show here after you save your settings once.');
+  if (!rows.length || $('days').dataset.key === key) return;
+  $('days').dataset.key = key;
+  const today = Math.floor(Date.now() / 864e5), days = Array.from({ length: 28 }, (_, i) => ({ day: today - 27 + i, heard: new Set(), sent: new Set(), most: 0, band: 0 }));
+  for (const a of rows) {
+    const d = days[Math.floor(a.hour / 24) - today + 27];
+    if (!d) continue;
+    if (a.stations > 0) d.heard.add(a.hour);
+    if (a.transmitted > 0) d.sent.add(a.hour);
+    if (a.stations > d.most) { d.most = a.stations; d.band = a.band; }
+  }
+  const top = Math.max(4, ...days.flatMap(d => [d.heard.size, d.sent.size]));
+  put('day-top', count(top, 'hour', 'hours')); put('day-a', day(days[0].day)); put('day-z', 'Today (UTC)');
+  const bar = (n, c) => { const i = el('i', { className: c }); i.style.height = n / top * 100 + '%'; if (!n) i.style.visibility = 'hidden'; return i; };
+  $('days').replaceChildren(...days.map(d => el('span', { title: `${day(d.day)}: reported in ${count(d.heard.size, 'hour', 'hours')}, transmitted in ${d.sent.size}` }, bar(d.heard.size, ''), bar(d.sent.size, 'tx'))));
+  $('days').setAttribute('aria-label', `Bar chart. You were reported on ${days.filter(d => d.heard.size).length} of the last 28 days. The table below has every day.`);
+  $('day-t').replaceChildren(el('thead', {}, el('tr', {}, ...['Day (UTC)', 'Hours reported', 'Hours transmitted', 'Most stations in one hour'].map(t => el('th', { scope: 'col' }, t)))),
+    el('tbody', {}, ...days.filter(d => d.heard.size || d.sent.size).reverse().map(d => el('tr', {}, el('th', { scope: 'row' }, day(d.day)), el('td', {}, String(d.heard.size)), el('td', {}, String(d.sent.size)), el('td', {}, d.most ? `${d.most} on ${d.band} m` : '–')))));
+}
+let told = '';
+function renderNotices() {
+  const s = S.status, list = [], add = (kind, text, button) => list.push({ kind, text, button });
+  if (S.lost) add('bad', S.lostWhy + ' This page tries again by itself.' + (s ? ' What you see may be old.' : ''));
+  if (s) {
+    const settings = ['Open settings', () => { $('se-h').focus(); $('settings').scrollIntoView(); }];
+    if (!s.clock_synced) add('bad', "The radio's clock is not set yet, so nothing is saved. The radio may need internet access.");
+    if (s.history.save_failed) add('bad', 'New reports could not be saved on the radio. Download the history now to keep a copy.');
+    if (!s.callsign && s.forecast.state !== 'no_station') add('bad', 'The radio has no callsign. Enter yours under Settings.', settings);
+    if (s.forecast.state === 'none') add('note', STATES.none);
+    if (s.forecast.state === 'no_station') add('bad', STATES.no_station, settings);
+    if (s.forecast.state === 'calculating' && S.map) add('note', `A new forecast is being calculated. This one was made at ${utc(S.issue)} UTC.`);
+    if (S.fault && S.map) add('bad', S.fault);
+    if (!s.collect) add('warn', 'Keep my report history is off, so the forecast learns nothing new about your station.', ['Keep my report history', () => save({ collect: true }, 'Your report history is now being kept.')]);
+    if (!s.radio.connected) add('warn', 'Not connected to the radio, so it is not known when you transmit.');
+    if (s.collect && !s.feed.connected) add('warn', 'Not connected to PSK Reporter, so new reports are missed. The radio needs internet access.');
+    if (s.history.damaged_lines) add('warn', `${count(s.history.damaged_lines, 'damaged line', 'damaged lines')} in the saved history ${s.history.damaged_lines === 1 ? 'was' : 'were'} skipped. The rest is used.`);
+    if (s.solar.k !== null && s.solar.k >= 5) add('warn', `Geomagnetic storm (K index ${s.solar.k}). The forecast is less certain, and chances above about 40% are too high.`);
+    if (s.forecast.state !== 'none' && [s.solar.f107, s.solar.ap, s.solar.k].includes(null)) add('warn', 'Some solar values are missing. The forecast assumes quiet conditions.' + (s.solar.problem ? because(s.solar.problem) : ''));
+  }
+  const key = JSON.stringify(list.map(n => [n.kind, n.text]));
+  if (key === told) return;
+  const fresh = list.filter(n => n.kind === 'bad' && !told.includes(JSON.stringify(n.text)));
+  told = key;
+  if (fresh.length) say(fresh.map(n => n.text).join(' '));
+  $('notices').replaceChildren(...list.map(n => el('li', { className: n.kind }, el('p', {}, el('b', {}, { bad: '⚠ Problem: ', warn: '⚠ Note: ', note: 'Note: ' }[n.kind]), n.text), ...(n.button ? [el('button', { type: 'button', onclick: n.button[1] }, n.button[0])] : []))));
+}
+function render() { renderNotices(); renderFacts(); renderActivity(); renderMap(); renderTable(); renderConfig(); }
+lightQ.addEventListener('change', render);
+
+/* ---- settings ---- */
+let shownDbm = null;
+function showPower(dbm) { shownDbm = dbm; $('pw').value = dbm === null ? '' : $('pu').value === 'w' ? String(watts(dbm)) : String(dbm); powerNote(); }
+function readPower() {  // the radio keeps whole dBm
+  const n = +$('pw').value.trim().replace(',', '.');
+  if (!$('pw').value.trim() || !Number.isFinite(n)) return null;
+  const dbm = $('pu').value === 'd' ? n : n > 0 ? 10 * Math.log10(n) + 30 : NaN;
+  return dbm >= -.5 && dbm < 60.5 ? Math.round(dbm) + 0 : null;
+}
+function powerNote() { const p = readPower(); put('pw-n', p === null ? 'From 0.001 to 1000 watts, or 0 to 60 dBm' : $('pu').value === 'w' ? `About ${p} dBm` : `About ${watts(p)} W`); }
+function renderConfig() {
+  const c = S.config, s = S.status;
+  $('claim').hidden = S.claimed !== false;
+  $('save').disabled = !c;
+  for (const id of ['down', 'del']) $(id).disabled = !S.claimed;
+  $('up').lastElementChild.disabled = !S.claimed;
+  if (S.claimed === false && !$('hi-m').textContent) put('hi-m', 'Save your settings once to use these.');
+  if (S.claimed && $('hi-m').textContent === 'Save your settings once to use these.') put('hi-m', '');
+  if (S.claimed && !store.get('token') && $('ask').hidden) ask('Changes need the admin token that was shown at the first save. Enter it once and this browser keeps it.', null, false);
+  if (!c || !s) return;
+  if (!S.dirty) { S.filled = c; $('call').value = c.callsign; $('qth').value = c.grid; $('keep').checked = c.collect; if (shownDbm !== c.power_dbm) showPower(c.power_dbm); }
+  put('call-n', c.callsign ? "Leave empty to use the radio's own." : s.callsign ? `Empty uses the radio's own, now ${s.callsign}.` : 'Empty uses the radio’s own, but it has none.');
+  put('qth-n', c.grid ? "Leave empty to use the radio's own." : s.grid ? `Empty uses the radio's own, now ${s.grid}.` : "Empty uses the radio's own, but it has none.");
+}
+$('cfg').addEventListener('input', () => { S.dirty = true; note('cfg-m', ''); });
+$('pw').addEventListener('input', powerNote);
+$('pu').addEventListener('change', () => { const w = $('pu').value; $('pu').value = w === 'w' ? 'd' : 'w'; const p = readPower(); $('pu').value = w; if (p !== null) showPower(p); else powerNote(); });
+function note(id, text, bad) { put(id, text); $(id).className = 'msg' + (bad ? ' bad' : ''); }
+
+// Runs a change. If the radio wants a token, asks for it and then runs it again.
+async function change(where, work) {
+  note(where, 'Working…');
+  try { note(where, await work()); return true; } catch (e) {
+    if (e instanceof Refused && e.code === 401) {
+      const had = store.get('token');
+      note(where, 'Not done yet: the admin token is needed.', true);
+      ask(had ? 'The radio did not accept the token of this browser. Enter the right one, and the change is made.' : 'Enter the admin token that was shown at the first save. The change is then made.', () => change(where, work), true);
+    } else note(where, 'Not done. ' + reason(e), true);
+    return false;
+  }
+}
+function ask(why, again, focus) { S.again = again; put('ask-why', why); $('ask').hidden = false; if (focus) { $('ask-v').focus(); $('ask').scrollIntoView({ block: 'center' }); } }
+$('ask-form').addEventListener('submit', e => {
+  e.preventDefault();
+  const v = $('ask-v').value.trim(), again = S.again;
+  if (!v) return $('ask-v').focus();
+  store.set('token', v); $('ask-v').value = ''; $('ask').hidden = true; S.again = null;
+  $('se-h').focus();
+  if (again) again(); else note('cfg-m', 'This browser keeps the token. It is checked with your next change.');
+});
+function save(part, done, form) {
+  return change('cfg-m', async () => {
+    const before = S.config, a = await api('/v1/config', { body: JSON.stringify(part) });
+    S.saves++; S.config = a.config || { ...before, ...part }; S.claimed = true; S.dirty = S.dirty && !form;
+    $('keep').checked = S.config.collect; S.filled = { ...S.filled, collect: S.config.collect };
+    if (a.admin_token) {
+      store.set('token', a.admin_token); $('ask').hidden = true;
+      $('tn-v').value = a.admin_token; $('token-new').hidden = false; $('tn-h').focus(); $('token-new').scrollIntoView({ block: 'center' });
+    }
+    if (before && ['callsign', 'grid', 'power_dbm'].some(k => before[k] !== S.config[k])) { forget(); S.unsure = Date.now() + 90000; }
+    poll();
+    return done;
+  });
+}
+$('cfg').addEventListener('submit', e => {
+  e.preventDefault();
+  const callsign = $('call').value.trim().toUpperCase(), grid = $('qth').value.trim(), power_dbm = readPower();
+  const wrong = callsign && !(/^[A-Z0-9/]{3,}$/.test(callsign) && /\d/.test(callsign) && /[A-Z]/.test(callsign)) ? ['call', 'That is not a callsign.']
+    : grid && !/^[A-R]{2}\d{2}([A-X]{2})?$/i.test(grid) ? ['qth', 'The grid needs 4 or 6 characters, such as JJ00 or JJ00aa.']
+      : power_dbm === null ? ['pw', 'The power must be from 0.001 to 1000 watts, or 0 to 60 dBm.'] : null;
+  for (const id of ['call', 'qth', 'pw']) $(id).toggleAttribute('aria-invalid', false);
+  if (wrong) { $(wrong[0]).setAttribute('aria-invalid', 'true'); $(wrong[0]).focus(); return note('cfg-m', wrong[1], true); }
+  // Only what was changed here: another browser may have changed the rest.
+  const now = { callsign, grid, power_dbm, collect: $('keep').checked };
+  save(Object.fromEntries(Object.entries(now).filter(([k, v]) => v !== S.filled?.[k])), 'Settings saved.', true);
+});
+$('tn-copy').addEventListener('click', async () => {
+  // navigator.clipboard does not exist on a plain http page of the radio.
+  const f = $('tn-v'); f.focus(); f.select(); f.setSelectionRange(0, 999);
+  let ok = false;
+  try { ok = document.execCommand('copy'); } catch { /* try the other way */ }
+  if (!ok) try { await navigator.clipboard.writeText(f.value); ok = true; } catch { /* say so */ }
+  put('tn-m', ok ? 'Copied.' : 'Could not copy. The token is selected: copy it by hand.');
+});
+$('tn-done').addEventListener('click', () => { $('token-new').hidden = true; $('tn-v').value = ''; $('main').focus(); });
+
+/* ---- history ---- */
+$('down').addEventListener('click', () => change('hi-m', async () => {
+  const url = URL.createObjectURL(await api('/v1/history', { secret: true, text: true, wait: 120000 }));
+  const a = el('a', { href: url, download: `aetherforecast-history-${new Date().toISOString().slice(0, 10)}.tsv` });
+  document.body.append(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(url), 60000);
+  return 'The history is in your downloads.';
+}));
+$('up').addEventListener('submit', e => {
+  e.preventDefault();
+  const file = $('file').files[0];
+  if (!file) { $('file').focus(); return note('hi-m', 'Choose a history file first.', true); }
+  change('hi-m', async () => {
+    const a = await api('/v1/history', { body: await file.text(), type: 'text/plain', wait: 120000 });
+    $('up').reset(); poll();
+    return 'History restored.' + (Number.isFinite(a.reports) ? ` ${count(a.reports, 'report is', 'reports are')} saved now.` : '') + (a.damaged_lines ? ` ${count(a.damaged_lines, 'line', 'lines')} could not be used.` : '');
+  });
+});
+const sure = on => { $('sure').hidden = !on; $('del').hidden = on; $(on ? 'del-no' : 'del').focus(); };
+$('del').addEventListener('click', () => { note('hi-m', ''); sure(true); });
+$('del-no').addEventListener('click', () => sure(false));
+$('sure').addEventListener('keydown', e => { if (e.key === 'Escape') sure(false); });
+$('del-yes').addEventListener('click', () => { sure(false); change('hi-m', async () => { await api('/v1/history/delete', { body: '{}' }); S.activityKey = ''; poll(); return 'History deleted.'; }); });
+
+window.addEventListener('beforeprint', draw);
+render(); poll();
+})();
+</script>
+</body>
+</html>
