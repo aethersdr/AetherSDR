@@ -427,6 +427,7 @@ SliceTroubleshootingDialog::SliceTroubleshootingDialog(RadioModel* model,
     auto* searchLabel = new QLabel("Find:");
     AetherSDR::ThemeManager::instance().applyStyleSheet(searchLabel, "QLabel { color: {{color.text.secondary}}; font-size: 11px; }");
     m_searchEdit = new QLineEdit;
+    m_searchEdit->setAccessibleName("Find in the snapshot");
     m_searchEdit->setClearButtonEnabled(true);
     m_searchEdit->setPlaceholderText("Search snapshot...");
     AetherSDR::ThemeManager::instance().applyStyleSheet(m_searchEdit, "QLineEdit {"
@@ -443,6 +444,7 @@ SliceTroubleshootingDialog::SliceTroubleshootingDialog(RadioModel* model,
 
     m_tabs = new QTabWidget;
     m_summaryView = new QPlainTextEdit;
+    m_summaryView->setAccessibleName("Issue summary");
     m_summaryView->setReadOnly(true);
     m_summaryView->setLineWrapMode(QPlainTextEdit::NoWrap);
     AetherSDR::ThemeManager::instance().applyStyleSheet(m_summaryView, "QPlainTextEdit {"
@@ -455,6 +457,7 @@ SliceTroubleshootingDialog::SliceTroubleshootingDialog(RadioModel* model,
     m_tabs->addTab(m_summaryView, "Issue Summary");
 
     m_jsonView = new QPlainTextEdit;
+    m_jsonView->setAccessibleName("JSON snapshot");
     m_jsonView->setReadOnly(true);
     m_jsonView->setLineWrapMode(QPlainTextEdit::NoWrap);
     AetherSDR::ThemeManager::instance().applyStyleSheet(m_jsonView, "QPlainTextEdit {"
