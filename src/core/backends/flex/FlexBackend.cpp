@@ -1028,6 +1028,9 @@ RadioCapabilities FlexBackend::capabilities() const
     // SmartSDR's compander command is the authoritative DEXP path used by
     // TransmitModel::setDexp/setDexpLevel.
     caps.hasDownwardExpander = true;
+    using Processing = RadioCapabilities::WsprProcessingControl;
+    caps.wsprProcessingControl = Processing{{Processing::Field::Processor,
+        Processing::Field::Expander, Processing::Field::Vox, Processing::Field::TxEq}};
     caps.hasAgcThreshold = true;
     const QString firmware = m_firmwareVersionProvider ? m_firmwareVersionProvider() : QString();
     qsizetype versionEnd = 0;

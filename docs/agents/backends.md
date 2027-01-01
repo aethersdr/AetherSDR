@@ -341,9 +341,11 @@ baseline warn; a new violation or a grown baseline errors.
   `peripheral(...)`, USB input surfaces `ui-support`, and generic models fused
   with vendor relay (e.g. `TunerModel`) `mixed(flex)`; none are EB3-gated.
 - **Family-gating freeze** (#5443, `tools/check_family_gating.py`). Literal
-  radio-family comparisons on recognized family names, concrete radio backend casts and calls to
-  `usesFlexCommandPlane()` in `src/` outside `src/core/backends/` may only
-  shrink. The baseline records the expressions and their counts per file.
+  radio-family comparisons and concrete radio backend casts above the backend
+  boundary may only shrink. The retired `usesFlexCommandPlane()` predicate
+  has no allowance. Select band recall, EQ paths, text speed and processing
+  from their own capabilities. A WSPR bypass profile names the controls that
+  stay in the digital audio path, independently of voice control availability.
   Remove unused baseline entries reported by notices in the same PR. Review
   spare slots, renamed locals, named constants (such as ConnectionPanel's
   `kFamilyIcom`), `SimBackend::familyName()`, aliases and runtime values by

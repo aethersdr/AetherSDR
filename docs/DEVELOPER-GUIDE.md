@@ -51,10 +51,11 @@ changes.
 
 ### Key Patterns
 
-- **Model → Radio**: Model setters emit `commandReady(cmd)` →
-  `RadioModel` sends to radio via TCP.
-- **Flex → Model**: `FlexStatusIngress` decodes the active LAN or SmartLink
-  session's lines. The backend delivers typed observations to model receivers.
+- **Model → Radio** passes typed requests through `RadioModel` to the selected
+  backend, which owns protocol encoding and transport.
+- **Radio → Model** applies backend observations without echoing operator requests.
+  For Flex, `FlexStatusIngress` decodes the active LAN or SmartLink session's
+  lines, and the backend delivers typed observations to model receivers.
 - **Model → GUI**: Models emit signals → GUI widgets update via slots.
 - **GUI → Model**: GUI widgets call model setters. Use `QSignalBlocker` or
   `m_updatingFromModel` guards to prevent echo loops.
@@ -152,7 +153,7 @@ Key files: `Slice.cs`, `Radio.cs`, `Panadapter.cs`, `Transmit.cs`,
 - Classes: `PascalCase` (`SliceModel`, `SpectrumWidget`)
 - Methods: `camelCase` (`setFrequency()`, `applyStatus()`)
 - Members: `m_camelCase` (`m_frequency`, `m_sliceId`)
-- Signals: past tense (`frequencyChanged`, `commandReady`)
+- Signals: past tense (`frequencyChanged`, `controlRequested`)
 - AppSettings keys: `PascalCase` (`LastConnectedRadioSerial`)
 
 ### Widget Guidelines

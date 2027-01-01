@@ -29,6 +29,27 @@ class CommandPlaneTest(unittest.TestCase):
                 self.assertEqual(self.count("src/models/" + name,
                     'emit replyCommandReady("text", id); Q_EMIT replyCommandReady(cmd, id);'), 2)
 
+    def test_retired_model_signals(self):
+        self.assertEqual(self.count("src/models/SliceModel.h", """
+            void commandReady(const QString& cmd);
+            Q_SIGNAL void replyCommandReady(QString);
+            commandReady(cmd);
+            QObject::connect(s, &SliceModel::commandReady, sink);
+            // commandReady(cmd);
+            const char* example = "commandReady";
+        """), 4)
+
+    def test_signal_scope(self):
+        self.assertEqual(self.count("src/gui/Console.cpp", """
+            bool commandReady = true;
+            connect(radio, &TransmitModel::commandReady, sink);
+            connect(peer, &Peripheral::commandReady, sink);
+        """), 1)
+        self.assertEqual(self.count("src/models/TransmitModel.h", """
+            Q_SIGNALS:
+                void commandReady(const QString&);
+        """), 1)
+
     def test_comments_and_literals_are_not_calls(self):
         self.assertEqual(self.count("src/models/DvkModel.cpp", '''
             // emit replyCommandReady(cmd);

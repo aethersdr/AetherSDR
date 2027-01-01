@@ -4243,8 +4243,8 @@ void MainWindow::selectBand(const QString& panId, const QString& bandName, doubl
     // them. No mapping → refuse and leave state untouched.
     // Radios without a band stack (HL2): the app is authoritative, so tune to
     // the button's freqMhz/mode directly.
-    if (!m_radioModel.usesFlexCommandPlane()) {
-        const RadioCapabilities caps = m_radioModel.backendCapabilities();
+    const RadioCapabilities caps = m_radioModel.backendCapabilities();
+    if (!caps.radioBandStack) {
         // Refuse rather than tune outside a reported receiver range (no range
         // reported = no check). evaluateBandTune() is shared with the typed-tune
         // gate (#5041) so decision and message match; the typed path only range-

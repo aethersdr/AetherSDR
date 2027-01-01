@@ -311,7 +311,7 @@ void TunerModel::autoTune()
         return;
     }
     // Neutral intent → Flex "tgxl autotune handle=<h>" wire. RadioModel applies
-    // the TX interlock gate before dispatching (was a commandReady string-sniff).
+    // the TX interlock gate before dispatching.
     emit autotuneRequested();
 }
 

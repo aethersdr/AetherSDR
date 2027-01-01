@@ -8457,9 +8457,8 @@ void MainWindow::applyCapabilitiesToUi(bool connected, const RadioCapabilities& 
         }
     }
 
-    // The 8-band graphic EQ is shown on every family: ClientEq implements it
-    // via wireHostModulatedVoiceChain() for backends without a Flex command
-    // plane, and applyGraphicEqToClientEq() excludes Flex so only one applies.
+    // Each graphic EQ path runs on the radio if it owns that path, or in
+    // ClientEq otherwise. The applet is available on every family.
     if (m_appletPanel) {
         m_appletPanel->setHardwareEqVisible(true);
     }
@@ -8926,7 +8925,7 @@ MainWindow::BandStackPreselectResult MainWindow::preselectBandStackForTune(
     const auto xvtrs = xvtrPolicyBandsFrom(m_radioModel.xvtrList());
     const RadioCapabilities backendCaps = m_radioModel.backendCapabilities();
     const auto admissibility =
-        XvtrPolicy::evaluateBandTune(m_radioModel.usesFlexCommandPlane(), targetBand, mhz,
+        XvtrPolicy::evaluateBandTune(backendCaps.radioBandStack.has_value(), targetBand, mhz,
                                      backendCaps.tuningMinHz, backendCaps.tuningMaxHz,
                                      xvtrs, m_radioModel.capabilities());
     if (!admissibility.supported) {

@@ -1376,13 +1376,6 @@ void primaryRoutes()
 {
     Fixture f;
     TransmitModel& tx = f.radio.transmitModel();
-    QStringList rawKeying;
-    QObject::connect(&tx, &TransmitModel::commandReady, &f.radio, [&](const QString& command) {
-        if (command.startsWith("xmit ") || command.startsWith("transmit tune ")
-            || command == "atu start" || command == "atu bypass") {
-            rawKeying << command;
-        }
-    });
     tx.setMox(true);
     const TxCoordinator::Operation first = f.radio.transmitOperation();
     check(first.permitsDispatch(std::numeric_limits<qint64>::max()) && first.permitsCleanup(),
@@ -1402,7 +1395,8 @@ void primaryRoutes()
     check(f.commands == QStringList({"mox:on", "mox:off", "tune:on", "tune:off",
           "tune:on", "tune:off", "atu:on", "atu:off", "cw:on", "cw:off", "mox:on", "mox:off"}),
           "every primary intent dispatches once through its typed backend verb");
-    check(rawKeying.isEmpty(), "no duplicate keying escapes via raw model command text");
+    check(tx.metaObject()->indexOfSignal("commandReady(QString)") == -1,
+          "keying has no parallel raw model signal");
 }
 
 void refusedStartsAndUnconditionalStops()

@@ -372,6 +372,11 @@ In AetherRX, the **OUT** strip below the EQ curve displays the post-EQ level,
 with its numeric readout at the end of the strip. In AetherTX it also sets the
 output gain: the handle is the gain, and the small mark under the strip is 0 dB.
 
+On radios that use your computer for graphic EQ, the **EQ** applet controls
+the first eight bands of the corresponding AetherRX or AetherTX EQ. You can
+edit those bands or switch the EQ off while disconnected. The change takes
+effect on the computer immediately.
+
 Toolbar controls:
 
 <img src="/img/screens/aethertx-eq.png" width="720" alt="AetherTX window with EQ selected in the stage column. Ref, Smoothing, Peak Hold, filter family and Reset controls run along the top, above a row of filter-shape buttons. The main area draws the EQ curve as a bright line with colored dots for its bands: a low cut, a dip at 320 Hz, a boost at 2.4 kHz and a high cut. Behind it are the spectra of the voice before and after, between dashed lines marked TX filter, over a frequency scale from 20 Hz to 20 kHz with the E-SSB, SSB and AM / FM ranges. The bands' frequency, gain and Q are listed beneath, above an output level strip with a gain handle." />
@@ -581,6 +586,11 @@ effect when you turn **PROC** on, also after the radio reconnects. Turning
 **PROC** off and on again, or switching the compressor here, keeps your own
 settings. A compressor you switch off here while the radio is disconnected stays
 off when it reconnects.
+
+If you use **PROC** on a Hermes-Lite 2 and then connect to a FlexRadio or a
+transmit-capable Icom, AetherSDR switches off the compressor that **PROC**
+controlled. The radio handles speech processing and your compressor settings
+stay available. If you enabled the compressor only in AetherTX, it stays on.
 
 <img src="/img/screens/aethertx-compressor.png" width="720" alt="AetherTX window with Compressor selected in the stage column. A Limiter button and a Ceiling slider sit at the top. The compressor's curve fills the center as a line of light, with the gain reduction as a lit wedge above its bend and as a large number, and two bars under the curve, Voice in and Voice out, whose lit loud part is narrower in the lower one. An input meter with the threshold handle is on the left, gain-reduction and output meters are on the right. Six knobs along the bottom read Ratio, Attack, Release, Knee, Drive and Phase." />
 
