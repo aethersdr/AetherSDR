@@ -227,9 +227,10 @@ bool GlassCard::paint(QWidget* widget)
         m_pixmap.fill(Qt::transparent);
         QPainter painter(&m_pixmap);
         const auto palette = vfoglass::paletteFor(widget);
-        // Denser than the flag, about 92 % opaque: the panels hold small text.
+        // Much denser than the flag, about 98 % opaque like the main menu: the
+        // panels hold small text and always sit over the spectrum.
         QColor backing = palette.glassBottom;
-        backing.setAlphaF(0.71f);
+        backing.setAlphaF(0.93f);
         painter.setRenderHint(QPainter::Antialiasing, true);
         painter.setPen(Qt::NoPen);
         painter.setBrush(backing);
