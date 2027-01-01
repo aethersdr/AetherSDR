@@ -37,8 +37,9 @@ public:
     static constexpr int kHistoryStepPct = 25;
     static constexpr int historyPctStep(int pct)
     {
-        return std::clamp((pct + kHistoryStepPct / 2) / kHistoryStepPct * kHistoryStepPct,
-                          kMinHistoryPct, kMaxHistoryPct);
+        // Clamp first: a damaged settings file can hold any integer.
+        pct = std::clamp(pct, kMinHistoryPct, kMaxHistoryPct);
+        return (pct + kHistoryStepPct / 2) / kHistoryStepPct * kHistoryStepPct;
     }
     static constexpr int visibleRowsForHistory(int pct)
     {

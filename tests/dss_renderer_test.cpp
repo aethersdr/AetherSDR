@@ -1079,7 +1079,8 @@ int testSmoothSurface()
     }
 
     // A weak signal that has just appeared must show at once: its first row is
-    // averaged with older rows that hold only noise.
+    // averaged with older rows that hold only noise. This is the input path for
+    // exact FFT rows; the other path first drops one-row impulses on purpose.
     DssRenderer onset;
     onset.setSmoothSurface(true);
     onset.setColumns(DssRenderer::kDetailCols);
@@ -1170,7 +1171,13 @@ int testHistoryRows()
 {
     if (DssRenderer::visibleRowsForHistory(0) != DssRenderer::kVisibleRows
         || DssRenderer::visibleRowsForHistory(130) != 120
-        || DssRenderer::visibleRowsForHistory(900) != DssRenderer::kMaxVisibleRows) {
+        || DssRenderer::visibleRowsForHistory(900) != DssRenderer::kMaxVisibleRows
+        || DssRenderer::historyPctStep(std::numeric_limits<int>::max()) != 400
+        || DssRenderer::historyPctStep(std::numeric_limits<int>::min()) != 100
+        || DssRenderer::historyPctStep(112) != 100
+        || DssRenderer::historyPctStep(113) != 125
+        || DssRenderer::historyPctStep(387) != 375
+        || DssRenderer::historyPctStep(388) != 400) {
         return fail("the history setting must stay between today's depth and four times that");
     }
     for (const int tilt : {10, 25, 58, 75, 90}) {
