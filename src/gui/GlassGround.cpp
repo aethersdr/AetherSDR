@@ -3,6 +3,7 @@
 #include "CanonIndicators.h"
 #include "CanonScrollBarStyle.h"
 #include "CanonWindow.h"
+#include "ComboStyle.h"
 #include "FramelessWindowTitleBar.h"
 
 #include <QEvent>
@@ -34,6 +35,7 @@ QString GlassGround::bodyRules(const QWidget* scope)
         "QLineEdit, QAbstractSpinBox, QPlainTextEdit, QTextEdit, QTextBrowser {"
         " selection-background-color: {{color.canon.cyan}}; selection-color: {{color.canon.onAccent}}; }"
         "QLineEdit:focus, QAbstractSpinBox:focus, QComboBox:focus { border-color: {{color.canon.cyan}}; }"
+        "QComboBox::drop-down { border: none; width: 20px; }"
         "QTabWidget::pane { border: 1px solid {{color.canon.line}}; border-radius: 6px; }"
         "QTabBar::tab { background: transparent; color: {{color.canon.muted}}; padding: 6px 14px;"
         " border: 1px solid transparent; border-radius: 6px; }"
@@ -41,7 +43,7 @@ QString GlassGround::bodyRules(const QWidget* scope)
         " border-color: {{color.canon.cyan}}; }"
         "QHeaderView::section { background: {{color.canon.raised}}; color: {{color.canon.cyan}};"
         " border: none; border-bottom: 1px solid {{color.canon.line}}; padding: 3px 6px; }")
-        + canonScrollBarRules() + canonIndicatorRules(scope);
+        + comboArrowRule() + canonScrollBarRules() + canonSpinArrowRules() + canonIndicatorRules(scope);
 }
 
 GlassGround::GlassGround(QWidget* window, QWidget* body, FramelessWindowTitleBar* titleBar)
