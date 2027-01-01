@@ -307,6 +307,11 @@ private:
 
     struct SliceRunState;
     SliceRunState* m_sliceRun = nullptr;
+    // True once anything keyed the transmitter during the tune stages.
+    bool keyedDuringReceiveStage() const;
+    static constexpr int kOperatorOverWaitMs = 10000;
+    static constexpr int kOverEndedMs = 1000;
+    bool digitalVoiceHeldElsewhere(const QString& mode) const;
 
     // ---- keyed-RF evidence, accumulated across every stage that keys ----
     //

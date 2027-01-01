@@ -163,6 +163,16 @@ QString TciProtocol::tciToSmartSDR(const QString& mode, bool* ok)
     return it != map.end() ? it.value() : QStringLiteral("USB");
 }
 
+QString TciProtocol::tciToSmartSDR(const QString& mode, const QString& current, bool* ok)
+{
+    if ((current.startsWith(QLatin1String("FDV")) || current == QLatin1String("RAD2"))
+        && smartsdrToTci(current) == mode.toLower()) {
+        if (ok) { *ok = true; }
+        return current;
+    }
+    return tciToSmartSDR(mode, ok);
+}
+
 // ── Helpers ────────────────────────────────────────────────────────────────
 
 // Parse an int argument (#4867). QString::toInt() returns 0 on failure, which
@@ -834,7 +844,7 @@ QString TciProtocol::cmdModulation(const QStringList& args, bool isSet)
 
     if (args.size() < 2) return {};
     bool modOk = false;
-    QString sdrMode = tciToSmartSDR(args[1], &modOk);
+    const QString sdrMode = tciToSmartSDR(args[1], s->mode(), &modOk);
     if (!modOk) {
         // Unrecognised modulation name. The server already advertises the
         // accepted set in modulations_list at connect time, so anything
@@ -846,13 +856,6 @@ QString TciProtocol::cmdModulation(const QStringList& args, bool isSet)
         // instead, matching the "ignore silently" posture the parser
         // already takes for unrecognised commands.
         return {};
-    }
-    // A FreeDV slice (RAD2 included) reports as digu/digl; the same name coming back must
-    // not switch the slice out of FreeDV, as in rigctld and SmartSDR CAT.
-    const QString mode = s->mode();
-    if ((mode.startsWith(QLatin1String("FDV")) || mode == QLatin1String("RAD2"))
-        && smartsdrToTci(mode) == args[1].toLower()) {
-        sdrMode = mode;
     }
     QMetaObject::invokeMethod(s, [s, sdrMode]() {
         s->setMode(sdrMode);

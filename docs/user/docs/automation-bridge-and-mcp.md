@@ -172,6 +172,8 @@ last pan. No pan action enables transmit.
 Run `radiocert tune` on an idle receiver with **Observe only** off. The check
 changes the frequency and mode on slice 0 without transmitting. Other slices
 are read-only. Check your starting mode, frequency and filter after the run.
+If you transmit during the check, it stops, waits up to 10 seconds for you to
+unkey, and then restores the starting filter, mode and frequency.
 
 - **Skipped** means the check avoided a change it could not safely reverse.
   For example, the width check leaves saved filter slots alone.

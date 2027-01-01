@@ -1406,6 +1406,14 @@ remains available in supported modes.
 Other slices are read-only snapshots. If the initial hardware DATA level cannot
 be restored by a mode request (for example D2 or D3), `tune` and `all` skip the
 radio changes and still run the local mode contract audit.
+They do the same when the transmitter is already keyed. If it is keyed while the
+tune stages run, the run ends there with an `INCONCLUSIVE` concern, and `all`
+marks `rx`, `tx` and `meters` skipped. The starting filter, mode and frequency
+return once the radio has received for one second. If that does not happen within
+10 seconds, the `restore` stage is skipped and names the values to set by hand.
+
+Only one slice at a time can use digital voice (`DSTR`, `RAD2`). While another
+slice holds it, `mode-map` marks those modes `skipped` and does not select them.
 
 - `mode-map` probes advertised modes first, followed by common cross-radio
   modes and aliases. If the first advertised mode is already active, the
