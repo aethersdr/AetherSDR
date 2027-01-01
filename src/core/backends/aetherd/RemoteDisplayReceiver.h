@@ -34,10 +34,15 @@ private:
         quint64 count = 0;
         quint64 gaps = 0;
         qint64 last = -1;
+        qint64 longest = 0;
+        qint64 staleAfter = 1000;
+        qint64 first = -1;
+        quint64 throttles = 0;
         quint32 input = 0;
         quint32 output = 0;
         QString state = QStringLiteral("waiting");
         std::shared_ptr<ReceiveDataEpoch> lease;
+        std::shared_ptr<quint64> presented;
     };
     struct View {
         quint64 alias = 0;
@@ -45,6 +50,7 @@ private:
         quint64 scale = 0;
         quint64 minimumRevision = 0;
         quint64 sequence = 0;
+        qint64 boundAt = 0;
         qint64 center = 0;
         qint64 span = 0;
         control::RemoteView options;
@@ -75,6 +81,9 @@ private:
     qint64 m_lastAck = 0;
     qint64 m_progress = 0;
     qint64 m_bytes = 0;
+    quint64 m_consumed = 0;
+    quint64 m_discarded = 0;
+    int m_uncreditedBytes = 0;
     int m_outstanding = 0;
 };
 

@@ -67,8 +67,9 @@ int main(int argc, char** argv)
         client.disconnectRadio();
         app.quit();
     };
-    QObject::connect(&timeout, &QTimer::timeout, &app, [&] { finish(3, "pairing-unavailable"); });
-    timeout.start(8000);
+    QObject::connect(&timeout, &QTimer::timeout, &app, [&] { finish(3, "keychain-timeout"); });
+    timeout.setTimerType(Qt::PreciseTimer);
+    timeout.start(30000);
     QSet<QString> pans;
     QObject::connect(&client, &IRadioBackend::panCenterBandwidthChanged, &app,
         [&](const QString& key, double, double) {

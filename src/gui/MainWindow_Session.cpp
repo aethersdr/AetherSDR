@@ -2367,7 +2367,7 @@ void MainWindow::wirePanLifecycle()
                 break;
             }
         }
-        return PanFrameGuard(m_radioModel.confirmsReceiveControls(), source, delivery);
+        return PanFrameGuard(m_radioModel.confirmsReceiveControls(), source, delivery, waterfall);
     };
 
     // aetherd Gap B (Step 1): bind the render path to the backend-neutral feed, not
@@ -2399,8 +2399,8 @@ void MainWindow::wirePanLifecycle()
             ReceivePresentationSource::Flex,
             ReceivePresentationSurface::Spectrum,
             [this, profileLoadFrameReady, streamId, bins, decodeScale, frameGuard,
-             heldForPresentation]() {
-                if (m_shuttingDown || !m_panStack || !frameGuard.isCurrent()) {
+             heldForPresentation, emittedNs]() {
+                if (m_shuttingDown || !m_panStack || !frameGuard.beginPresentation()) {
                     return;
                 }
                 for (auto* pan : m_radioModel.panadapters()) {
@@ -2417,6 +2417,11 @@ void MainWindow::wirePanLifecycle()
                                                        decodeScale.generation);
                             }
                             sw->updateSpectrum(bins, decodeScale, heldForPresentation);
+                            static const bool trace = qEnvironmentVariableIntValue("AETHERSDR_REMOTE_DISPLAY_TRACE") == 1;
+                            if (trace && observation.ordinal) {
+                                qCInfo(lcProtocol) << "display.present" << 0 << observation.ordinal
+                                                   << bins.size() << PerfTelemetry::nowNs() - emittedNs;
+                            }
                             finishPanadapterConnectionAnimation();
                         }
                         return;
@@ -2526,9 +2531,9 @@ void MainWindow::wirePanLifecycle()
         deferReceivePresentation(
             ReceivePresentationSource::Flex,
             ReceivePresentationSurface::Waterfall,
-            [this, profileLoadFrameReady, streamId, bins, low, high, tc, frameGuard,
+            [this, profileLoadFrameReady, streamId, bins, low, high, tc, frameGuard, emittedNs,
              coherentSpectrumCoverage]() {
-                if (m_shuttingDown || !m_panStack || !frameGuard.isCurrent()) {
+                if (m_shuttingDown || !m_panStack || !frameGuard.beginPresentation()) {
                     return;
                 }
                 for (auto* pan : m_radioModel.panadapters()) {
@@ -2585,7 +2590,13 @@ void MainWindow::wirePanLifecycle()
                                     sw->setRadioAutoBlackLevel(*observation.black);
                                 }
                             }
+                            if (!frameGuard.isCurrent()) { return; }
                             sw->updateWaterfallRow(bins, rowLow, rowHigh, tc, coherentSpectrumCoverage);
+                            static const bool trace = qEnvironmentVariableIntValue("AETHERSDR_REMOTE_DISPLAY_TRACE") == 1;
+                            if (trace && observation.ordinal) {
+                                qCInfo(lcProtocol) << "display.present" << 1 << observation.ordinal
+                                                   << bins.size() << PerfTelemetry::nowNs() - emittedNs;
+                            }
                             finishPanadapterConnectionAnimation();
                         }
                         return;

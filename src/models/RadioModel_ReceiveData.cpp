@@ -69,7 +69,6 @@ void RadioModel::wireBackendReceiveData()
     connect(m_backend.get(), &IRadioBackend::receiveSpectrumReady, this,
             [model, generation](const ReceiveSpectrumFrame& frame) {
         if (!model || generation != model->m_backendReceiverGeneration || !frame.current()) { return; }
-        model->m_lastSpectrumMs = QDateTime::currentMSecsSinceEpoch();
         quint32 stream = frame.streamId;
         PanDelivery delivery;
         if (!frame.mapping.id.isEmpty()) {
@@ -77,8 +76,10 @@ void RadioModel::wireBackendReceiveData()
             if (!matchesDisplay(pan, frame.mapping)) { return; }
             stream = pan->panStreamId();
             delivery.ordinal = frame.mapping.ordinal;
+            delivery.presented = frame.mapping.presented;
             delivery.height = frame.mapping.height;
         }
+        model->m_lastSpectrumMs = QDateTime::currentMSecsSinceEpoch();
         delivery.valid = [lease = frame.lease] { return lease->current(); };
         emit model->panFeedSpectrumReady(stream, frame.binsDbm, frame.emittedNs, frame.decodeScale, delivery);
     });
@@ -91,6 +92,7 @@ void RadioModel::wireBackendReceiveData()
             const auto* pan = model->resolveBackendPan(row.mapping.id);
             if (!matchesDisplay(pan, row.mapping) || !pan->wfStreamId()) { return; }
             delivery.ordinal = row.mapping.ordinal;
+            delivery.presented = row.mapping.presented;
             if (row.mapping.hasBlack) { delivery.black = row.autoBlack; }
             emit model->panFeedWaterfallRowReady(pan->wfStreamId(), row.intensity, row.lowMhz,
                 row.highMhz, row.timecode, row.emittedNs, row.mapping.coherent, delivery);

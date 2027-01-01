@@ -14,6 +14,7 @@
 #include <array>
 #include <cstddef>
 #include <thread>
+#include <memory>
 
 using namespace AetherSDR;
 
@@ -28,6 +29,7 @@ private slots:
     void emptyRemovalCannotCloseTheFirstNamedDisplay();
     void unnamedSlicePanUsesTheFirstDisplay();
     void removalDuringSpectrumDelivery();
+    void mappedDisplayNeedsCurrentPanAndDistinctChild();
     void queuedMetadataCannotReachReplacement();
     void replacingBackendClearsBothDirections();
 };
@@ -148,6 +150,52 @@ void RadioModelPanIdMappingTest::unnamedSlicePanUsesTheFirstDisplay()
     // The unnamed report reserved no slot, so the next display is the second one.
     backend.panCenterBandwidthChanged(QStringLiteral("next"), 7.0, 0.048);
     QCOMPARE(model.backendPanIdForTest(RadioModel::neutralPanIdStringForTest(1)), QStringLiteral("next"));
+}
+
+void RadioModelPanIdMappingTest::mappedDisplayNeedsCurrentPanAndDistinctChild()
+{
+    RadioModel model;
+    QVERIFY(model.rebuildBackendForTest(QStringLiteral("hl2")));
+    IRadioBackend& backend = *model.backend();
+    const QString key = QStringLiteral("rx-B");
+    backend.panCenterBandwidthChanged(QStringLiteral("rx-A"), 7.0, 0.048);
+    backend.panCenterBandwidthChanged(key, 14.0, 0.048);
+    auto* pan = model.panadapter(RadioModel::neutralPanIdStringForTest(1));
+    QVERIFY(pan);
+    auto lease = std::make_shared<ReceiveDataEpoch>();
+    QSignalSpy spectra(&model, &RadioModel::panFeedSpectrumReady);
+    QSignalSpy rows(&model, &RadioModel::panFeedWaterfallRowReady);
+    QSignalSpy levels(&model, &RadioModel::panFeedWaterfallAutoBlackLevel);
+    ReceiveSpectrumFrame frame;
+    frame.mapping = {key, 14000000, 48000, 120, false, false, 1};
+    frame.binsDbm = {-109, -65};
+    frame.lease = lease;
+    backend.receiveSpectrumReady(frame);
+    QCOMPARE(spectra.size(), 1);
+    QCOMPARE(spectra.first().first().toUInt(), pan->panStreamId());
+    QVERIFY(rows.isEmpty());
+    ReceiveWaterfallRow row;
+    row.lease = lease;
+    row.intensity = {1, 2, 3};
+    row.mapping = {key, 14000000, 48000, 0, false, true, 2};
+    backend.receiveWaterfallReady(row);
+    QCOMPARE(rows.size(), 1);
+    QCOMPARE(rows.first().first().toUInt(), pan->wfStreamId());
+    QVERIFY(pan->wfStreamId() != pan->panStreamId());
+    QVERIFY(levels.isEmpty());
+    const auto delivery = rows.first().last().value<PanDelivery>();
+    QVERIFY(delivery.black && *delivery.black == 0);
+    frame.mapping.id = "unknown";
+    backend.receiveSpectrumReady(frame);
+    QCOMPARE(model.panadapters().size(), 2);
+    row.mapping.centerHz += 1;
+    backend.receiveWaterfallReady(row);
+    lease->active = false;
+    QVERIFY(!delivery.current());
+    frame.mapping.id = key;
+    backend.receiveSpectrumReady(frame);
+    QCOMPARE(spectra.size(), 1);
+    QCOMPARE(rows.size(), 1);
 }
 
 void RadioModelPanIdMappingTest::removalDuringSpectrumDelivery()

@@ -9,7 +9,6 @@
 #include <functional>
 #include <memory>
 
-class QWebSocket;
 namespace AetherSDR { class RadioModel; }
 
 namespace AetherSDR::control {
@@ -33,9 +32,14 @@ DisplayProvider modelDisplayProvider(RadioModel* model);
 
 class RemoteDisplaySession final : public QObject {
 public:
-    using Notify = std::function<bool(const QJsonObject&)>;
-    RemoteDisplaySession(ControlSession& session, QWebSocket& socket,
-                         DisplayProvider provider, Notify notify);
+    struct Transport {
+        std::function<qint64()> backlog;
+        std::function<bool(const QByteArray&)> write;
+        std::function<bool(const QJsonObject&)> notify;
+        std::function<qint64()> clockNs;
+    };
+    RemoteDisplaySession(ControlSession& session, DisplayProvider provider, Transport transport);
+    void flush();
     ~RemoteDisplaySession() override;
 private:
     struct Plane {
@@ -45,6 +49,7 @@ private:
         qint64 due = 0;
         qint64 notified = -1000;
         QString status;
+        QString desired;
     };
     struct Binding {
         quint32 alias = 0;
@@ -56,13 +61,12 @@ private:
         SpectrumFrameTap tap;
     };
     QJsonObject handle(const ProtocolRequest& request);
-    void flush();
     void state(Binding& binding, int index, const QString& name);
     bool deliver(Binding& binding, int index, const ResourceSnapshot& resource);
     ControlSession& m_session;
-    QWebSocket& m_socket;
+    qint64 nowNs() const { return m_transport.clockNs ? m_transport.clockNs() : m_clock.nsecsElapsed(); }
     DisplayProvider m_provider;
-    Notify m_notify;
+    Transport m_transport;
     DisplayCredit m_credit;
     QElapsedTimer m_clock;
     QTimer m_timer;

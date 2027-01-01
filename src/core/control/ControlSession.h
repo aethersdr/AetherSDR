@@ -81,8 +81,6 @@ public:
     // A late binding to an ended session is retired immediately.
     [[nodiscard]] bool bindAuthorityLifetime(QObject* context, std::function<void()> retire);
 
-    // Set by a listener whose transport authenticates the server to the client
-    // (the TLS listener), before any input: only there may pairing.complete run.
     using RemoteDisplayHandler = std::function<QJsonObject(const ProtocolRequest&)>;
     void setRemoteDisplay(RemoteDisplayHandler handler) { m_display = std::move(handler); }
     std::optional<ResourceSnapshot> observed(const QString& subscription,
@@ -99,6 +97,8 @@ public:
         return std::nullopt;
     }
 
+    // Set by a listener whose transport authenticates the server to the client
+    // (the TLS listener), before any input: only there may pairing.complete run.
     void allowPairing() { m_pairingAllowed = true; }
     [[nodiscard]] bool pairingAllowed() const { return m_pairingAllowed; }
 

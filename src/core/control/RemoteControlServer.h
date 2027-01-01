@@ -91,6 +91,7 @@ public:
     [[nodiscard]] std::size_t sessionCount() const { return m_clients.size(); }
 
 private:
+    friend struct RemoteDisplayServerTestPeer;
     struct Client;
 
     void acceptConnections();

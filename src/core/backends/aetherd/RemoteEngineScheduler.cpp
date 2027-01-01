@@ -55,18 +55,20 @@ double RemoteEngineScheduler::tokens()
     return m_tokens;
 }
 
-void RemoteEngineScheduler::enqueueDisplay(const QString& method, const QJsonObject& params)
+bool RemoteEngineScheduler::enqueueDisplay(const QString& method, const QJsonObject& params)
 {
-    Frame next{method, params, {}, false};
+    Frame next{method, params, {}, false, true};
     if (method == "display.remote.ack") {
         if (!m_display.isEmpty() && m_display.first().method == method) {
             m_display.first() = next;
+            return false;
         } else {
             m_display.prepend(next);
         }
     } else {
         m_display.append(next);
     }
+    return true;
 }
 
 void RemoteEngineScheduler::enqueuePlain(const QString& method, const QJsonObject& params)

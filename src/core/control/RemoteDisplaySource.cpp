@@ -75,11 +75,8 @@ std::shared_ptr<DisplayFeed> attach(QPointer<RadioModel> model, const QString& i
             }
             target->planes[0].offer(std::move(f), [delivery] { return delivery.current(); });
         });
-    auto child = std::make_shared<quint64>(0);
-    QObject::connect(pan, &PanadapterModel::waterfallIdChanged, feed.get(),
-                     [child] { ++*child; });
     QObject::connect(model, &RadioModel::panFeedWaterfallRowReady, feed.get(),
-        [pan, child, target = feed.get()](quint32 stream, const QVector<float>& bins,
+        [pan, target = feed.get()](quint32 stream, const QVector<float>& bins,
             double low, double high, quint32 tc, qint64 stamp, bool coherent,
             const PanDelivery& delivery) {
             if (!target->current() || !stream || pan->wfStreamId() != stream || !delivery.current()) {
@@ -96,8 +93,8 @@ std::shared_ptr<DisplayFeed> attach(QPointer<RadioModel> model, const QString& i
                 f.flags |= Frame::Black;
                 f.black = *delivery.black;
             }
-            target->planes[1].offer(std::move(f), [child, version = *child, delivery] {
-                return version == *child && delivery.current();
+            target->planes[1].offer(std::move(f), [pan, version = pan->waterfallRevision(), delivery] {
+                return pan && version == pan->waterfallRevision() && delivery.current();
             });
         });
     return feed;

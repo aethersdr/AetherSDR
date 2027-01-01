@@ -1,14 +1,18 @@
 #include "RemoteDisplaySession.h"
 
+#include "core/LogManager.h"
+#include "core/PerfTelemetry.h"
+#include <QByteArrayView>
+#include <QPointer>
 #include <QScopeGuard>
-#include <QWebSocket>
+#include <utility>
 #include <algorithm>
 
 namespace AetherSDR::control {
 
-RemoteDisplaySession::RemoteDisplaySession(ControlSession& session, QWebSocket& socket,
-                                           DisplayProvider provider, Notify notify)
-    : m_session(session), m_socket(socket), m_provider(std::move(provider)), m_notify(std::move(notify))
+RemoteDisplaySession::RemoteDisplaySession(ControlSession& session, DisplayProvider provider,
+                                           Transport transport)
+    : m_session(session), m_provider(std::move(provider)), m_transport(std::move(transport))
 {
     m_clock.start();
     m_timer.setTimerType(Qt::PreciseTimer);
@@ -64,6 +68,11 @@ QJsonObject RemoteDisplaySession::handle(const ProtocolRequest& request)
     if (snapshot->revision != displayId(p["revision"])) {
         return reject("request.conflict", "refresh pan observation");
     }
+    // A new snapshot can overtake a queued resync. The old subscription
+    // cannot reserve this pan until the next timer tick.
+    m_bindings.removeIf([this](const auto& binding) {
+        return !m_session.observed(binding->subscription, binding->address);
+    });
     int memory = view->memory();
     qint64 rate = view->bytesPerSecond();
     std::shared_ptr<Binding> previous;
@@ -112,13 +121,14 @@ QJsonObject RemoteDisplaySession::handle(const ProtocolRequest& request)
 void RemoteDisplaySession::state(Binding& b, int i, const QString& name)
 {
     Plane& plane = b.planes[i];
-    const qint64 now = m_clock.elapsed();
+    plane.desired = name;
+    const qint64 now = nowNs() / 1000000;
     if (name != "retired" && (name == plane.status || now - plane.notified < 500)) {
         return;
     }
     plane.status = name;
     plane.notified = now;
-    m_notify({{"event", "display.remote.state"}, {"binding", QString::number(b.alias)},
+    m_transport.notify({{"v", 1}, {"sessionId", m_session.sessionId()}, {"event", "display.remote.state"}, {"binding", QString::number(b.alias)},
               {"plane", i ? "waterfall" : "spectrum"}, {"state", name},
               {"source", QString::number(b.feed->planes[i].frame.source)},
               {"sent", QString::number(plane.sent)}, {"skipped", QString::number(plane.skipped)}});
@@ -129,20 +139,23 @@ bool RemoteDisplaySession::deliver(Binding& b, int i, const ResourceSnapshot& re
     const int hz = i ? b.view.waterfallHz : b.view.spectrumHz;
     Plane& plane = b.planes[i];
     auto& slot = b.feed->planes[i];
-    const qint64 now = m_clock.nsecsElapsed();
+    const qint64 now = nowNs();
     if (!hz || now < plane.due) {
         return false;
     }
     if (slot.frame.source <= plane.consumed) {
-        if (!plane.sent && plane.status.isEmpty()) {
+        if (plane.desired.isEmpty()) {
             state(b, i, "waiting");
+        } else if (plane.status != plane.desired) {
+            state(b, i, plane.desired);
         }
         return false;
     }
     const int capacity = i ? b.view.samples : b.view.bins;
     const int n = std::min(capacity, int(slot.frame.original));
     const int bytes = (i ? 112 : 128) + n * 4;
-    if (!m_credit.fits(bytes) || m_socket.bytesToWrite() + bytes >
+    const qint64 backlog = m_transport.backlog();
+    if (!m_credit.fits(bytes) || backlog < 0 || backlog + bytes >
         std::min<qint64>(512 * 1024, m_session.maxQueuedOutputBytes() / 2)) {
         state(b, i, "throttled");
         return false;
@@ -184,18 +197,27 @@ bool RemoteDisplaySession::deliver(Binding& b, int i, const ResourceSnapshot& re
         return false;
     }
     const QPointer<RemoteDisplaySession> guard(this);
-    const qint64 written = m_socket.sendBinaryMessage(payload);
-    if (!guard) {
+    const auto write = m_transport.write;
+    static const bool trace = qEnvironmentVariableIntValue("AETHERSDR_REMOTE_DISPLAY_TRACE") == 1;
+    const quint16 inputCheck = trace ? qChecksum(QByteArrayView(
+        reinterpret_cast<const char*>(slot.frame.data.binsDbm.constData()), slot.frame.original * 4)) : 0;
+    if (!write(payload) || !guard) {
         return true;
     }
-    if (written != bytes || !m_credit.commit(bytes)) {
-        m_socket.abort();
+    if (!m_credit.commit(bytes)) {
+        m_session.revokeAuthorization();
         return true;
     }
     ++plane.sent;
+    if (trace) {
+        qCInfo(lcProtocol) << "display.send" << b.alias << i << f.ordinal << f.source
+                           << f.original << n << inputCheck << qChecksum(QByteArrayView(payload).last(n * 4))
+                           << bytes << backlog << m_credit.bytes() << plane.skipped
+                           << (f.data.emittedNs > 0 ? PerfTelemetry::nowNs() - f.data.emittedNs : -1);
+    }
     const qint64 period = 1000000000LL / hz;
     plane.due = std::max(now - period / 2, plane.due) + period;
-    if (m_session.canObserve()) {
+    if (m_session.observed(b.subscription, b.address) && b.feed->current()) {
         state(b, i, "active");
     }
     return true;
@@ -203,7 +225,7 @@ bool RemoteDisplaySession::deliver(Binding& b, int i, const ResourceSnapshot& re
 
 void RemoteDisplaySession::flush()
 {
-    if (m_flushing || !m_socket.isValid()) {
+    if (m_flushing || m_transport.backlog() < 0) {
         return;
     }
     m_flushing = true;

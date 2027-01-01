@@ -291,7 +291,7 @@ void RemoteEngineBackend::pump()
     while (std::optional<RemoteEngineScheduler::Frame> frame = m_scheduler.takeNext()) {
         Pending::Kind kind = Pending::Kind::Intent;
         QString key = frame->resourceKey;
-        if (frame->method.startsWith(QLatin1String("display.remote."))) {
+        if (frame->display) {
             kind = Pending::Kind::Display;
         } else if (frame->method == QLatin1String("resource.subscribe")) {
             kind = Pending::Kind::Subscribe;
@@ -319,6 +319,7 @@ void RemoteEngineBackend::subscribe()
     if (m_display) {
         m_display->reset();
         m_scheduler.clearDisplay();
+        m_pending.removeIf([](auto it) { return it.value().kind == Pending::Kind::Display; });
     }
     m_subscribePending = true;
     m_scheduler.enqueuePlain(QStringLiteral("resource.subscribe"), QJsonObject{

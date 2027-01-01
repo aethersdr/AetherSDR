@@ -1,8 +1,11 @@
 #include "RemoteDisplayReceiver.h"
 #include "RemoteEngineBackend.h"
 #include "core/PerfTelemetry.h"
+#include "core/LogManager.h"
+#include <QByteArrayView>
 #include <QJsonArray>
 #include <algorithm>
+#include <utility>
 
 namespace AetherSDR::aetherd {
 
@@ -78,10 +81,10 @@ void RemoteDisplayReceiver::configure(std::optional<RemoteView> view, const QStr
 
 void RemoteDisplayReceiver::request(const QString& method, const QJsonObject& params)
 {
+    if (!m_owner.m_scheduler.enqueueDisplay(method, params)) { return; }
     if (!m_outstanding++) {
         m_progress = m_clock.elapsed();
     }
-    m_owner.m_scheduler.enqueueDisplay(method, params);
 }
 
 void RemoteDisplayReceiver::reconcile()
@@ -138,13 +141,13 @@ void RemoteDisplayReceiver::reconcile()
             if (v.alias) {
                 params.insert("replace", QString::number(v.alias));
             }
-            v.invalidate();
-            v.renew = false;
+            // A refused rate or width change leaves the original binding live.
+            // Geometry changes and suspend already invalidated the old lease.
             v.pending = true;
             request("display.remote.open", params);
         }
     }
-    if (m_outstanding) {
+    if (m_outstanding && m_owner.m_scheduler.queuedCount()) {
         m_owner.schedulePump();
     }
 }
@@ -154,8 +157,29 @@ void RemoteDisplayReceiver::response(const QString& method, const QJsonObject& p
 {
     m_outstanding = std::max(0, m_outstanding - 1);
     m_progress = m_clock.elapsed();
-    if (method == "display.remote.ack" && !code.isEmpty()) {
-        m_owner.fail("Display acknowledgement refused");
+    if (method == "resource.get") {
+        const QJsonObject address = params["resource"].toObject();
+        auto it = m_views.find(address["id"].toString());
+        if (it == m_views.end() || !it->retry || !it->pending) { return; }
+        it->pending = false;
+        const qint64 revision = result["revision"].toInteger();
+        if (code.isEmpty() && revision > 0 && result["resource"] == address) {
+            m_owner.applyResource(address, quint64(revision), result["value"].toObject());
+        } else {
+            it->refused = true;
+            it->error = "request.conflict";
+        }
+        return;
+    }
+    if (method == "display.remote.ack") {
+        const auto ordinal = displayId(result["ordinal"]);
+        if (!code.isEmpty() || !ordinal || ordinal != displayId(params["ordinal"])
+            || ordinal > m_received || ordinal < m_consumed) {
+            m_owner.fail("Display acknowledgement refused");
+            return;
+        }
+        m_consumed = ordinal;
+        m_uncreditedBytes = result["outstandingBytes"].toInt();
         return;
     }
     if (method != "display.remote.open" || params["subscription"] != m_subscription) {
@@ -167,8 +191,13 @@ void RemoteDisplayReceiver::response(const QString& method, const QJsonObject& p
     v.pending = false;
     if (!code.isEmpty()) {
         if (code == "request.conflict" && !v.retry) {
+            // The change may still be coalesced. Refresh once independently
+            // of an unrelated control's revision retry.
             v.retry = true;
             v.renew = true;
+            v.pending = true;
+            request("resource.get", {{"resource", QJsonObject{{"type", "panadapter"},
+                {"radioSession", "radio-1"}, {"id", it.key()}}}});
         } else {
             v.refused = true;
             v.error = code;
@@ -186,7 +215,15 @@ void RemoteDisplayReceiver::response(const QString& method, const QJsonObject& p
     v.options = *RemoteView::parse(result["view"].toObject());
     v.error.clear();
     v.refused = v.retry = false;
+    v.renew = false;
     v.planes = {};
+    v.boundAt = m_clock.elapsed();
+    const QJsonObject cadence = result["cadence"].toObject();
+    const int fps = std::clamp(cadence["radioReportedFps"].toInt(), 0, 1000);
+    const int rowMs = std::clamp(cadence["waterfallRate"].toInt(), 0, 60000);
+    v.planes[0].staleAfter = std::max({1000, 3000 / std::max(1, v.options.spectrumHz),
+                                      fps ? 3000 / fps : 0});
+    v.planes[1].staleAfter = std::max({1000, 3000 / std::max(1, v.options.waterfallHz), 3 * rowMs});
     v.minimumRevision = displayId(params["revision"]);
     v.epoch = displayId(result["epoch"]);
     v.sequence = 0;
@@ -195,6 +232,7 @@ void RemoteDisplayReceiver::response(const QString& method, const QJsonObject& p
 
 void RemoteDisplayReceiver::event(const QJsonObject& message)
 {
+    if (!m_enabled || message["v"] != 1 || message["sessionId"] != m_owner.m_sessionId) { return; }
     const quint64 id = displayId(message["binding"]);
     for (View& v : m_views) {
         if (!id || v.alias != id) { continue; }
@@ -205,7 +243,9 @@ void RemoteDisplayReceiver::event(const QJsonObject& message)
             v.renew = true;
             v.refused = false;
         } else {
-            v.planes[message["plane"] == "waterfall"].state = name;
+            auto& plane = v.planes[message["plane"] == "waterfall"];
+            plane.state = name;
+            if (name == "throttled") { ++plane.throttles; }
         }
         return;
     }
@@ -249,11 +289,14 @@ void RemoteDisplayReceiver::receive(const QByteArray& payload)
     checkPause();
     const auto& f = *decoded;
     ++m_received;
+    ++m_discarded;
     m_bytes += payload.size();
     for (auto it = m_views.begin(); it != m_views.end(); ++it) {
         View& v = it.value();
         if (v.alias != f.binding) { continue; }
-        if (v.pending || v.renew || !(f.flags & RemoteDisplayFrame::Geometry)
+        const auto* pan = m_owner.cached("panadapter", it.key());
+        if (!pan || !pan->value["owned"].toBool() || !m_owner.m_snapshotReady
+            || m_owner.m_subscribePending || v.renew || !(f.flags & RemoteDisplayFrame::Geometry)
             || f.epoch < v.epoch || f.revision < v.minimumRevision
             || f.center != v.center || qint64(f.span) != v.span) {
             return;
@@ -268,20 +311,40 @@ void RemoteDisplayReceiver::receive(const QByteArray& payload)
             m_owner.fail("Inconsistent remote display data");
             return;
         }
-        if (v.epoch != f.epoch || (!f.waterfall && v.scale != f.data.decodeScale.generation)) {
+        if (v.epoch != f.epoch) {
             v.invalidate();
+        } else if (!f.waterfall && p.lease && v.scale != f.data.decodeScale.generation) {
+            p.lease->active = false;
+            p.lease.reset();
         }
         v.epoch = f.epoch;
-        if (!p.lease) { p.lease = std::make_shared<ReceiveDataEpoch>(); }
+        if (!p.lease) {
+            p.lease = std::make_shared<ReceiveDataEpoch>();
+            p.presented = std::make_shared<quint64>(0);
+        }
         p.gaps += p.source ? f.source - p.source - 1 : 0;
         p.source = f.source;
-        p.last = m_clock.elapsed();
+        --m_discarded;
+        const qint64 now = m_clock.elapsed();
+        if (p.last < 0) {
+            p.first = now - v.boundAt;
+        } else {
+            p.longest = std::max(p.longest, now - p.last);
+        }
+        p.last = now;
         p.input = f.original;
         p.output = size;
         p.state = "active";
         ++p.count;
+        static const bool trace = qEnvironmentVariableIntValue("AETHERSDR_REMOTE_DISPLAY_TRACE") == 1;
+        if (trace) {
+            qCInfo(lcProtocol) << "display.receive" << f.binding << int(f.waterfall) << f.ordinal << f.source
+                               << f.original << size << qChecksum(QByteArrayView(
+                                   reinterpret_cast<const char*>(f.data.binsDbm.constData()), size * 4))
+                               << payload.size() << p.gaps << m_consumed;
+        }
         const ReceivePanMapping mapping{it.key(), f.center, qint64(f.span), int(f.height),
-            bool(f.flags & RemoteDisplayFrame::Coherent), bool(f.flags & RemoteDisplayFrame::Black), f.ordinal};
+            bool(f.flags & RemoteDisplayFrame::Coherent), bool(f.flags & RemoteDisplayFrame::Black), f.ordinal, p.presented};
         if (f.waterfall) {
             emit m_owner.receiveWaterfallReady({0, f.data.binsDbm, f.low, f.high, f.timecode, f.black,
                 PerfTelemetry::nowNs(), ReceiveReceipt::now(), p.lease, mapping});
@@ -308,12 +371,15 @@ QJsonObject RemoteDisplayReceiver::summary() const
             streams.append(QJsonObject{{"pan", it.key()}, {"plane", i ? "waterfall" : "spectrum"},
                 {"binding", QString::number(v.alias)}, {"rate", hz}, {"native", int(p.input)},
                 {"output", int(p.output)}, {"count", qint64(p.count)}, {"ageMs", age},
-                {"gaps", qint64(p.gaps)}, {"error", v.error},
-                {"state", age > std::max(1000, 3000 / hz) ? QStringLiteral("stale") : p.state}});
+                {"gaps", qint64(p.gaps)}, {"source", QString::number(p.source)}, {"error", v.error},
+                {"firstMs", p.first}, {"longestMs", p.longest}, {"throttles", qint64(p.throttles)},
+                {"state", age > p.staleAfter && p.state == "active" ? QStringLiteral("stale") : p.state}});
         }
     }
     return {{"supported", m_enabled}, {"format", "f32le"}, {"bytes", m_bytes},
-            {"messages", qint64(m_received)}, {"streams", streams}};
+            {"messages", qint64(m_received)}, {"discarded", qint64(m_discarded)},
+            {"credited", QString::number(m_consumed)}, {"outstandingAtAck", m_uncreditedBytes},
+            {"pending", m_outstanding}, {"streams", streams}};
 }
 
 } // namespace AetherSDR::aetherd

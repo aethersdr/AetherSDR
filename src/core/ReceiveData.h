@@ -45,6 +45,7 @@ struct ReceivePanMapping {
     bool coherent = false;
     bool hasBlack = false;
     quint64 ordinal = 0;
+    std::shared_ptr<quint64> presented{};
 };
 
 struct ReceiveSpectrumFrame {

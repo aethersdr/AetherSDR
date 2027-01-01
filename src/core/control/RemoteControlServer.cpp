@@ -5,6 +5,7 @@
 #include <QFile>
 #include <QJsonDocument>
 #include <QNetworkInterface>
+#include <QPointer>
 #include <QScopeGuard>
 #include <QSslCertificate>
 #include <QSslKey>
@@ -280,10 +281,19 @@ void RemoteControlServer::acceptConnections()
         Client* client = owned.get();
         ++m_engine.networkSessions;
         if (m_displayProvider) {
-            client->display = std::make_unique<RemoteDisplaySession>(*client->session, *socket,
-                m_displayProvider, [this, socket](const QJsonObject& event) {
-                    return send(socket, event);
-                });
+            RemoteDisplaySession::Transport output;
+            const QPointer<QWebSocket> peer(socket);
+            output.backlog = [peer] { return peer && peer->isValid() ? peer->bytesToWrite() : qint64(-1); };
+            output.write = [peer](const QByteArray& payload) {
+                if (!peer || peer->sendBinaryMessage(payload) != payload.size()) {
+                    if (peer) { peer->abort(); }
+                    return false;
+                }
+                return true;
+            };
+            output.notify = [this, peer](const QJsonObject& event) { return peer && send(peer, event); };
+            client->display = std::make_unique<RemoteDisplaySession>(
+                *client->session, m_displayProvider, std::move(output));
         }
         if (m_mode == Mode::Secure) {
             client->session->allowPairing();   // the code's check digits pin this certificate
