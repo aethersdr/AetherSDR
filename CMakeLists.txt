@@ -3427,6 +3427,7 @@ if(Qt6WebSockets_FOUND)
         src/core/control/RemoteDisplaySession.cpp
         src/core/control/RemoteDisplaySource.cpp
         src/core/control/RemoteControlServer.cpp  # aetherd network listener (aetherd-remote-clients.md)
+        src/core/backends/aetherd/RemoteDisplayReceiver.cpp
         src/core/backends/aetherd/RemoteEngineBackend.cpp  # family "aetherd" (aetherd-remote-backend.md)
         src/core/backends/aetherd/RemoteEnginePairing.cpp  # pairing.complete over wss://, code-pinned
     )

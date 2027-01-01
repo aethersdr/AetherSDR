@@ -50,6 +50,8 @@ public:
     void setLimits(Limits limits);
     [[nodiscard]] Limits limits() const { return m_limits; }
 
+    void enqueueDisplay(const QString& method, const QJsonObject& params);
+    void clearDisplay() { m_display.clear(); }
     void enqueuePlain(const QString& method, const QJsonObject& params);
     // Replaces any queued intent with the same resource and method.
     void submitIntent(const QString& resourceKey, const QString& method,
@@ -84,6 +86,8 @@ private:
     double m_tokens{50.0};
     qint64 m_lastRefillMs{0};
     QList<Frame> m_plain;
+    QList<Frame> m_display;
+    bool m_displayTurn = true;
     // key = resourceKey + '\n' + method
     std::map<QString, Pending> m_intents;
     QSet<QString> m_inFlight;   // resource keys

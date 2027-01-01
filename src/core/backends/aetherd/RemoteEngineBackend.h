@@ -5,6 +5,8 @@
 #include "core/backends/aetherd/RemoteEngineCredentials.h"
 #include "core/backends/aetherd/RemoteEngineScheduler.h"
 
+#include "core/control/RemoteDisplayCodec.h"
+
 #include <QElapsedTimer>
 #include <QHash>
 #include <QHostAddress>
@@ -17,6 +19,8 @@
 class QWebSocket;
 
 namespace AetherSDR::aetherd {
+
+class RemoteDisplayReceiver;
 
 // Family "aetherd": desktop AetherSDR as a receive-only client of a remote
 // aetherd (docs/aetherd-remote-backend.md §2). The "radio" is the engine; this
@@ -88,6 +92,9 @@ public:
     // The lowercase hex SHA-256 the pin compares.
     [[nodiscard]] static QString fingerprintOf(const QByteArray& certificateDer);
 
+    void configureDisplay(std::optional<control::RemoteView> view, const QString& pan = {}, int ackDelayMs = 0);
+    QJsonObject displaySummary() const;
+
     // For tests: recent methods sent on the wire after hello.
     [[nodiscard]] QStringList sentMethodsForTest() const { return m_sentMethods; }
     [[nodiscard]] RemoteEngineScheduler::Limits clientLimitsForTest() const { return m_scheduler.limits(); }
@@ -96,9 +103,12 @@ public:
     void receiveTextForTest(const QString& text) { onText(text); }
 
 private:
+    friend struct RemoteDisplayTestPeer;
+    friend class RemoteDisplayReceiver;
+    std::shared_ptr<RemoteDisplayReceiver> m_display;
     enum class Phase { Idle, Opening, Hello, Live };
     struct Pending {
-        enum class Kind { Hello, Subscribe, Get, Intent } kind{Kind::Intent};
+        enum class Kind { Hello, Subscribe, Get, Intent, Display } kind{Kind::Intent};
         QString resourceKey;
         QString method;
         QJsonObject params;
