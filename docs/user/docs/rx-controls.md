@@ -177,6 +177,9 @@ button again to request manual mode without changing
 the current threshold. AetherSDR does not save or reapply the radio's automatic
 or manual selection on reconnect.
 
+AetherRX has an AGC page too. It can find the right AGC-T for you, or level the
+audio on your computer instead: see [AGC in AetherRX](./aetherrx-agc.md).
+
 **AGC-T calibration:** right-click the AGC-T slider, or use
 **Tools → Calibrate AGC-T...**, to calibrate the threshold against the
 measured noise floor on the active slice. It does not transmit.
@@ -194,11 +197,15 @@ is silent, unless a recommendation is on show; that stays. When TCI is in use,
 only radio-side NR blocks a sweep; client-side NR (NR2/NR4/DFNR etc.) does not
 affect TCI audio. With AGC **Off** (TargetLevel strategy), the target-level solve
 always uses PC Audio regardless of mode.
+If Auto Sweep finds no knee, because the noise hardly changes with AGC-T, AGC-T
+goes back to where it was. Auto Sweep on PC Audio doesn't start while
+[AetherAGC](./aetherrx-agc.md) is on: choose **Radio AGC** first.
 Close the window with the corner ✕, Esc or Ctrl+W; closing it during
 an Auto Sweep stops the sweep and puts back the AGC-T it started from.
 Select manual AGC-T before calibrating. If radio Auto AGC-T or an external
-receiver takes over, or the radio disconnects, calibration discards its curve
-and recommendation without restoring its old threshold. Returning to manual
+receiver takes over, calibration discards its curve and recommendation without
+restoring its old threshold. When you disconnect during an Auto Sweep, AGC-T
+goes back to where it was; if the connection is lost, it can't. Returning to manual
 AGC-T does not resume the old sweep. After reconnecting, reopen
 **Tools → Calibrate AGC-T...** to record a fresh manual curve.
 

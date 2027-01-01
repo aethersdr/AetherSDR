@@ -152,6 +152,8 @@ public:
 
     // Compatibility stream for consumers still using the in-process audio path.
     PanadapterStream* panStream()   { return m_panStream; }
+    // As it arrives, not as asked for: neither Opus nor reduced bandwidth.
+    bool speakerAudioIsFloat32() const;
     // The radio-facing backend seam (aetherd RFC §5.5). Non-owning; used to wire
     // seam-native signals (e.g. a SimBackend's audioFrameReady) that don't flow
     // through PanadapterStream. Null before the first connect.

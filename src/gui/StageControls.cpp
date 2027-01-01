@@ -88,6 +88,7 @@ void styleToggle(QWidget* button)
         "QPushButton:checked { background: {{color.canon.keyOn|color.canon.control}}; "
         "color: {{color.canon.keyOnInk|color.canon.cyan}}; "
         "border: 1px solid {{color.canon.cyan}}; }"
+        "QPushButton:disabled { color: {{color.canon.muted}}; border-color: {{color.canon.line}}; }"
         "QPushButton:focus { border: 2px solid {{color.canon.ink}}; padding: 1px 6px; }"));
 }
 

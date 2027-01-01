@@ -5,6 +5,8 @@
 #include <QTimer>
 #include <QVector>
 
+#include <optional>
+
 namespace AetherSDR {
 
 class SliceModel;
@@ -30,6 +32,8 @@ public:
         float rmsDb;   // post-AGC audio RMS, in dB (20*log10(rms))
     };
 
+    static constexpr int kSweepStep = 4;  // of the auto sweep, coarse
+
     explicit AgcTCalibrator(QObject* parent = nullptr);
 
     void setSlice(SliceModel* slice);
@@ -54,6 +58,8 @@ public:
     int              recommendedValue() const { return m_recommended; }
     bool             hasRecommendation() const { return m_recommended >= 0; }
     int              originalValue() const { return m_originalValue; }
+    // The value a running auto sweep applied last.
+    int              sweepValue() const { return m_sweepValue; }
 
 public slots:
     // Live inputs.
@@ -79,6 +85,9 @@ signals:
     // level arrived while a step settled (PC Audio off: nothing to measure).
     // Emitted after finished(false).
     void noAudio();
+    // The auto sweep ran to its end and restored the original value: the noise
+    // level hardly moved with AGC-T, so there is no knee. After finished(false).
+    void noKnee();
     // A manual AGC-T move settled with no audio level since the move, so no
     // point was recorded. Nothing stopped: the operator can move it again.
     void manualNoAudio();
@@ -105,9 +114,11 @@ private:
     bool   m_running{false};
     bool   m_auto{false};
     int    m_originalValue{-1};
+    std::optional<bool> m_sweptOffLevel;  // while a sweep runs
     int    m_recommended{-1};
 
     QVector<Point> m_curve;
+    bool   m_curveSwept{false};  // by a sweep, even if points were added by hand
 
     // Audio RMS smoothing (fed from the audio thread via a queued signal).
     float  m_rmsEma{0.0f};
@@ -132,7 +143,9 @@ private:
     QTimer m_stepTimer;
     int    m_sweepValue{100};
     bool   m_sweepUp{false};             // AGC off: 0 -> target; AGC on: 100 -> 0
-    static constexpr int kSweepStep = 4; // coarse step
+    // What a sweep's curve needs to have a knee.
+    static constexpr float kLeastRiseDb = 6.0f;
+    static constexpr float kLeastBendDb = 1.0f;
     int    m_settleMs{280};
 
     // Manual record (settle after the user moves the slider).

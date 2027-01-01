@@ -205,6 +205,8 @@
 #include "core/UlanziDialBackend.h"
 #include "UlanziDialMapperDialog.h"
 #include "AetherRxDialog.h"
+#include "StripAgcPanel.h"
+#include "core/AetherAgcController.h"
 #include "core/TxKeyingMarker.h"
 #include "ModeFilterPresets.h"
 #include "StripEqPanel.h"
@@ -1232,6 +1234,8 @@ MainWindow::MainWindow(QWidget* parent)
     m_audio->setRxBufferCapMs(
         AppSettings::instance().value("AudioBufferMs", "100").toInt());
     m_audio->moveToThread(m_audioThread);
+    m_aetherAgc = new AetherAgcController(m_audio, &m_radioModel, this);
+    m_aetherAgc->setSliceSource([this] { return activeSlice(); });
     AetherSDR::startStreamThread(m_audioThread);   // High QoS; see AppActivity.h
     const auto updateAetherDspPolicy = [this](bool) {
         updateAetherDspModePolicy();
@@ -2760,6 +2764,9 @@ MainWindow::~MainWindow()
         delete m_agcCalibrationDialog.data();
         m_agcCalibrationDialog = nullptr;
     }
+    if (m_aetherAgc) {
+        m_aetherAgc->shutDown();
+    }
 
 #ifdef HAVE_WEBSOCKETS
     // Stop TCI producers while both the model and audio consumer are alive.
@@ -3311,6 +3318,17 @@ AetherRxDialog* MainWindow::ensureAetherRxDialog()
     m_rxDialog->activateWindow();
     if (wasFresh) {
         if (auto* w = m_rxDialog->widget()) wireAetherDspWidget(w);
+        m_rxDialog->agcPanel()->setRadio(&m_radioModel);
+        m_rxDialog->agcPanel()->setController(m_aetherAgc);
+        // A band change can replace the active slice by one of the same number.
+        // Queued: the active slice settles after the signal.
+        const auto giveSlice = [this] {
+            if (m_rxDialog) m_rxDialog->agcPanel()->setSlice(activeSlice());
+        };
+        connect(&m_radioModel, &RadioModel::sliceAdded, m_rxDialog, giveSlice,
+                Qt::QueuedConnection);
+        connect(&m_radioModel, &RadioModel::sliceRemoved, m_rxDialog, giveSlice,
+                Qt::QueuedConnection);
         // The EQ page's width buttons: turn a labelled width into the passband
         // that width means in this mode, through the same rule the VFO's filter
         // grid uses, and send it to the slice.
@@ -5934,7 +5952,7 @@ void MainWindow::buildUI()
         entry.filterHigh = slice->filterHigh();
         entry.rxAntenna = slice->rxAntenna();
         entry.txAntenna = slice->txAntenna();
-        entry.agcMode = slice->agcMode();
+        entry.agcMode = slice->agcModeToKeep();
         entry.agcThreshold = slice->agcThreshold();
         entry.audioGain = static_cast<int>(slice->audioGain());
         entry.nbOn = slice->nbOn();
@@ -6097,7 +6115,7 @@ void MainWindow::buildUI()
         entry.filterHigh = slice->filterHigh();
         entry.rxAntenna = slice->rxAntenna();
         entry.txAntenna = slice->txAntenna();
-        entry.agcMode = slice->agcMode();
+        entry.agcMode = slice->agcModeToKeep();
         entry.agcThreshold = slice->agcThreshold();
         entry.audioGain = static_cast<int>(slice->audioGain());
         entry.nbOn = slice->nbOn();
@@ -8785,6 +8803,7 @@ void MainWindow::pushRxFilterCutoffsToEq()
     // AetherRX's own EQ page draws the same edges, and carries the width row
     // beneath its toolbar -- so it gets the ladder for the mode as well.
     if (m_rxDialog && m_rxDialog->eqPanel()) {
+        m_rxDialog->agcPanel()->setSlice(activeSlice());
         StripEqPanel* eq = m_rxDialog->eqPanel();
         m_rxDialog->setFilterEdges(audioLow, audioHigh);
         if (auto* s = activeSlice()) {

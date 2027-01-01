@@ -1005,6 +1005,15 @@ struct RadioCapabilities {
         double dbPerStep = 1.0;
     };
     std::optional<AgcGainScale> agcGainScale;
+    // AetherAGC may take the place of this radio's AGC (#5704): the radio levels
+    // the audio itself and sends it here. Absent where the AGC runs on this
+    // computer already.
+    struct ClientAgc {
+        // What the slice volume (0..100) does to the audio before it arrives:
+        // gain = (volume / 100) ^ exponent. 1 is in proportion.
+        double sliceVolumeExponent = 1.0;
+    };
+    std::optional<ClientAgc> clientAgc;
     // Modes the implemented selector can honor. A native OFF time-constant
     // editor is a different contract from selecting a fast/medium/slow bank.
     QStringList agcModes{QStringLiteral("off"), QStringLiteral("slow"),

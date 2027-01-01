@@ -297,6 +297,10 @@ AgcCalibrationDialog::AgcCalibrationDialog(RadioModel* radio,
             setSlice(s);
         }
     });
+    // While the radio can still be told: puts the value back.
+    connect(m_radio, &RadioModel::aboutToDisconnect, this, [this] {
+        if (m_engine.isRunning()) { m_engine.stop(); }
+    });
     connect(m_radio, &RadioModel::sliceAdded,
             this, [this](SliceModel*) { refreshSliceCombo(); });
     connect(m_radio, &RadioModel::sliceRemoved,
@@ -388,6 +392,10 @@ AgcCalibrationDialog::AgcCalibrationDialog(RadioModel* radio,
         } else {
             m_recLabel->setText(tr("Stopped: no audio on this computer. Is PC Audio on?"));
         }
+    });
+    connect(&m_engine, &AgcTCalibrator::noKnee, this, [this] {
+        m_recShowsRecommendation = false;
+        m_recLabel->setText(tr("No knee found, AGC-T unchanged. Is the slice muted?"));
     });
     connect(&m_engine, &AgcTCalibrator::manualNoAudio, this, [this] {
         // A manual move recorded nothing. Nothing stopped, and the point it
@@ -502,6 +510,7 @@ void AgcCalibrationDialog::connectSlice(SliceModel* slice)
             this, &AgcCalibrationDialog::updateModeUi);
     connect(slice, &SliceModel::externalReceiveReplacementChanged,
             this, &AgcCalibrationDialog::updateModeUi);
+    connect(slice, &SliceModel::agcModeChanged, this, &AgcCalibrationDialog::stopIfAgcChanged);
     connect(slice, &SliceModel::agcModeChanged, this, &AgcCalibrationDialog::updateModeUi);
     connect(slice, &SliceModel::externalReceiveAgcModeChanged,
             this, &AgcCalibrationDialog::updateModeUi);
@@ -754,8 +763,24 @@ void AgcCalibrationDialog::refreshFromSlice()
     m_curve->setCurrentValue(liveValue());
 }
 
+void AgcCalibrationDialog::stopIfAgcChanged()
+{
+    if (!m_engine.isRunning() || !m_slice) {
+        return;
+    }
+    // A sweep holds for one AGC: not with the radio's switched on or off under
+    // it, and not once AetherAGC levels the audio it measures.
+    const bool sweepsOffLevel = m_engine.strategy() == AgcTCalibrator::Strategy::TargetLevel;
+    if (sweepsOffLevel != (m_slice->agcMode() == QStringLiteral("off"))
+        || (m_audio && !m_sweepTciActive && m_audio->aetherAgcEnabled())) {
+        m_engine.stop();  // puts the original value back
+        m_recLabel->setText(tr("Calibration stopped: the AGC was changed."));
+    }
+}
+
 void AgcCalibrationDialog::pollNoiseFloor()
 {
+    stopIfAgcChanged();
     if (!m_slice || !m_noiseFloorFn) {
         return;
     }
@@ -780,6 +805,16 @@ void AgcCalibrationDialog::onStartStop()
     // startAutoSweep(), fixes the source for the entire sweep. DAX (TCI) is
     // pre-AF-gain and PC Audio is post-volume — they must not mix in one sweep.
     rewireAudioSource();
+
+    // AetherAGC levels the audio this measures, and has the radio's AGC off.
+    if (m_audio && !m_tciActive && m_audio->aetherAgcEnabled()) {
+        ScopedChildWidget<QMessageBox> boxOwner(
+            QMessageBox::Warning, tr("AetherAGC is on"),
+            tr("Choose Radio AGC on AetherRX's AGC page, then try Auto Sweep again."),
+            QMessageBox::Ok, this);
+        boxOwner.get()->exec();
+        return;
+    }
 
     // Refuse to start while any NR stage is suppressing the calibration tap.
     // The user can disable NR and try again. Mirrors the quiet-spot guard

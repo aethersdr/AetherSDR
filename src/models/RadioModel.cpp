@@ -6770,6 +6770,11 @@ void RadioModel::updateOperatorTransmit()
     emit operatorTransmitChanged(op);
 }
 
+bool RadioModel::speakerAudioIsFloat32() const
+{
+    return !m_panStream || m_panStream->speakerAudioIsFloat32();
+}
+
 QString RadioModel::audioCompressionParam() const
 {
     auto& settings = AppSettings::instance();

@@ -26,8 +26,9 @@ class StripPuduPanel;
 class StripRxOutputPanel;
 class StripTubePanel;
 class StripWaveformPanel;
+class StripAgcPanel;
 // AetherRX — the receive chain in one window, and the only RX surface. One tab
-// per client-side RX stage down the left in signal order (NR, gate, EQ,
+// per RX stage down the left in signal order (AGC, NR, gate, EQ,
 // compressor, tube, exciter, output meter), using the ModemChrome strip stood
 // on end. The AetherNR tab holds AetherDspWidget whole, with its own method
 // strip. Each stage tab has a bypass checkbox (the same flag as the RX chain
@@ -39,9 +40,9 @@ class AetherRxDialog : public CanonWindow {
     Q_OBJECT
 
 public:
-    // The tabs, in the order they appear and in the order the signal meets
-    // them. Used as a stack index, so entries are appended, never inserted.
-    enum Stage { Nr = 0, Gate, Eq, Comp, Tube, Voice, Output, StageCount };
+    // The tabs. Used as a stack index, so entries are appended, never
+    // inserted: AGC, the last, is the first the signal meets, and on top.
+    enum Stage { Nr = 0, Gate, Eq, Comp, Tube, Voice, Output, Agc, StageCount };
 
     explicit AetherRxDialog(AudioEngine* audio, QWidget* parent = nullptr);
     ~AetherRxDialog() override;
@@ -82,6 +83,9 @@ public:
     // width ladder into -- the same push it already makes to the docked applet
     // and the floating editor.
     StripEqPanel* eqPanel() const { return m_eq; }
+
+    // The AGC page, for MainWindow to give the radio and the active slice.
+    StripAgcPanel* agcPanel() const { return m_agc; }
 
 signals:
     // REC / PLAY clicked, with the state the button now shows. Same shape as
@@ -166,6 +170,7 @@ private:
     QStackedWidget*     m_stack{nullptr};
     QTimer*             m_checkTimer{nullptr};
 
+    StripAgcPanel*      m_agc{nullptr};
     StripGatePanel*     m_gate{nullptr};
     StripEqPanel*       m_eq{nullptr};
     StripCompPanel*     m_comp{nullptr};

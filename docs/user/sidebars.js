@@ -63,6 +63,7 @@ const sidebars = {
         "tx-controls",
         "meters",
         "aetherial-audio",
+        "aetherrx-agc",
         "tx-linearity-check",
         "multi-slice-operation",
         "split-operation",

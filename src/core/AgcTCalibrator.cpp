@@ -62,7 +62,9 @@ AgcTCalibrator::Strategy AgcTCalibrator::strategy() const
 
 bool AgcTCalibrator::useOffLevel() const
 {
-    return m_slice && m_slice->agcMode() == QStringLiteral("off");
+    // A sweep stays on the property it started on: a mode change under it must
+    // not send the threshold's original value to the off level.
+    return m_sweptOffLevel.value_or(m_slice && m_slice->agcMode() == QStringLiteral("off"));
 }
 
 int AgcTCalibrator::currentValue() const
@@ -87,10 +89,12 @@ void AgcTCalibrator::cancelWithoutRestore()
     m_manualTimer.stop();
     m_running = false;
     m_auto = false;
+    m_sweptOffLevel.reset();
     m_originalValue = -1;
     m_recommended = -1;
     m_pendingManualValue = -1;
     m_curve.clear();
+    m_curveSwept = false;
     if (hadCalibration) {
         emit finished(false);
     }
@@ -197,13 +201,16 @@ void AgcTCalibrator::onManualSettle()
     if (!canWrite() || m_auto || m_pendingManualValue < 0) {
         return;
     }
+    // Ours, not a move by the operator: the sweep's result stands.
+    if (m_pendingIsOwnEcho) {
+        m_pendingManualValue = -1;
+        return;
+    }
     // No audio level since the slider settled: recording would use a stale RMS
     // (silent TCI source or PC Audio off). Skip the point and signal the dialog.
     if (m_levelCount == m_levelCountAtManual) {
         m_pendingManualValue = -1;
-        if (!m_pendingIsOwnEcho) {
-            emit manualNoAudio();
-        }
+        emit manualNoAudio();
         return;
     }
     recordPoint(m_pendingManualValue);
@@ -231,8 +238,10 @@ void AgcTCalibrator::startAutoSweep()
     m_originalValue = currentValue();
     m_recommended = -1;
     m_curve.clear();
+    m_curveSwept = false;
     m_running = true;
     m_auto = true;
+    m_sweptOffLevel = useOffLevel();
     // AGC off: the off level is a fixed gain, and the top of the range can clip
     // band noise on its own (ANAN's is 120 dB), so sweep up from 0 and stop at
     // the target. AGC on: the AGC holds the level, so sweep the whole range down.
@@ -285,6 +294,7 @@ void AgcTCalibrator::onSweepStep()
         m_manualTimer.stop();
         m_pendingManualValue = -1;
         m_curve.clear();
+        m_curveSwept = false;
         // After finished(false), which stop() has already emitted.
         emit noAudio();
         return;
@@ -318,13 +328,21 @@ void AgcTCalibrator::finishSweep()
     m_stepTimer.stop();
     m_running = false;
     m_auto = false;
+    m_curveSwept = true;
     recompute();
     // Apply the recommendation so the operator immediately hears the result.
     // They still confirm with Apply (keep) or Stop (restore original).
-    if (m_recommended >= 0) {
-        applyValue(m_recommended);
+    // Without one, the sweep must not leave its last step behind.
+    const bool found = m_recommended >= 0;
+    applyValue(found ? m_recommended : m_originalValue);
+    m_sweptOffLevel.reset();
+    if (!found) {
+        m_originalValue = -1;
     }
     emit finished(false); // not yet *confirmed*; UI decides keep vs restore
+    if (!found) {
+        emit noKnee();
+    }
 }
 
 // ---- recording + detection ------------------------------------------------
@@ -386,25 +404,33 @@ void AgcTCalibrator::recompute()
     // chord joining the first and last points. On a curve of audio-RMS vs
     // threshold, the noise stays high/flat at high thresholds then bends down as
     // the threshold drops below the noise level — the bend is the knee.
+    //
+    // A sweep's result is applied unasked, so there the knee must be plain: the
+    // curve rises, and the bend lies clearly above the chord. The one below it,
+    // where the audio falls silent, is not a knee. That also holds with a point
+    // added by hand. Of a curve set by hand alone the operator is the judge.
     const Point& first = pts.first();
     const Point& last = pts.last();
     const float dx = static_cast<float>(last.value - first.value);
     const float dy = last.rmsDb - first.rmsDb;
     const float len = std::sqrt(dx * dx + dy * dy);
-    if (len < 1e-6f) {
+    if (len < 1e-6f || (m_curveSwept && dy < kLeastRiseDb)) {
         return;
     }
 
-    int kneeValue = first.value;
-    float maxDist = -1.0f;
+    int kneeValue = -1;
+    float maxDist = m_curveSwept ? kLeastBendDb : -1.0f;
     for (const Point& p : pts) {
-        // Perpendicular distance from point p to the chord.
-        const float num = std::abs(dy * (p.value - first.value) - dx * (p.rmsDb - first.rmsDb));
-        const float dist = num / len;
+        // Distance from point p to the chord, positive above it.
+        const float above = (dx * (p.rmsDb - first.rmsDb) - dy * (p.value - first.value)) / len;
+        const float dist = m_curveSwept ? above : std::abs(above);
         if (dist > maxDist) {
             maxDist = dist;
             kneeValue = p.value;
         }
+    }
+    if (kneeValue < 0) {
+        return;
     }
 
     m_recommended = std::clamp(kneeValue, 0, 100);
@@ -428,6 +454,7 @@ void AgcTCalibrator::stop()
         applyValue(m_originalValue); // restore what we found
         m_originalValue = -1;
     }
+    m_sweptOffLevel.reset();
     if (wasRunning) {
         emit finished(false);
     }
@@ -443,6 +470,7 @@ void AgcTCalibrator::applyRecommendation()
     m_manualTimer.stop();
     m_running = false;
     m_auto = false;
+    m_sweptOffLevel.reset();
     if (m_recommended >= 0) {
         applyValue(m_recommended);
     }
@@ -455,6 +483,7 @@ void AgcTCalibrator::clear()
         return;
     }
     m_curve.clear();
+    m_curveSwept = false;
     m_recommended = -1;
     m_pendingManualValue = -1;
     m_manualTimer.stop();

@@ -8,16 +8,26 @@
 #include "core/AudioEngine.h"
 #include "core/ClientEq.h"
 #include "core/ClientGate.h"
+#include "core/backends/IRadioBackend.h"
+#include "core/backends/SliceDelta.h"
 #include "core/dsp/NrTap.h"
+#include "core/AetherAgcController.h"
+#include "gui/AetherAgcView.h"
+#include "gui/AgcKneeView.h"
 #include "gui/ClientCompKnob.h"
 #include "gui/GateView.h"
 #include "gui/NrView.h"
 #include "gui/StageControls.h"
+#include "gui/StripAgcPanel.h"
 #include "gui/StripGatePanel.h"
+#include "models/MeterModel.h"
+#include "models/RadioModel.h"
+#include "models/SliceModel.h"
 
 #include <QAccessible>
 #include <QApplication>
 #include <QBuffer>
+#include <QLabel>
 #include <QDeadlineTimer>
 #include <QLineEdit>
 #include <QPushButton>
@@ -28,6 +38,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <functional>
 #include <memory>
 #include <numbers>
 #include <utility>
@@ -177,6 +188,92 @@ ClientCompKnob* knobNamed(const QWidget& page, const QString& name)
     return nullptr;
 }
 
+// A radio without a socket: it takes every AGC setting at once.
+class QuietRadio final : public IRadioBackend {
+public:
+    RadioCapabilities caps;
+    QuietRadio() { caps.hasAgcThreshold = true; caps.clientAgc = RadioCapabilities::ClientAgc{}; }
+    RadioCapabilities capabilities() const override { return caps; }
+    void connectRadio(const RadioConnectRequest&) override {}
+    void disconnectRadio() override {}
+    bool isConnected() const override { return true; }
+    void setSliceFrequency(int, double) override {}
+    void setSliceMode(int, const QString&) override {}
+    void setSliceFilter(int, int, int) override {}
+    void setSliceAgc(int, const QString&, int) override {}
+    void setPanCenter(const QString&, double, PanCenterIntent) override {}
+    void setKeying(bool, const TxCoordinator::Operation&, const TxCoordinator::Completion&) override {}
+    void invokeExtension(const QString&, const QString&, quint64, const QVariant&) override {}
+    void report(int id, bool mute)
+    {
+        SliceDelta delta;
+        delta.panId = QStringLiteral("receiver");
+        delta.frequency = 7.2;
+        delta.mode = QStringLiteral("LSB");
+        delta.agcMode = QStringLiteral("med");
+        delta.agcThreshold = 65;
+        delta.audioGain = 50.0;
+        delta.audioMute = mute;
+        delta.inUse = true;
+        emit sliceChanged(id, delta);
+    }
+};
+
+// Noise that bends at `knee`, silent below -72 dB.
+float noiseDb(double agcT, double knee)
+{
+    return static_cast<float>(
+        std::max(-72.0, -38.0 - 13.0 * std::log10(1.0 + std::pow(10.0, (knee - agcT) / 8.0))));
+}
+
+struct Agc {
+    AudioEngine audio;
+    RadioModel radio;
+    QuietRadio* backend{nullptr};
+    StripAgcPanel page{&audio};
+    std::function<float(int)> heardDb{[](int agcT) { return noiseDb(agcT, 54.0); }};
+    std::function<float()> sMeter{[] { return -110.0f; }};
+    QTimer sound;
+    Agc()
+    {
+        auto owned = std::make_unique<QuietRadio>();
+        backend = owned.get();
+        radio.setBackendForTest(std::move(owned), QStringLiteral("quiet"));
+        backend->report(0, false);
+        page.setRadio(&radio);
+        page.setSlice(radio.slice(0));
+        page.calibratorForTest().setSettleMs(12);
+        QObject::connect(&sound, &QTimer::timeout, &page, [this] {
+            if (!slice() || !heardDb) return;
+            const float rms = std::pow(10.0f, heardDb(slice()->agcThreshold()) / 20.0f);
+            for (int i = 0; i < 5; ++i) page.calibratorForTest().onAudioLevel(rms);
+            emit radio.meterModel().sLevelChanged(0, sMeter());
+        });
+        sound.start(1);
+        page.show();
+        if (!QTest::qWaitForWindowExposed(&page)) qFatal("no window");
+        page.refresh();
+    }
+    SliceModel* slice() { return radio.slice(0); }
+    QPushButton* find() { return page.findChild<QPushButton*>(QStringLiteral("aetherAgcFindKnee")); }
+    QString title() { return page.findChild<QLabel*>(QStringLiteral("aetherAgcStatus"))->text(); }
+    QString detail() { return page.findChild<QLabel*>(QStringLiteral("aetherAgcDetail"))->text(); }
+    AgcKneeView* view() { return page.findChild<AgcKneeView*>(); }
+    bool sweep()
+    {
+        find()->click();
+        return page.isSweeping() && QTest::qWaitFor([this] { return !page.isSweeping(); }, 5000);
+    }
+    // Clicks, and waits until the sweep has moved AGC-T well away.
+    bool underWay()
+    {
+        find()->click();
+        return QTest::qWaitFor([this] { return slice()->agcThreshold() <= 80
+                                            && page.calibratorForTest().curve().size() > 3; }, 5000)
+            && page.isSweeping();
+    }
+};
+
 }  // namespace
 
 class RxShowcaseUiTest : public QObject {
@@ -197,6 +294,20 @@ private slots:
     void theGateSaysWhatItDoes();
     void theThresholdCanBeDragged();
     void theGatesControlsAreTheSame();
+    void findKneeSetsAgcT_data();
+    void findKneeSetsAgcT();
+    void theKneeStays();
+    void withoutAKneeAgcTGoesBack_data();
+    void withoutAKneeAgcTGoesBack();
+    void anInterruptedSweepPutsAgcTBack_data();
+    void anInterruptedSweepPutsAgcTBack();
+    void aMovedAgcTStands();
+    void findKneeSaysWhyNot_data();
+    void findKneeSaysWhyNot();
+    void theSpeedsAreTheRadios();
+    void aetherAgcTakesThePage();
+    void aetherAgcSaysWhyNot();
+    void aetherAgcsPictureIsWhatItDid();
 };
 
 void RxShowcaseUiTest::beforeAndAfterAreTheSameMoment_data()
@@ -505,6 +616,272 @@ void RxShowcaseUiTest::theGatesControlsAreTheSame()
     QCOMPARE(settingsOf(*now.clientGateRx()), settingsOf(*before.clientGateRx()));
     ClientGate untouched;
     QVERIFY(settingsOf(*now.clientGateRx()) != settingsOf(untouched));
+}
+
+// ── The radio's AGC ─────────────────────────────────────────────────────
+
+void RxShowcaseUiTest::findKneeSetsAgcT_data()
+{
+    QTest::addColumn<double>("bend");
+    QTest::newRow("low") << 35.0;
+    QTest::newRow("middle") << 54.0;
+    // Far more of this curve is silent than flat: the lower bend is the
+    // sharper one, and it is not the knee.
+    QTest::newRow("high") << 82.0;
+}
+
+void RxShowcaseUiTest::findKneeSetsAgcT()
+{
+    QFETCH(double, bend);
+    Agc agc;
+    agc.heardDb = [bend](int agcT) { return noiseDb(agcT, bend); };
+    QVERIFY(agc.sweep());
+    const int knee = agc.slice()->agcThreshold();
+    QVERIFY2(std::abs(knee - bend) <= 8.0, qPrintable(QString::number(knee)));
+    QCOMPARE(agc.view()->knee(), knee);
+    QCOMPARE(agc.view()->curve().size(), 26);
+    QVERIFY(agc.title().contains(QString::number(knee)));
+    QVERIFY(agc.detail().contains(QStringLiteral("It was 65")));
+}
+
+void RxShowcaseUiTest::theKneeStays()
+{
+    Agc agc;
+    QVERIFY(agc.sweep());
+    const int knee = agc.slice()->agcThreshold();
+    QVERIFY(knee != 65);
+    agc.page.stopSweep(QStringLiteral("late"));
+    agc.page.hide();
+    agc.page.show();
+    agc.page.setSlice(nullptr);
+    QCOMPARE(agc.radio.slice(0)->agcThreshold(), knee);
+    agc.page.setSlice(agc.slice());
+    QCOMPARE(agc.view()->knee(), -1);  // of another slice, for all it knows
+    // A knob moved after the sweep is the operator's.
+    agc.slice()->setAgcThreshold(40);
+    QTest::qWait(400);
+    QCOMPARE(agc.slice()->agcThreshold(), 40);
+}
+
+void RxShowcaseUiTest::withoutAKneeAgcTGoesBack_data()
+{
+    QTest::addColumn<int>("what");
+    QTest::addColumn<QString>("title");
+    QTest::newRow("nothing changes") << 0 << QStringLiteral("No knee found");
+    QTest::newRow("a straight line") << 1 << QStringLiteral("No knee found");
+    QTest::newRow("no audio") << 2 << QStringLiteral("No audio to measure");
+    QTest::newRow("a voice") << 3 << QStringLiteral("A signal came up");
+}
+
+void RxShowcaseUiTest::withoutAKneeAgcTGoesBack()
+{
+    QFETCH(int, what);
+    QFETCH(QString, title);
+    Agc agc;
+    int count = 0;
+    if (what == 0) agc.heardDb = [](int) { return -40.0f; };
+    if (what == 1) agc.heardDb = [](int agcT) { return -72.0f + 0.3f * agcT; };
+    if (what == 2) agc.heardDb = {};
+    if (what == 3) agc.sMeter = [&count] { return (++count / 7) % 2 ? -75.0f : -108.0f; };
+    QVERIFY(agc.sweep());
+    QCOMPARE(agc.slice()->agcThreshold(), 65);
+    QCOMPARE(agc.view()->knee(), -1);
+    QCOMPARE(agc.title(), title);
+    QVERIFY(agc.detail().contains(QStringLiteral("65")));
+}
+
+void RxShowcaseUiTest::anInterruptedSweepPutsAgcTBack_data()
+{
+    QTest::addColumn<int>("what");
+    QTest::newRow("Stop") << 0;
+    QTest::newRow("retuned") << 1;
+    QTest::newRow("another slice comes on") << 2;
+    QTest::newRow("squelch") << 3;
+    QTest::newRow("AGC off from elsewhere") << 4;
+    QTest::newRow("another slice is picked") << 5;
+}
+
+void RxShowcaseUiTest::anInterruptedSweepPutsAgcTBack()
+{
+    QFETCH(int, what);
+    Agc agc;
+    SliceModel* slice = agc.slice();
+    const int offLevel = slice->agcOffLevel();
+    QVERIFY(agc.underWay());
+    switch (what) {
+    case 0: agc.find()->click(); break;
+    case 1: slice->setFrequency(7.21); break;
+    case 2: agc.backend->report(1, false); break;
+    case 3: slice->setSquelch(true, 20); break;
+    case 4: slice->setAgcMode(QStringLiteral("off")); break;
+    case 5: agc.page.setSlice(nullptr); break;
+    }
+    QTRY_VERIFY_WITH_TIMEOUT(!agc.page.isSweeping(), 1000);
+    QCOMPARE(slice->agcThreshold(), 65);
+    QCOMPARE(slice->agcOffLevel(), offLevel);
+    QTest::qWait(60);
+    QCOMPARE(slice->agcThreshold(), 65);
+}
+
+void RxShowcaseUiTest::aMovedAgcTStands()
+{
+    Agc agc;
+    QVERIFY(agc.underWay());
+    agc.slice()->setAgcThreshold(33);  // a controller, or another window
+    QVERIFY(!agc.page.isSweeping());
+    QCOMPARE(agc.slice()->agcThreshold(), 33);
+
+    QVERIFY(agc.underWay());
+    ClientCompKnob* knob = knobNamed(agc.page, QStringLiteral("AGC-T"));
+    QVERIFY(knob);
+    QTest::keyClick(knob, Qt::Key_Up);
+    QVERIFY(!agc.page.isSweeping());
+    const int set = agc.slice()->agcThreshold();
+    QCOMPARE(qRound(knob->value()), set);
+    QTest::qWait(60);
+    QCOMPARE(agc.slice()->agcThreshold(), set);
+}
+
+void RxShowcaseUiTest::findKneeSaysWhyNot_data()
+{
+    QTest::addColumn<int>("what");
+    QTest::newRow("no slice") << 0;
+    QTest::newRow("AGC off") << 1;
+    QTest::newRow("muted") << 2;
+    QTest::newRow("another slice is heard") << 3;
+    QTest::newRow("noise reduction") << 4;
+    QTest::newRow("no AGC-T") << 5;
+}
+
+void RxShowcaseUiTest::findKneeSaysWhyNot()
+{
+    QFETCH(int, what);
+    Agc agc;
+    QVERIFY(agc.find()->isEnabled());
+    switch (what) {
+    case 0: agc.page.setSlice(nullptr); break;
+    case 1: agc.slice()->setAgcMode(QStringLiteral("off")); break;
+    case 2: agc.slice()->setAudioMute(true); break;
+    case 3: agc.backend->report(1, false); break;
+    case 4: agc.slice()->setNr(true); break;
+    case 5: agc.backend->caps.hasAgcThreshold = false; break;
+    }
+    QTRY_VERIFY_WITH_TIMEOUT(!agc.find()->isEnabled(), 1000);
+    const QString reason = agc.page.reasonNotToSweep();
+    QVERIFY(!reason.isEmpty());
+    QCOMPARE(agc.detail(), reason);
+    QCOMPARE(agc.find()->accessibleDescription(), reason);
+    if (what == 3) {
+        agc.backend->report(1, true);
+        QTRY_VERIFY_WITH_TIMEOUT(agc.find()->isEnabled(), 1000);
+    }
+}
+
+void RxShowcaseUiTest::theSpeedsAreTheRadios()
+{
+    Agc agc;
+    const auto button = [&](const char* mode) {
+        return agc.page.findChild<QPushButton*>(QStringLiteral("aetherAgcSpeed_")
+                                                + QLatin1String(mode));
+    };
+    QVERIFY(button("med")->isChecked());
+    button("fast")->click();
+    QCOMPARE(agc.slice()->agcMode(), QStringLiteral("fast"));
+    QVERIFY(button("fast")->isChecked() && !button("med")->isChecked());
+    agc.slice()->setAgcMode(QStringLiteral("slow"));
+    QVERIFY(button("slow")->isChecked());
+    agc.backend->caps.agcModes = {QStringLiteral("slow"), QStringLiteral("fast")};
+    QTRY_VERIFY(!button("off")->isEnabled());
+    QVERIFY(button("fast")->isEnabled());
+}
+
+// ── AetherAGC ───────────────────────────────────────────────────────────
+
+namespace {
+struct OwnAgc : Agc {
+    AetherAgcController controller{&audio, &radio};
+    OwnAgc()
+    {
+        controller.setSliceSource([this] { return slice(); });
+        page.setController(&controller);
+    }
+    ~OwnAgc() { page.setController(nullptr); }
+    template <typename T> T* named(const char* name)
+    { return page.findChild<T*>(QString::fromLatin1(name)); }
+};
+}  // namespace
+
+void RxShowcaseUiTest::aetherAgcTakesThePage()
+{
+    OwnAgc agc;
+    auto* aether = agc.named<QPushButton>("aetherAgcUseAether");
+    auto* radio = agc.named<QPushButton>("aetherAgcUseRadio");
+    auto* automatic = agc.named<QPushButton>("aetherAgcAuto");
+    auto* threshold = agc.named<ClientCompKnob>("aetherAgcOwnThreshold");
+    QVERIFY(radio->isChecked() && !aether->isChecked() && aether->isEnabled());
+    QVERIFY(agc.find()->isVisible() && !automatic->isVisible() && !threshold->isVisible());
+
+    aether->click();
+    QCOMPARE(agc.slice()->agcMode(), QStringLiteral("off"));
+    QVERIFY(aether->isChecked() && !radio->isChecked());
+    QVERIFY(!agc.find()->isVisible() && automatic->isVisible() && threshold->isVisible());
+    QVERIFY(!agc.named<QPushButton>("aetherAgcSpeed_off")->isVisible());
+    QVERIFY(agc.named<QWidget>("aetherAgcLevelPicture")->isVisible());
+
+    agc.named<QPushButton>("aetherAgcOwnSpeed_fast")->click();
+    QCOMPARE(agc.controller.speed(), QStringLiteral("fast"));
+    QCOMPARE(agc.slice()->agcMode(), QStringLiteral("off"));  // not the radio's
+
+    automatic->click();
+    QVERIFY(agc.controller.isAuto() && automatic->isChecked());
+    emit threshold->valueChanged(-75.0f);
+    QVERIFY(!agc.controller.isAuto() && !automatic->isChecked());
+    QCOMPARE(agc.controller.thresholdDb(), -75.0);
+
+    radio->click();
+    QCOMPARE(agc.slice()->agcMode(), QStringLiteral("med"));
+    QVERIFY(agc.find()->isVisible() && radio->isChecked());
+}
+
+void RxShowcaseUiTest::aetherAgcSaysWhyNot()
+{
+    OwnAgc agc;
+    auto* aether = agc.named<QPushButton>("aetherAgcUseAether");
+    agc.backend->report(1, false);  // a second slice is heard
+    agc.page.refresh();
+    QVERIFY(!aether->isEnabled());
+    QVERIFY(!aether->toolTip().isEmpty());
+    QCOMPARE(aether->accessibleDescription(), agc.controller.reasonAgainst());
+    agc.backend->report(1, true);
+    agc.page.refresh();
+    aether->click();
+    QVERIFY(agc.controller.isOn());
+    agc.backend->report(1, false);
+    agc.controller.look();
+    QVERIFY(!aether->isChecked());
+    QCOMPARE(agc.title(), QStringLiteral("AetherAGC went off"));
+    QVERIFY(agc.detail().contains(agc.controller.lastNote()));
+}
+
+void RxShowcaseUiTest::aetherAgcsPictureIsWhatItDid()
+{
+    OwnAgc agc;
+    AudioEngineRatesTestAccess::openOutput(agc.audio);
+    agc.controller.setThresholdDb(-60.0);
+    agc.named<QPushButton>("aetherAgcUseAether")->click();
+    auto* view = agc.page.findChild<AetherAgcView*>();
+    QByteArray quiet(kBlock * 2 * static_cast<int>(sizeof(float)), 0);
+    auto* x = reinterpret_cast<float*>(quiet.data());
+    for (int i = 0; i < kBlock * 2; ++i) x[i] = (i / 2) % 2 ? 1.0e-4f : -1.0e-4f;  // -80 dBFS
+    QVERIFY(QTest::qWaitFor([&] {
+        AudioEngineRatesTestAccess::receive(agc.audio, quiet);
+        AetherAgcLive live;
+        return agc.audio.readAetherAgc(live) && live.columns > 10 && view->gainDb() > 1.0f;
+    }, 5000));
+    AetherAgcLive live;
+    QVERIFY(agc.audio.readAetherAgc(live));
+    QVERIFY(std::abs(view->gainDb() - live.ring[(live.columns - 1) % AetherAgcLive::kKept].gainDb) < 1.0f);
+    QVERIFY(view->spokenState().contains(QString::number(qRound(view->gainDb()))));
 }
 
 int main(int argc, char** argv)

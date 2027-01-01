@@ -258,6 +258,7 @@ bool PanadapterStream::start(const FlexLanEndpoint& endpoint)
 
     m_isWanMode = false;
     m_hasReceivedPacket = false;
+    m_speakerFloat32.store(false, std::memory_order_relaxed);
 
     QHostAddress chosenAddress;
     QString chosenReason;
@@ -504,6 +505,7 @@ bool PanadapterStream::startWan(const QHostAddress& radioAddr, quint16 radioUdpP
     m_isWanMode = true;
     m_wanRegistered = false;
     m_hasReceivedPacket = false;
+    m_speakerFloat32.store(false, std::memory_order_relaxed);
 
     qCDebug(lcVita49) << "PanadapterStream: WAN — bound to UDP port" << m_localPort
              << "radio=" << radioAddr.toString() << ":" << radioUdpPort;
@@ -614,6 +616,7 @@ void PanadapterStream::stop()
     m_wanRegistered = false;
     m_wanClientHandle = 0;
     m_hasReceivedPacket = false;
+    m_speakerFloat32.store(false, std::memory_order_relaxed);
     m_routedPrimeElapsed.invalidate();
     m_dscpMarker.reset();
     if (m_socket) {
@@ -1404,6 +1407,7 @@ void PanadapterStream::deliverRxAudio(quint32 streamId, quint64 generation,
         const auto* raw = reinterpret_cast<const uchar*>(packet.constData());
         const quint16 pcc = static_cast<quint16>(qFromBigEndian<quint32>(raw + 12) & 0xFFFFu);
         const bool trailer = (qFromBigEndian<quint32>(raw) & 0x04000000u) != 0;
+        m_speakerFloat32.store(pcc == PCC_IF_NARROW, std::memory_order_relaxed);
         switch (pcc) {
         case PCC_IF_NARROW: decodeNarrowAudio(raw, packet.size(), trailer, streamId); break;
         case PCC_IF_NARROW_REDUCED: decodeReducedBwAudio(raw, packet.size(), trailer, streamId); break;

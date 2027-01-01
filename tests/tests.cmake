@@ -1976,6 +1976,23 @@ set_tests_properties(nr2_post2_test PROPERTIES TIMEOUT 120)
 # Real audio through WDSP's NNR: noise down, voice-shaped content through, the
 # controls moving the result the direction they claim, and the NnrControls.h
 # markers still describing the WDSP being linked.
+# WDSP's AGC block outside a channel (#5704, #4836).
+add_executable(wcp_agc_test tests/wcp_agc_test.cpp)
+target_link_libraries(wcp_agc_test PRIVATE aethercore Qt6::Core Qt6::Test)
+add_test(NAME wcp_agc_test COMMAND wcp_agc_test)
+
+# Auto AGC's threshold follows the noise between words (#5704).
+add_executable(auto_agc_noise_test tests/auto_agc_noise_test.cpp)
+target_link_libraries(auto_agc_noise_test PRIVATE aethercore Qt6::Core Qt6::Test)
+add_test(NAME auto_agc_noise_test COMMAND auto_agc_noise_test)
+
+# AetherAGC: its place around the noise reduction, and the hand-off with the
+# radio's AGC (#5704). No sockets, no audio device.
+add_executable(aether_agc_test tests/aether_agc_test.cpp)
+target_include_directories(aether_agc_test PRIVATE src tests)
+target_link_libraries(aether_agc_test PRIVATE aethercore Qt6::Core Qt6::Test)
+add_test(NAME aether_agc_test COMMAND aether_agc_test)
+
 add_executable(nnr_filter_test tests/nnr_filter_test.cpp)
 target_link_libraries(nnr_filter_test PRIVATE aethercore Qt6::Core)
 add_test(NAME nnr_filter_test COMMAND nnr_filter_test)
@@ -15020,11 +15037,14 @@ add_executable(rx_showcase_ui_test
     src/gui/ClientGateLevelView.cpp
     src/gui/ClientLevelMeter.cpp
     src/gui/EditorFramelessTitleBar.cpp
+    src/gui/AetherAgcView.cpp
+    src/gui/AgcKneeView.cpp
     src/gui/GateView.cpp
     src/gui/NrView.cpp
     src/gui/StageControls.cpp
     src/gui/StageLight.cpp
     src/gui/StageView.cpp
+    src/gui/StripAgcPanel.cpp
     src/gui/StripGatePanel.cpp
     src/gui/StripRxOutputPanel.cpp
     $<TARGET_OBJECTS:aether_test_resources>

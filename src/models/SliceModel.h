@@ -187,6 +187,11 @@ public:
     int     anflLevel()   const { return m_anflLevel; }
     int     mnLevel()     const { return m_mnLevel; }
     QString agcMode()      const { return m_agcMode; }
+    // The radio's speed while another AGC stands in for it and agcMode() is
+    // off for that: what belongs in a bookmark. Empty: none stands in.
+    QString agcModeInReserve() const { return m_agcModeInReserve; }
+    QString agcModeToKeep() const { return m_agcModeInReserve.isEmpty() ? m_agcMode : m_agcModeInReserve; }
+    void setAgcModeInReserve(const QString& mode) { m_agcModeInReserve = mode; }
     QString flexAgcMode()  const { return m_agcMode; }
     QString receiveAgcMode() const { return m_externalReceiveAudioReplacement
                                           ? m_externalReceiveAgcMode
@@ -379,6 +384,7 @@ public:
     {
         return m_externalReceiveAudioReplacement;
     }
+    bool decodedAudioReplacementActive() const { return m_decodedAudioReplacement; }
     void setDiversity(bool on);
     bool diversity() const { return m_diversity; }
     bool isDiversityChild() const { return m_diversityChild; }
@@ -437,7 +443,8 @@ public:
     void setMnLevel(int v);
     void setAgcMode(const QString& mode);
     // A stored AGC mode replayed by a bookmark recall; the backend decides
-    // whether it overrides the mode's own AGC default.
+    // whether it overrides the mode's own AGC default. With another AGC standing
+    // in, it only changes the reserve.
     void recallAgcMode(const QString& mode);
     void setAgcThreshold(int value);
     void setAgcOffLevel(int value);
@@ -866,6 +873,7 @@ private:
     // somewhere the operator can see and drag, not at an edge.
     int     m_mnLevel{50};
     QString m_agcMode{"med"};
+    QString m_agcModeInReserve;
     int     m_agcThreshold{65};
     int     m_agcOffLevel{10};
     bool m_perModeSquelchMemory{false};
