@@ -170,6 +170,8 @@ void GlassPopups::install(QApplication* app)
     app->installEventFilter(new GlassPopups(app));
 }
 
+// On the application, so it sees every event: a dialog built where it is used has
+// no other hook. All but the one Polish of each window leave at the first test.
 bool GlassPopups::eventFilter(QObject* watched, QEvent* event)
 {
     if (event->type() == QEvent::Polish && watched->isWidgetType()
@@ -202,8 +204,9 @@ void GlassPopups::dress(QDialog* dialog)
     auto* ownBar = dialog->findChild<FramelessWindowTitleBar*>(Qt::FindDirectChildrenOnly);
     FramelessWindowTitleBar* newBar = nullptr;
     // QProgressDialog places its children itself and leaves no room for a header.
-    if (!ownBar && !qobject_cast<QProgressDialog*>(dialog)
-        && AppSettings::instance().value("FramelessWindow", "True").toString() == "True") {
+    const bool frameless = !qobject_cast<QProgressDialog*>(dialog)
+        && AppSettings::instance().value("FramelessWindow", "True").toString() == "True";
+    if (!ownBar && frameless) {
         dialog->setWindowFlag(Qt::FramelessWindowHint);
         newBar = new FramelessWindowTitleBar(dialog->windowTitle(), dialog);
     }
@@ -213,9 +216,13 @@ void GlassPopups::dress(QDialog* dialog)
     new GlassGround(dialog, nullptr, ownBar ? ownBar : newBar);
     // show() makes the native window before it polishes the dialog, and a window
     // made opaque stays opaque: make it again, or its round corners are black.
-    if (dialog->testAttribute(Qt::WA_WState_Created)
-        && dialog->windowFlags().testFlag(Qt::FramelessWindowHint)) {
-        NativeWindow::remake(dialog);
+    // It isn't on screen yet, and setWindowFlags() replaces it the same way.
+    // (A dialog may be polished while it is being built, before it is frameless.)
+    if (frameless || dialog->windowFlags().testFlag(Qt::FramelessWindowHint)) {
+        dialog->setAttribute(Qt::WA_TranslucentBackground);
+        if (dialog->testAttribute(Qt::WA_WState_Created)) {
+            NativeWindow::remake(dialog);
+        }
     }
     new PopupDress(dialog, newBar);
 }

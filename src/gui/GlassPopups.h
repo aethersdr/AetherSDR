@@ -18,6 +18,9 @@ namespace AetherSDR {
 // default and Escape buttons, its modality and its screen-reader role are
 // whatever the caller set up. CanonWindow and PersistentDialog bring their own
 // glass and are left alone, as are the file, color and font choosers.
+//
+// A pop-up that is open when the theme loses its glass gets its own sheet back
+// and keeps its frameless header until it closes.
 class GlassPopups : public QObject {
     Q_OBJECT
 
