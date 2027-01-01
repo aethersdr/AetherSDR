@@ -275,7 +275,8 @@ model event loop. This split isolates Flex DAX audio and established TX chrono;
 it does not claim that every radio/control path survives a stalled GUI.
 
 **Cross-thread signals (auto-queued):**
-- Connection → Main: statusReceived, messageReceived, commandResponse, pingRttMeasured
+- Connection → Main: `lineReceived(line, epoch)` to `FlexStatusIngress`,
+  `commandResponse` to `FlexCommandSession`, `pingRttMeasured` to `FlexLanSession`
 - Main → Connection: writeCommand (via QMetaObject::invokeMethod), connectToRadio, disconnectFromRadio
 - Network → Main: spectrumReady, waterfallRowReady, meterDataReady, daxAudioReady
 - Network → Audio: audioDataReady
@@ -345,6 +346,9 @@ dirty delivery reduced its paint throughput in profiling. Window pacing can
 still be enabled explicitly through the bridge for comparisons. VFO meter
 updates skip unchanged integer bar widths on both backends, without changing
 the numeric readout or smoother's state. No repaint timer runs while idle.
+While any window is minimized or not exposed, its update request is held and
+delivered once when it is back: presenting to a hidden window can block the GUI
+thread on Linux (#7286). Radio, audio and waterfall data continue meanwhile.
 
 **Key QRhi lesson:** `fract()` must be in the fragment shader, not vertex
 shader. Per-vertex `fract()` when UV spans 0→1 produces identical values
