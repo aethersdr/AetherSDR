@@ -647,6 +647,12 @@
   "split": "",
   "confidence": "high"
  },
+ "core/MqttRotorHeading.h": {
+  "tag": "ui-support",
+  "note": "MQTT payload parsing for a station controller's beam heading; external integration plumbing, not radio state",
+  "split": "",
+  "confidence": "high"
+ },
  "core/MqttClient.h": {
   "tag": "ui-support",
   "note": "Generic libmosquitto MQTT pub/sub wrapper for external integrations; no radio state, needs a home not a protocol msg",

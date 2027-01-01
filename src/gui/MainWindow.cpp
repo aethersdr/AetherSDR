@@ -38,8 +38,9 @@
 #include "MqttSettingsDialog.h"
 #include "core/MqttAntennaAlias.h"
 #include "core/MqttRadioState.h"
-#include "core/MqttSettings.h"
 #endif
+#include "core/MqttRotorHeading.h"
+#include "core/MqttSettings.h"
 #include "ConnectionPanel.h"
 #include "Theme.h"
 #include "ClientDisconnectDialog.h"
@@ -1250,7 +1251,12 @@ MainWindow::MainWindow(QWidget* parent)
             }
         }
     });
-    m_diversity->setHeadingSource([this]() -> std::optional<double> {
+    m_mqttHeading = std::make_unique<MqttRotorHeading>();
+    m_diversity->setHeadingSource([this](const QString& band) -> std::optional<double> {
+        // Switched on by the operator, so it comes before a rotator found here.
+        if (isMqttTopicEnabled(QString(kRotorHeadingTopic))) {
+            if (const auto heading = m_mqttHeading->heading(band)) { return heading; }
+        }
         // With more than one it isn't known which of them turns these antennas.
         const GreenHeronApplet* applet = m_appletPanel ? m_appletPanel->greenHeronApplet() : nullptr;
         const GreenHeronModel* rotators = applet ? applet->model() : nullptr;

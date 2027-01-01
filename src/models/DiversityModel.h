@@ -42,7 +42,7 @@ public:
 
     // Where the beam points, if that is known. Asked when a setting is kept or
     // looked up.
-    void setHeadingSource(std::function<std::optional<double>()> source) { m_heading = std::move(source); }
+    void setHeadingSource(std::function<std::optional<double>(const QString& band)> source) { m_heading = std::move(source); }
 
     [[nodiscard]] bool canPair() const;  // whether DIV can be switched here
     [[nodiscard]] QString reasonAgainst() const;  // empty if it can be turned on
@@ -135,7 +135,8 @@ private:
 
     RadioModel& m_radio;
     std::function<SliceModel*()> m_source;
-    std::function<std::optional<double>()> m_heading;
+    [[nodiscard]] std::optional<double> heading() const;
+    std::function<std::optional<double>(const QString& band)> m_heading;
     QThread m_thread;
     EscWorker* m_worker;  // lives on m_thread
     std::unique_ptr<DaxIqChannelLease> m_leases[2];

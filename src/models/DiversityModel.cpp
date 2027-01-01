@@ -4,6 +4,7 @@
 #include "core/AppSettings.h"
 #include "core/LogManager.h"
 #include "core/backends/IRadioBackend.h"
+#include "models/BandSettings.h"
 #include "models/DaxIqChannelLease.h"
 #include "models/MeterModel.h"
 #include "models/PanadapterModel.h"
@@ -830,6 +831,11 @@ void DiversityModel::stop()
     QMetaObject::invokeMethod(m_worker, [worker = m_worker, run = m_run] { worker->start(run); });
 }
 
+std::optional<double> DiversityModel::heading() const
+{
+    return m_heading && m_slice ? m_heading(BandSettings::bandForFrequency(m_slice->frequency())) : std::nullopt;
+}
+
 std::optional<EscAutopilot::Setting> DiversityModel::recall()
 {
     // Only on coming to another band: within one, what is set now is newer.
@@ -843,7 +849,7 @@ std::optional<EscAutopilot::Setting> DiversityModel::recall()
     int schema = 0;
     const EscMemory memory(m_scope.featureExact(EscMemory::kFeature, &schema));
     if (schema > EscMemory::kSchema) { return std::nullopt; }
-    const auto entry = memory.recall(place, m_heading ? m_heading() : std::nullopt);
+    const auto entry = memory.recall(place, heading());
     if (!entry) { return std::nullopt; }
     m_recalled = true;
     return EscAutopilot::Setting{entry->phaseRad, entry->gain, entry->second};
@@ -855,7 +861,7 @@ void DiversityModel::learn()
         || m_clock.elapsed() - m_steeringSinceMs < kLearnMs) {
         return;
     }
-    m_learned = Learned{m_place, m_heading ? m_heading() : std::nullopt,
+    m_learned = Learned{m_place, heading(),
                         {m_kept.phaseRad, m_kept.gain, m_kept.second}};
 }
 
