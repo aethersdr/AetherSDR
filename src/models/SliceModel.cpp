@@ -1941,6 +1941,7 @@ void SliceModel::setAudioPan(int pan)
         if (m_externalReceiveAudioPan == pan) {
             return;
         }
+        ++m_audioIntentRevisions[2];
         m_externalReceiveAudioPan = pan;
         emit audioPanChanged(m_externalReceiveAudioPan);
         return;

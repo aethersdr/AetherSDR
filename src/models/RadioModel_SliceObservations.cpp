@@ -5,6 +5,7 @@
 #include <QPointer>
 #include <QScopeGuard>
 #include <QThread>
+#include <QTimer>
 
 namespace AetherSDR {
 
@@ -41,29 +42,50 @@ void RadioModel::retireObservedSlice(int id, bool keepForeign)
 }
 
 // Turning diversity on, a Flex pans the pair hard left and hard right. Turning
-// it off, it can leave the remaining slice there. Its reports come in a short
-// burst that disagrees with itself (FLEX-8600: 50 then 0, 0 then 50, or 0
-// throughout), so each one that is off center is answered until the burst is over.
-// Keyed on the radio's own parent and child flags: our DIV button changes only
-// diversity(), before the radio has acted.
-void RadioModel::centerPanAfterDiversity(SliceModel* slice, bool wasPaired, const SliceDelta& values)
+// it off, it can leave the remaining slice there. Only an end asked for here is
+// corrected, and only once the radio has confirmed it. Either slice may be the
+// one left, so both are noted.
+void RadioModel::expectDiversityEnd(SliceModel* slice)
 {
-    constexpr qint64 kBurstMs = 1000;
-    if (slice->isDiversityParent() || slice->isDiversityChild()) {
-        if (m_diversityLeftover == slice) { m_diversityLeftover.clear(); }
+    if (!slice || !(slice->isDiversityParent() || slice->isDiversityChild())) { return; }
+    const auto note = [this](SliceModel* s) {
+        DiversityEnd end{s, controlSession(), s->audioPanRevision(), ++m_diversityEndRequests, {}};
+        end.since.start();
+        m_diversityEnds.insert(s->sliceId(), end);
+    };
+    note(slice);
+    SliceModel* partner = this->slice(slice->diversityIndex());
+    if (partner && partner != slice && partner->diversityIndex() == slice->sliceId()
+        && (partner->isDiversityParent() || partner->isDiversityChild())) {
+        note(partner);
+    }
+}
+
+// The radio's reports about the end come in one burst that disagrees with itself
+// (FLEX-8600, within 10 ms: 50 then 0, 0 then 50, or 0 throughout). Wait it out,
+// then correct once, unless something newer has decided the pan.
+void RadioModel::centerPanOnceReportsSettle(int sliceId)
+{
+    constexpr qint64 kConfirmMs = 5000;
+    constexpr int kSettleMs = 250;
+    const auto pending = m_diversityEnds.constFind(sliceId);
+    if (pending == m_diversityEnds.cend()) { return; }
+    if (pending->since.elapsed() > kConfirmMs) {
+        m_diversityEnds.erase(pending);
         return;
     }
-    if (wasPaired) {
-        m_diversityLeftover = slice;
-        m_diversityLeftoverSince.start();
-    }
-    if (m_diversityLeftover != slice || !values.audioPan) { return; }
-    // A profile being loaded brings its own pan.
-    if (m_diversityLeftoverSince.elapsed() > kBurstMs || profileLoadRadioStateWritesHeld()) {
-        m_diversityLeftover.clear();
-        return;
-    }
-    slice->centerAudioPan();
+    QTimer::singleShot(kSettleMs, this, [this, sliceId, request = pending->request] {
+        const auto it = m_diversityEnds.constFind(sliceId);
+        if (it == m_diversityEnds.cend() || it->request != request) { return; }
+        const DiversityEnd end = *it;
+        m_diversityEnds.erase(it);
+        SliceModel* s = end.slice;
+        if (!s || slice(sliceId) != s || !controlSessionCurrent(end.session)
+            || s->audioPanRevision() != end.panRevision
+            || s->isDiversityParent() || s->isDiversityChild()
+            || profileLoadRadioStateWritesHeld()) { return; }
+        s->centerAudioPan();
+    });
 }
 
 void RadioModel::applySliceObservation(const SliceObservation& observation, bool fenced)
@@ -197,8 +219,7 @@ void RadioModel::applySliceObservation(const SliceObservation& observation, bool
     const bool wasPaired = s->isDiversityParent() || s->isDiversityChild();
     s->applyChanges(values);
     if (!currentSlice()) { return; }
-    centerPanAfterDiversity(s, wasPaired, values);
-    if (!currentSlice()) { return; }
+    if (wasPaired && !s->isDiversityParent() && !s->isDiversityChild()) { centerPanOnceReportsSettle(id); }
     selectSoleValidTxAntennaIfNeeded(s, values.txAntenna.has_value());
     if (!currentSlice()) { return; }
     m_meterModel.setActiveTxSlice(activeTxSliceNum());
