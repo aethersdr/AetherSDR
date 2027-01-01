@@ -1,6 +1,7 @@
 #include "AtuPreTuneDialog.h"
 #include "AtuPreTuneCenters.h"
 #include "FramelessWindowTitleBar.h"
+#include "GlassGround.h"
 #include "FramelessResizer.h"
 #include "core/AppSettings.h"
 #include "core/TxKeyingMarker.h"
@@ -158,6 +159,8 @@ AtuPreTuneDialog::AtuPreTuneDialog(RadioModel* radio,
       m_bandPlan(bandPlan)
 {
     theme::setContainer(this, QStringLiteral("dialog/atuPreTune"));
+    ThemeManager::instance().applyStyleSheet(
+        this, "QDialog { background: {{color.canon.glass.clear|color.background.0}}; }");
     setWindowTitle(m_externalTuner ? tr("KAT500 Band Pre-Tune Sweep") : tr("ATU Band Pre-Tune Sweep"));
     setModal(false);
     resize(560, 640);
@@ -276,6 +279,7 @@ AtuPreTuneDialog::AtuPreTuneDialog(RadioModel* radio,
         });
     }
     setFramelessMode(AppSettings::instance().value("FramelessWindow", "True").toString() == "True");
+    new GlassGround(this, body, titleBar);
     FramelessResizer::install(this);
     configureTxActions();
 }
@@ -325,6 +329,7 @@ void AtuPreTuneDialog::setFramelessMode(bool on)
 {
     const bool wasVisible = isVisible();
     const QRect g = geometry();
+    GlassGround::prepareWindow(this, on);
     if (on) {
         setWindowFlag(Qt::FramelessWindowHint, true);
         if (m_titleBar) m_titleBar->show();

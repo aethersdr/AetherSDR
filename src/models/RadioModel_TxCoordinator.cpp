@@ -1572,6 +1572,7 @@ void RadioModel::cancelLocalTransmit()
     if (QThread::currentThread() != thread()) {
         return;
     }
+    retireHardwareDax();
     ++*m_transmitStopCount;
     // This is explicit operator Stop, unlike automatic operation retirement.
     // DVK stop is global; automatic cleanup cannot prove another client's
@@ -1698,6 +1699,7 @@ void RadioModel::resetTxOperations()
     // Close admission BEFORE cancellation/reply/model notifications can reenter
     // us; operation recovery alone only covers a previously active operation.
     m_txSessionClosing = true;
+    retireHardwareDax();
     {
         const bool latched = m_txTimeout.latched();
         m_txTimeout.reset();

@@ -123,6 +123,8 @@ aether_add_test_gui_object(aether_test_canon_window src/gui/CanonWindow.cpp)
 aether_add_test_gui_object(aether_test_canon_message_box src/gui/CanonMessageBox.cpp)
 aether_add_test_gui_object(aether_test_modem_chrome src/gui/ModemChrome.cpp)
 aether_add_test_gui_object(aether_test_persistent_dialog src/gui/PersistentDialog.cpp)
+# Its glass ground paints with CanonWindow's, so a test also takes aether_test_canon_window.
+target_sources(aether_test_persistent_dialog PRIVATE src/gui/GlassGround.cpp)
 aether_add_test_gui_object(aether_test_slice_color_manager src/gui/SliceColorManager.cpp)
 aether_add_test_gui_object(aether_test_slice_label src/gui/SliceLabel.cpp)
 aether_add_test_gui_object(aether_test_theme_manager src/core/ThemeManager.cpp)
@@ -981,6 +983,7 @@ add_executable(prop_dashboard_refresh_test
     tests/prop_dashboard_refresh_test.cpp
     src/gui/PropDashboardDialog.cpp
     $<TARGET_OBJECTS:aether_test_persistent_dialog>
+    $<TARGET_OBJECTS:aether_test_canon_window>
     $<TARGET_OBJECTS:aether_test_frameless_resizer>
     $<TARGET_OBJECTS:aether_test_frameless_title_bar>
     $<TARGET_OBJECTS:aether_test_resources>
@@ -1128,6 +1131,8 @@ add_executable(icom_dpd_test
     $<TARGET_OBJECTS:aether_test_drag_value_popup>
     $<TARGET_OBJECTS:aether_test_frameless_resizer>
     $<TARGET_OBJECTS:aether_test_frameless_title_bar>
+    src/gui/GlassGround.cpp
+    $<TARGET_OBJECTS:aether_test_canon_window>
 )
 target_include_directories(icom_dpd_test PRIVATE src tests)
 target_link_libraries(icom_dpd_test PRIVATE aethercore Qt6::Core Qt6::Widgets Qt6::Test)
@@ -3463,6 +3468,7 @@ add_executable(prop_dashboard_dialog_test
     tests/prop_dashboard_dialog_test.cpp
     src/gui/PropDashboardDialog.cpp
     $<TARGET_OBJECTS:aether_test_persistent_dialog>
+    $<TARGET_OBJECTS:aether_test_canon_window>
     $<TARGET_OBJECTS:aether_test_frameless_resizer>
     $<TARGET_OBJECTS:aether_test_frameless_title_bar>
     $<TARGET_OBJECTS:aether_test_theme_manager>
@@ -3884,6 +3890,7 @@ add_executable(favorites_picker_selection_test
     tests/favorites_picker_selection_test.cpp
     src/gui/FavoritesPickerDialog.cpp
     $<TARGET_OBJECTS:aether_test_persistent_dialog>
+    $<TARGET_OBJECTS:aether_test_canon_window>
     $<TARGET_OBJECTS:aether_test_frameless_resizer>
     $<TARGET_OBJECTS:aether_test_frameless_title_bar>
     $<TARGET_OBJECTS:aether_test_resources>
@@ -8099,6 +8106,7 @@ if (ENABLE_ASR)
         src/gui/AsrAudioTap.cpp
         src/gui/ControlAvailabilityRegistry.cpp
         $<TARGET_OBJECTS:aether_test_persistent_dialog>
+        $<TARGET_OBJECTS:aether_test_canon_window>
         $<TARGET_OBJECTS:aether_test_frameless_resizer>
         $<TARGET_OBJECTS:aether_test_frameless_title_bar>
     )
@@ -8117,6 +8125,7 @@ if (ENABLE_ASR)
         src/gui/CopyAssistSettingsDialog.cpp
         src/gui/CopyAssistSettings.cpp
         $<TARGET_OBJECTS:aether_test_persistent_dialog>
+        $<TARGET_OBJECTS:aether_test_canon_window>
         $<TARGET_OBJECTS:aether_test_frameless_resizer>
         $<TARGET_OBJECTS:aether_test_frameless_title_bar>
         $<TARGET_OBJECTS:aether_test_theme_manager>
@@ -9186,6 +9195,39 @@ add_test(NAME ft8_window_test COMMAND ft8_window_test)
 set_tests_properties(ft8_window_test PROPERTIES
     ENVIRONMENT "QT_QPA_PLATFORM=offscreen"
     TIMEOUT 120)
+
+# The FT8/FT4 window on given decodes, for tools/ft8-wsjtx-compare (see its README). Not in the default build.
+add_executable(ft8_window_driver EXCLUDE_FROM_ALL
+    tools/ft8-wsjtx-compare/ft8_window_driver.cpp
+    src/gui/Ft8Window.cpp
+    src/gui/Ft8InputMeter.cpp
+    src/gui/Ft8WaterfallWidget.cpp
+    src/gui/Ft8ConfigDialog.cpp
+    src/gui/map/MapProviderNetworkAccessManager.cpp
+    src/gui/map/CityLightsItem.cpp
+    src/gui/map/CityLightsSource.cpp
+    src/gui/map/OperaRadarNetwork.cpp
+    src/gui/map/LibreRadarNetwork.cpp
+    src/gui/map/RegionalRadarComposite.cpp
+    src/gui/map/WeatherRadarController.cpp
+    src/gui/map/WeatherRadarLegend.cpp
+    src/gui/map/MapDisplayWidget.cpp src/gui/map/MapView.cpp src/gui/map/GlobeMapView.cpp
+    src/gui/map/MapMarkerBatchItem.cpp src/gui/map/MapMarkerItem.cpp
+    src/gui/map/MapPathBatchItem.cpp src/gui/map/MapTerminatorItem.cpp
+    src/gui/map/PathForecastPathItem.cpp src/gui/map/PathForecastRoute.cpp
+    src/gui/map/WeatherRadarSource.cpp src/gui/map/WeatherRadarTileLayer.cpp
+    src/gui/map/WeatherRadarPlaybackItem.cpp
+    $<TARGET_OBJECTS:aether_test_canon_window>
+    $<TARGET_OBJECTS:aether_test_canon_message_box>
+    $<TARGET_OBJECTS:aether_test_modem_chrome>
+    $<TARGET_OBJECTS:aether_test_drag_value_popup>
+    $<TARGET_OBJECTS:aether_test_frameless_resizer>
+    $<TARGET_OBJECTS:aether_test_resources>
+)
+target_include_directories(ft8_window_driver PRIVATE src tests)
+target_link_libraries(ft8_window_driver PRIVATE aetherdesktop_support qgeoview
+    Qt6::Core Qt6::Gui Qt6::Widgets Qt6::Network Qt6::Concurrent Qt6::OpenGL Qt6::OpenGLWidgets)
+set_target_properties(ft8_window_driver PROPERTIES AUTOMOC ON)
 
 # FT8/FT4 receive model and decoder: slots with a stand-in decoder, the accepted jt9 releases, a crashed run's cleanup,
 # and, with an installed WSJT-X of a supported release, two decoders side by side. Exit 77 (skipped) without one.
@@ -11042,6 +11084,7 @@ add_executable(bandscope_trace_render_test
     tests/bandscope_trace_render_test.cpp
     src/gui/BandscopeDialog.cpp
     $<TARGET_OBJECTS:aether_test_persistent_dialog>
+    $<TARGET_OBJECTS:aether_test_canon_window>
     $<TARGET_OBJECTS:aether_test_frameless_resizer>
     $<TARGET_OBJECTS:aether_test_frameless_title_bar>
     src/gui/ClientEqFftAnalyzer.cpp
@@ -12167,6 +12210,7 @@ add_executable(swr_sweep_license_dialog_test
     tests/swr_sweep_license_dialog_test.cpp
     src/gui/SwrSweepLicenseDialog.cpp
     $<TARGET_OBJECTS:aether_test_persistent_dialog>
+    $<TARGET_OBJECTS:aether_test_canon_window>
     $<TARGET_OBJECTS:aether_test_frameless_resizer>
     $<TARGET_OBJECTS:aether_test_frameless_title_bar>
     $<TARGET_OBJECTS:aether_test_theme_manager>
@@ -12539,6 +12583,7 @@ add_executable(pan_layout_dialog_size_test
     tests/pan_layout_dialog_size_test.cpp
     src/gui/PanLayoutDialog.cpp
     $<TARGET_OBJECTS:aether_test_persistent_dialog>
+    $<TARGET_OBJECTS:aether_test_canon_window>
     $<TARGET_OBJECTS:aether_test_frameless_resizer>
     $<TARGET_OBJECTS:aether_test_frameless_title_bar>
     $<TARGET_OBJECTS:aether_test_theme_manager>
@@ -13428,6 +13473,7 @@ add_executable(hl2_pc_audio_lock_test
     # logging deps, same as container_widget_test.
     src/gui/FramelessMessageBox.cpp
     $<TARGET_OBJECTS:aether_test_persistent_dialog>
+    $<TARGET_OBJECTS:aether_test_canon_window>
     $<TARGET_OBJECTS:aether_test_frameless_resizer>
     $<TARGET_OBJECTS:aether_test_frameless_title_bar>
     $<TARGET_OBJECTS:aether_test_drag_value_popup>
@@ -13460,6 +13506,7 @@ add_executable(titlebar_headphone_mute_test
     # come along; ThemeManager pulls its logging deps.
     src/gui/FramelessMessageBox.cpp
     $<TARGET_OBJECTS:aether_test_persistent_dialog>
+    $<TARGET_OBJECTS:aether_test_canon_window>
     $<TARGET_OBJECTS:aether_test_frameless_resizer>
     $<TARGET_OBJECTS:aether_test_frameless_title_bar>
     $<TARGET_OBJECTS:aether_test_drag_value_popup>
@@ -13493,6 +13540,7 @@ add_executable(mixer_control_availability_test
     src/gui/WindowCaptionButtons.cpp
     src/gui/FramelessMessageBox.cpp
     $<TARGET_OBJECTS:aether_test_persistent_dialog>
+    $<TARGET_OBJECTS:aether_test_canon_window>
     $<TARGET_OBJECTS:aether_test_frameless_resizer>
     $<TARGET_OBJECTS:aether_test_frameless_title_bar>
     $<TARGET_OBJECTS:aether_test_drag_value_popup>
@@ -13521,6 +13569,7 @@ add_executable(unified_title_bar_test
     src/gui/WindowCaptionButtons.cpp
     src/gui/FramelessMessageBox.cpp
     $<TARGET_OBJECTS:aether_test_persistent_dialog>
+    $<TARGET_OBJECTS:aether_test_canon_window>
     $<TARGET_OBJECTS:aether_test_frameless_resizer>
     $<TARGET_OBJECTS:aether_test_frameless_title_bar>
     $<TARGET_OBJECTS:aether_test_drag_value_popup>
@@ -14492,7 +14541,9 @@ set_tests_properties(net_scheduler_modes_test PROPERTIES
 add_executable(kxpa100_tx_controls_test tests/kxpa100_tx_controls_test.cpp
     $<TARGET_OBJECTS:aether_test_control_availability_registry>
     $<TARGET_OBJECTS:aether_test_tx_applet> $<TARGET_OBJECTS:aether_test_atu_pre_tune_dialog> $<TARGET_OBJECTS:aether_test_drag_value_popup>
-    $<TARGET_OBJECTS:aether_test_frameless_resizer> $<TARGET_OBJECTS:aether_test_frameless_title_bar>)
+    $<TARGET_OBJECTS:aether_test_frameless_resizer> $<TARGET_OBJECTS:aether_test_frameless_title_bar>
+    src/gui/GlassGround.cpp
+    $<TARGET_OBJECTS:aether_test_canon_window>)
 target_include_directories(kxpa100_tx_controls_test PRIVATE src tests)
 target_link_libraries(kxpa100_tx_controls_test PRIVATE aethercore Qt6::Widgets Qt6::Test)
 add_test(NAME kxpa100_tx_controls_test COMMAND kxpa100_tx_controls_test)
@@ -14501,7 +14552,9 @@ set_tests_properties(kxpa100_tx_controls_test PROPERTIES ENVIRONMENT "QT_QPA_PLA
 add_executable(kat500_tx_controls_test tests/kat500_tx_controls_test.cpp
     $<TARGET_OBJECTS:aether_test_control_availability_registry>
     $<TARGET_OBJECTS:aether_test_tx_applet> $<TARGET_OBJECTS:aether_test_atu_pre_tune_dialog> $<TARGET_OBJECTS:aether_test_drag_value_popup>
-    $<TARGET_OBJECTS:aether_test_frameless_resizer> $<TARGET_OBJECTS:aether_test_frameless_title_bar>)
+    $<TARGET_OBJECTS:aether_test_frameless_resizer> $<TARGET_OBJECTS:aether_test_frameless_title_bar>
+    src/gui/GlassGround.cpp
+    $<TARGET_OBJECTS:aether_test_canon_window>)
 target_include_directories(kat500_tx_controls_test PRIVATE src tests)
 target_link_libraries(kat500_tx_controls_test PRIVATE aethercore Qt6::Widgets Qt6::Test)
 add_test(NAME kat500_tx_controls_test COMMAND kat500_tx_controls_test)
@@ -14535,7 +14588,8 @@ add_executable(tx_applet_power_reconciliation_test
     $<TARGET_OBJECTS:aether_test_drag_value_popup>
     $<TARGET_OBJECTS:aether_test_frameless_resizer>
     $<TARGET_OBJECTS:aether_test_frameless_title_bar>
-)
+    src/gui/GlassGround.cpp
+    $<TARGET_OBJECTS:aether_test_canon_window>)
 target_include_directories(tx_applet_power_reconciliation_test PRIVATE src)
 target_link_libraries(tx_applet_power_reconciliation_test PRIVATE
     aethercore Qt6::Core Qt6::Widgets Qt6::Test
@@ -14557,7 +14611,8 @@ add_executable(two_tone_tune_gate_test
     $<TARGET_OBJECTS:aether_test_drag_value_popup>
     $<TARGET_OBJECTS:aether_test_frameless_resizer>
     $<TARGET_OBJECTS:aether_test_frameless_title_bar>
-)
+    src/gui/GlassGround.cpp
+    $<TARGET_OBJECTS:aether_test_canon_window>)
 target_include_directories(two_tone_tune_gate_test PRIVATE src)
 target_link_libraries(two_tone_tune_gate_test PRIVATE
     aethercore Qt6::Core Qt6::Widgets Qt6::Test
@@ -14579,7 +14634,8 @@ add_executable(tx_output_metering_test
     $<TARGET_OBJECTS:aether_test_drag_value_popup>
     $<TARGET_OBJECTS:aether_test_frameless_resizer>
     $<TARGET_OBJECTS:aether_test_frameless_title_bar>
-)
+    src/gui/GlassGround.cpp
+    $<TARGET_OBJECTS:aether_test_canon_window>)
 target_include_directories(tx_output_metering_test PRIVATE src tests)
 target_link_libraries(tx_output_metering_test PRIVATE
     aethercore Qt6::Core Qt6::Widgets Qt6::Test
@@ -14657,7 +14713,7 @@ add_executable(automation_tx_setpoint_gate_test
     $<TARGET_OBJECTS:aether_test_drag_value_popup>
     $<TARGET_OBJECTS:aether_test_frameless_resizer>
     $<TARGET_OBJECTS:aether_test_frameless_title_bar>
-)
+    src/gui/GlassGround.cpp)
 target_include_directories(automation_tx_setpoint_gate_test PRIVATE src tests)
 # The source root lets it read the MainWindow key-injection wiring it cannot construct.
 target_compile_definitions(automation_tx_setpoint_gate_test PRIVATE

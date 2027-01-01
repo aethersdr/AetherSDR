@@ -16,6 +16,7 @@
     "abortProducerPtt",
     "abortTxProducerInputs",
     "beginLocalTxActivity",
+    "bindDaxTxBridge",
     "canBindGrantedPtt",
     "captureDaxTxMedia",
     "captureTxMedia",
@@ -403,11 +404,9 @@
     },
     {
       "path": "src/gui/MainWindow_DigitalModes.cpp",
-      "creates": [
-        "registerTxProducer"
-      ],
+      "creates": [],
       "calls": [
-        "captureDaxTxMedia"
+        "bindDaxTxBridge"
       ],
       "activities": []
     },
@@ -603,6 +602,7 @@
       ],
       "calls": [
         "beginLocalTxActivity",
+        "captureDaxTxMedia",
         "releaseWsprTransmit",
         "requestProducerCw",
         "requestTransmitStop",
@@ -630,6 +630,7 @@
     {
       "path": "src/models/RadioModel_DaxTx.cpp",
       "creates": [
+        "registerTxProducer",
         "requestsFrom"
       ],
       "calls": [

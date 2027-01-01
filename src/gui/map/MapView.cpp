@@ -1,4 +1,5 @@
 #include "MapView.h"
+#include "BasemapStyle.h"
 #include "RadarCoverageItem.h"
 #include "DarkBasemapLayer.h"
 #include "MapProviderNetworkAccessManager.h"
@@ -588,10 +589,7 @@ void MapView::setMarkers(const QVector<Marker>& markers)
     if (markers.isEmpty()) {
         clearMarkers();
     } else if (m_markerBatch == nullptr) {
-        m_markerBatch = new MapMarkerBatchItem(
-            markers,
-            ThemeManager::instance().color("color.text.primary"),
-            ThemeManager::instance().color("color.background.0"));
+        m_markerBatch = new MapMarkerBatchItem(markers, markerLabelHalo(), markerLabelText());
         m_markerLayer->addItem(m_markerBatch);
     } else {
         m_markerBatch->setMarkers(markers);
@@ -876,10 +874,54 @@ void MapView::setForecastRoute(const PathForecastRoute& route)
     m_forecastRouteItem->setVisible(route.destination.has_value());
 }
 
+QColor MapView::markerLabelHalo() const
+{
+    return m_coloredMarkerLabels ? coloredLabelOutline() : ThemeManager::instance().color("color.text.primary");
+}
+
+QColor MapView::markerLabelText() const
+{
+    return m_coloredMarkerLabels ? QColor() : ThemeManager::instance().color("color.background.0");
+}
+
+QColor MapView::coloredLabelOutline() const
+{
+    return m_basemapDark ? QColor() : ThemeManager::instance().color(BasemapStyle::kBackgroundToken);
+}
+
+QColor MapView::homeLabelColor() const
+{
+    return m_coloredMarkerLabels ? m_homeLabelColor : QColor();
+}
+
+void MapView::setColoredMarkerLabels(bool colored, const QColor& homeLabel)
+{
+    if (colored == m_coloredMarkerLabels && homeLabel == m_homeLabelColor) {
+        return;
+    }
+    m_coloredMarkerLabels = colored;
+    m_homeLabelColor = homeLabel;
+    applyMarkerLabelColors();
+}
+
+void MapView::applyMarkerLabelColors()
+{
+    if (m_markerBatch != nullptr) {
+        m_markerBatch->setLabelColors(markerLabelHalo(), markerLabelText());
+    }
+    for (MapMarkerItem* marker : std::as_const(m_homeMarkers)) {   // the station's own label too
+        marker->setLabelColor(homeLabelColor(), coloredLabelOutline());
+    }
+}
+
 void MapView::setBasemapDarkEnabled(bool enabled)
 {
     m_basemapLayer->setDarkEnabled(enabled);
     m_terminatorItem->setDarkBasemapEnabled(enabled);
+    if (m_basemapDark != enabled) {
+        m_basemapDark = enabled;
+        applyMarkerLabelColors();
+    }
 }
 
 void MapView::setBasemapBrightness(int percent)
@@ -1240,6 +1282,7 @@ void MapView::rebuildHomeMarkers()
     for (int relativeCopy = -m_worldCopyRange;
          relativeCopy <= m_worldCopyRange; ++relativeCopy) {
         auto* marker = new MapMarkerItem(home, relativeCopy);
+        marker->setLabelColor(homeLabelColor(), coloredLabelOutline());
         marker->setZValue(10);
         m_homeMarkers.append(marker);
         m_markerLayer->addItem(marker);

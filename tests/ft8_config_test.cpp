@@ -122,6 +122,32 @@ int testNewerSchema()
     return 0;
 }
 
+// What the operator typed or chose on the Colors, Filters and Alerts pages comes back after a save.
+int testColorsFiltersAlertsKept()
+{
+    Ft8ToolConfig c;
+    c.highlight.rules.move(0, 3);
+    c.highlight.rules[1].enabled = !c.highlight.rules[1].enabled;
+    c.highlight.rules[2].color = QStringLiteral("#123456");
+    c.highlight.lotwDays = 90;
+    c.filters.hideListOn = true;
+    c.filters.hideList = {QStringLiteral("K1ABC")};
+    c.filters.showOnly = {QStringLiteral("DX")};
+    c.filters.alwaysPass = {QStringLiteral("POTA")};
+    c.filters.ignoreList = {QStringLiteral("W9XYZ")};
+    c.filters.territory[2] = QStringLiteral("Germany");
+    c.filters.hideContinents = {QStringLiteral("EU")};
+    c.alerts.enabled = true;
+    c.alerts.categories = {QStringLiteral("myCall")};
+    c.alerts.wanted = {QStringLiteral("VP8;")};
+    c.normalize();
+    if (c.filters.hideList.isEmpty() || c.filters.ignoreList.isEmpty() || c.alerts.wanted.isEmpty())
+        return fail("normalize dropped a list");
+    if (!(Ft8ToolConfig::fromDocument(Ft8ToolConfig::toDocument({}, c)) == c))
+        return fail("a color, filter or alert setting was lost");
+    return 0;
+}
+
 } // namespace
 
 int main()
@@ -129,6 +155,7 @@ int main()
     if (int rc = testUnknownKeysSurvive()) return rc;
     if (int rc = testBadInput()) return rc;
     if (int rc = testNewerSchema()) return rc;
+    if (int rc = testColorsFiltersAlertsKept()) return rc;
     std::puts("ft8_config_test: ok");
     return 0;
 }

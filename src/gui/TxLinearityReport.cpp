@@ -498,11 +498,11 @@ TxLinearityReportDialog::TxLinearityReportDialog(QWidget* parent)
         "QTextBrowser { color: {{color.canon.ink}}; background: {{color.canon.nested}};"
         " border: 1px solid {{color.canon.line}}; border-radius: 8px; padding: 6px; font-size: 12px;"
         " selection-background-color: {{color.canon.control}}; selection-color: {{color.canon.ink}}; }"
-        "QPushButton { color: {{color.canon.ink}}; background: {{color.canon.nested}};"
+        "QPushButton { color: {{color.canon.ink}}; background: {{color.canon.key|color.canon.nested}};"
         " border: 1px solid {{color.canon.lineHi}}; border-radius: 6px; padding: 4px 12px;"
         " font-size: 11px; font-weight: 600; }"
         "QPushButton:hover { border-color: {{color.canon.cyan}}; }"
-        "QPushButton:checked { color: {{color.canon.onAccent}}; background: {{color.canon.cyan}};"
+        "QPushButton:checked { color: {{color.canon.keyOnInk|color.canon.onAccent}}; background: {{color.canon.keyOn|color.canon.cyan}};"
         " border-color: {{color.canon.cyan}}; }"
         "QPushButton:focus { border: 2px solid {{color.canon.ink}}; padding: 3px 11px; }")
         + canonScrollBarRules(); });

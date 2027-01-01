@@ -1,0 +1,2 @@
+// Qt 5's QAudio, for displaytext.cpp's alerts, which are off.
+#pragma once

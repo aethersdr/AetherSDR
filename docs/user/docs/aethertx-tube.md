@@ -43,7 +43,7 @@ The stage imitates that. It is for **character**, not for being copied in noise.
 
 1. Tick **Tube**.
 2. Raise **Drive** until you hear it. The curve bends, and **Added harmonics** shows what is new.
-3. Try the models. **A** is neutral, **B** is edgier, **C** is the warmest.
+3. Try the three [models](#choose-a-model).
 4. Pull **Dry/Wet** down until you only just miss it when it is off.
 5. Bring **Output** down if your voice got louder, so that you compare fairly.
 
@@ -59,9 +59,29 @@ The stage imitates that. It is for **character**, not for being copied in noise.
 
 **A good start:** model **A**, **Drive** 6 dB, **Tone** +0.2, **Bias** 15 %, **Dry/Wet** 40 %, **Output** −1 dB.
 
-### Common mistakes
+## Choose a model
+
+<picture><source srcset="/img/aethertx/tube-models.png" media="(prefers-reduced-motion: reduce)" /><img src="/img/aethertx/tube-models.webp" width="720" alt="With Drive at 12 dB the pointer clicks models A, B and C in turn. A has a smooth S-shaped curve and bars at the third and fifth harmonic. B has the same bars, and its curve ends in flat ceilings. C has a lopsided curve, and its tallest bar is at the second harmonic." /></picture>
+
+*Watch **Added harmonics** change with the model.*
+
+Each model behaves like a classic kind of amplifier. They are not copies of one particular tube or brand. What sets them apart is which harmonics they add, and you can hear it.
+
+**A: the push-pull amp.** Two tubes share the work: one pushes, the other pulls. Both halves of the wave are rounded in the same way, as in a good studio preamp or a well-behaved guitar amp. With **Bias** at zero, that leaves only odd harmonics, mostly the third. Raising **Bias** adds even harmonics. Your voice gets fuller and a little firmer, and still sounds like you. Start here.
+
+**B: the cranked amp.** This one has run out of room. The wave bends sooner and then hits a flat ceiling, like an amplifier turned up past the point its designer had in mind. At a medium level the third harmonic is about 5 dB stronger than in A, and you hear it as bite. It can wake up a dull microphone. It is also the first to sound rough, so use less **Drive** and a lower **Dry/Wet**.
+
+**C: the single-ended triode.** One tube does all the work, as in the small amplifiers that hi-fi fans still build. It treats the two halves of the wave differently, one stretched and one squashed. That brings in the second harmonic, a full octave above each tone in your voice, and the ear takes an octave as warmth and not as distortion. C is the thickest and warmest of the three. Try it on a thin voice, on AM or on wide SSB.
+
+Two things to know:
+
+- **Bias** gives A and B some of C's even harmonics, and gives C more of them.
+- Keep **Drive** below about 12 dB. Above that, all three turn into plain distortion and sound more and more alike.
+
+## Common mistakes
 
 - **Too much Drive.** If someone says your audio is "rough", halve it.
+- **Judging the models at full strength.** Pull **Dry/Wet** back first; the differences are nicest in small doses.
 - **Tube, Exciter and a treble boost in the EQ together.** All three add brightness. Pick one.
 
 ## See also

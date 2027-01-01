@@ -236,7 +236,7 @@ PathForecastFold::PathForecastFold(QWidget* parent)
     ThemeManager::instance().applyStyleSheet(
         this, QStringLiteral("QToolButton { border: none; padding: 0px; background: transparent; }"
                              "QToolButton:hover, QToolButton:focus"
-                             " { background: {{color.canon.nested}}; }"));
+                             " { background: {{color.canon.key|color.canon.nested}}; }"));
     setOpen(true);
     connect(this, &QToolButton::clicked, this, [this] {
         m_chosen = true;

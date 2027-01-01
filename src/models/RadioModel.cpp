@@ -2124,6 +2124,23 @@ RadioModel::RadioModel(QObject* parent)
     connect(this, &RadioModel::capabilitiesChanged, this, &RadioModel::reconcileAdministration);
     connect(this, &RadioModel::connectionStateChanged, this, &RadioModel::reconcileAdministration);
     m_desktopTxActor = m_txCoordinator.registerActor({true, 0});
+    connect(this, &RadioModel::localTransmitEngaged, this, [this] {
+        if (m_daxBridgeProducer.valid()) {
+            emit daxBridgeMediaReady(captureDaxTxMedia(m_daxBridgeProducer));
+        }
+    });
+    connect(this, &RadioModel::sliceRemoved, this, [this](int id) {
+        if (id == m_hardwareDaxSlice) { retireHardwareDax(); }
+    });
+    connect(this, &RadioModel::slotOccupancyChanged, this, [this](int id) {
+        if (id == m_hardwareDaxSlice && !sliceOwnedByUs(id)) { retireHardwareDax(); }
+    });
+    connect(this, &RadioModel::panTransmitInhibitChanged, this, [this] {
+        if (m_hardwareDaxLive && !transmitInhibitMessageForTxSlice().isEmpty()) { retireHardwareDax(); }
+    });
+    connect(&m_transmitModel, &TransmitModel::micStateChanged, this, [this] {
+        if (!m_transmitModel.daxOn()) { retireHardwareDax(); }
+    });
     m_txTimeoutTimer = new QTimer(this);
     m_txTimeoutTimer->setInterval(250);
     connect(m_txTimeoutTimer, &QTimer::timeout, this, &RadioModel::onTxTimeoutTick);
@@ -2172,6 +2189,15 @@ RadioModel::RadioModel(QObject* parent)
     connect(this, &RadioModel::capabilitiesChanged, this, &RadioModel::tuneOutputControlChanged);
     connect(this, &RadioModel::connectionStateChanged, this, &RadioModel::tuneOutputControlChanged);
     connect(this, &RadioModel::sliceAdded, this, [this](SliceModel* slice) {
+        // Initial TX status can precede sliceAdded and the txSliceChanged connection.
+        if (m_hardwareDaxLive && slice->isTxSlice()) {
+            retireHardwareDax();
+        }
+        connect(slice, &SliceModel::panIdChanged, this, [this] {
+            if (m_hardwareDaxLive && !transmitInhibitMessageForTxSlice().isEmpty()) {
+                retireHardwareDax();
+            }
+        });
         connect(slice, &SliceModel::modeChanged, this, &RadioModel::updateTuneAvailability);
         const auto cancelMovedKey = [this, slice] {
             if (m_deferredKeyOn && (m_deferredKeyOn->slice != txSlice()
@@ -2186,7 +2212,12 @@ RadioModel::RadioModel(QObject* parent)
         connect(slice, &SliceModel::txSliceChanged, this, &RadioModel::updateAtuAvailability);
         connect(slice, &SliceModel::txAntennaChanged, this, &RadioModel::updateAtuAvailability);
         // A held release must not air on another frequency, antenna, slice or mode.
-        const auto target = [this] { m_transmitModel.txTargetMayHaveChanged(); };
+        const auto target = [this, slice] {
+            if (m_hardwareDaxLive && (m_hardwareDaxSlice == slice->sliceId() || slice->isTxSlice())) {
+                retireHardwareDax();
+            }
+            m_transmitModel.txTargetMayHaveChanged();
+        };
         connect(slice, &SliceModel::frequencyChanged, this, target);
         connect(slice, &SliceModel::modeChanged, this, target);
         connect(slice, &SliceModel::txSliceChanged, this, target);
@@ -4081,6 +4112,15 @@ bool RadioModel::txKeyedByVox() const
 
 void RadioModel::applyInterlockStatus(const InterlockStatusDelta& d)
 {
+    // Revoke on partial deltas too, before any callbacks. The normal UI
+    // ownership fallback for a zero handle cannot authorize bridge audio.
+    const bool localOwner = d.txClientHandle && *d.txClientHandle != 0 && *d.txClientHandle == ourClientHandle();
+    const bool denied = (!d.txAllowed.isEmpty() && d.txAllowed != QLatin1String("1")) || !d.reason.isEmpty();
+    const bool leftTx = d.state && *d.state != QLatin1String("TRANSMITTING");
+    if (m_hardwareDaxLive && (leftTx || (d.txClientHandle && !localOwner)
+                              || denied || (d.source && *d.source != m_hardwareDaxSource))) {
+        retireHardwareDax();
+    }
     {
         if (d.txClientHandle) {
             const quint32 txOwner = *d.txClientHandle;
@@ -4117,6 +4157,7 @@ void RadioModel::applyInterlockStatus(const InterlockStatusDelta& d)
             // host transmit time-out, which disarms there and can clear its
             // latch there, even if the radio still has RF up.
             const bool radioTx = (state == "TRANSMITTING");
+            const bool rising = radioTx && !m_radioTransmitting;
             m_radioTransmitting = radioTx;
             m_interlockState = state;
             m_daxTxSelectionRxObserved = radioReceivingForTransmitDax();
@@ -4126,6 +4167,12 @@ void RadioModel::applyInterlockStatus(const InterlockStatusDelta& d)
             m_tuneStopIdle = (state == QLatin1String("READY") || state == QLatin1String("RECEIVE")
                               || state == QLatin1String("NOT_READY"))
                 ? m_tuneStopAwaitingIdle : 0;
+            // Grant only on a complete physical key edge. Later reports
+            // cannot promote an ambiguous or already active transmission.
+            if (rising && localOwner && !denied && d.txAllowed == QLatin1String("1") && d.source
+                && !d.source->contains(QLatin1Char(',')) && RadioStatusOwnership::interlockHasHardwarePtt(*d.source)) {
+                beginHardwareDax(*d.source);
+            }
             emit radioTransmittingChanged(radioTx);
 
             // If a held key-on goes out now, this READY ends the over before it.
@@ -6282,6 +6329,9 @@ void RadioModel::applyBackendTransmitDelta(const TransmitDelta& delta)
         translated.transmitFreq = m_clientXvtrs.toDisplayTxMhz(*delta.transmitFreq);
     }
     const TransmitDelta& d = translated.transmitFreq ? translated : delta;
+    if (d.pttMicOverride.value_or(false) || !d.dax.value_or(true) || d.tune.value_or(false)) {
+        retireHardwareDax();
+    }
     logClientTransverterTxReport(d);
     if (d.mox) {
         // Remembered only for a backend whose mox also carries the radio's own
@@ -13091,6 +13141,7 @@ void RadioModel::openObservationSession(quint64 epoch)
 
 void RadioModel::retireObservationSession()
 {
+    retireHardwareDax();
     // Queued and deferred display and setup reports from the ending session
     // never apply, even ones the ingress already let through. Deferred ones
     // are dropped too: a rebuilt backend's ingress numbers its epochs from

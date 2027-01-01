@@ -1,0 +1,4 @@
+// Qt 5's QSound, for displaytext.cpp's alerts, which are off.
+#pragma once
+#include <QString>
+class QSound {public: static void play (QString const&) {}};

@@ -1255,10 +1255,8 @@ bool MainWindow::startDax()
     // Wire DAX TX: apps → bridge → AudioEngine → VITA-49.
     // AudioEngine chooses packet format/routing based on DaxTxLowLatency.
     // This is one configured shared endpoint, not an inferred process identity.
-    const TxCoordinator::Producer daxProducer = m_radioModel.registerTxProducer(m_daxBridge);
-    connect(&m_radioModel, &RadioModel::localTransmitEngaged, m_daxBridge,
-            [this, bridge = m_daxBridge, daxProducer] {
-        bridge->setTxContext(m_radioModel.captureDaxTxMedia(daxProducer));
+    m_radioModel.bindDaxTxBridge(m_daxBridge, [bridge = m_daxBridge](const TxCoordinator::Context& context) {
+        bridge->setTxContext(context);
     });
     connect(m_daxBridge, &DaxBridge::txAudioReady,
             this, [this](const QByteArray& pcm, const TxCoordinator::Context& context) {

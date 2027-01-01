@@ -6,6 +6,8 @@ description: "Compress every pitch of your voice by its own amount with the Aeth
 
 CFC stands for Continuous Frequency Compressor. It does what [Multiband](./aethertx-multiband.md) does, but along a smooth curve instead of in four steps.
 
+Of the three compressors, this one takes the most learning. [Compression Explained](./aethertx-compression.md) helps you decide whether you need it.
+
 ## What it is for
 
 With four bands there are borders, and your voice crosses them all the time. CFC has none. It measures your voice at hundreds of pitches at once and holds each one back by an amount that you draw. You can ask for a little at 300 Hz and a lot at 3 kHz, with everything in between following smoothly.
@@ -53,4 +55,5 @@ It starts from settings tuned on speech, so you hear a sensible result at once.
 
 - [AetherTX Guide](./aethertx-guide.md)
 - [CFC reference](./aetherial-audio.md#cfc-aethertx)
+- [Compression Explained](./aethertx-compression.md)
 - [Multiband](./aethertx-multiband.md)

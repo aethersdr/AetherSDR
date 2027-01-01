@@ -2061,10 +2061,10 @@ void MainWindow::buildMenuBar()
         logbookButton->setCursor(Qt::PointingHandCursor);
         tm.applyStyleSheet(
             logbookButton,
-            "QPushButton { background: {{color.canon.control}}; color: {{color.canon.cyan}}; "
+            "QPushButton { background: {{color.canon.key|color.canon.control}}; color: {{color.canon.keyInk|color.canon.cyan}}; "
             "border: 1px solid {{color.canon.lineHi}}; border-radius: 4px; padding: 7px 18px; "
             "font-weight: bold; font-size: 12px; }"
-            "QPushButton:hover { background: {{color.canon.nested}}; color: {{color.canon.aqua}}; }"
+            "QPushButton:hover { background: {{color.canon.key|color.canon.nested}}; color: {{color.canon.aqua}}; }"
             "QPushButton:focus { border-color: {{color.canon.sparkGold}}; }");
         // The logbook is where contributors are recognised: the gold spark
         // circles the button, as it circles the award cards there.
@@ -2129,7 +2129,7 @@ void MainWindow::buildMenuBar()
         auto* okBtn = new QPushButton(QStringLiteral("OK"));
         okBtn->setDefault(true);
         tm.applyStyleSheet(okBtn,
-            "QPushButton { background: {{color.brand.gradient}}; color: {{color.canon.onAccent}}; font-weight: bold; "
+            "QPushButton { background: {{color.canon.keyLit|color.brand.gradient}}; color: {{color.canon.onAccent}}; font-weight: bold; "
             "font-size: 12px; border: 1px solid transparent; border-radius: 4px; padding: 6px 30px; }"
             "QPushButton:hover { border-color: {{color.canon.aqua}}; }"
             "QPushButton:focus { border: 2px solid {{color.canon.aqua}}; padding: 5px 29px; }");

@@ -2,12 +2,16 @@
 
 #include "core/LogManager.h"
 #include "core/backends/IRadioBackend.h"
+#include "models/ModeVocabulary.h"
 #include "models/SliceModel.h"
 
 #include <QPointer>
 #include <QTimer>
+#include <QThread>
 #include <QDateTime>
 #include <algorithm>
+#include <atomic>
+#include <memory>
 #include <optional>
 #include <utility>
 
@@ -42,6 +46,60 @@ TxCoordinator::Context RadioModel::captureDaxTxMedia(const TxCoordinator::Produc
     if (!backendCapabilities().hasDaxStreams) { return context; }
     const DaxTxAudioPermit permit = m_daxTxAudioPermit;
     return context.withMediaPermit([permit] { return permit.permits(); });
+}
+
+void RadioModel::bindDaxTxBridge(QObject* endpoint, std::function<void(const TxCoordinator::Context&)> publish)
+{
+    if (!endpoint || !publish || QThread::currentThread() != thread() || endpoint->thread() != thread()) {
+        return;
+    }
+    retireHardwareDax();
+    m_daxBridgeProducer.invalidate();
+    disconnect(m_daxBridgeConnection);
+    m_daxBridgeProducer = registerTxProducer(endpoint);
+    m_daxBridgeConnection = connect(this, &RadioModel::daxBridgeMediaReady, endpoint, std::move(publish));
+}
+
+void RadioModel::retireHardwareDax()
+{
+    if (m_hardwareDaxLive) {
+        m_hardwareDaxLive->store(false, std::memory_order_release);
+        m_hardwareDaxLive.reset();
+        m_hardwareDaxSlice = -1;
+        m_hardwareDaxSource.clear();
+    }
+}
+
+void RadioModel::beginHardwareDax(const QString& source)
+{
+    if (!m_radioTransmitting || !m_daxBridgeProducer.valid() || m_txSessionClosing || profileLoadRadioStateWritesHeld()
+        || txTimeoutLatched() || m_txTimeoutStopping || m_txRequested || m_cwKeyActive || m_cwxActive
+        || m_transmitModel.isTuning() || !m_transmitModel.havePttMicOverride() || m_transmitModel.pttMicOverride()
+        || !m_transmitModel.daxSettled() || !m_transmitModel.daxOn() || !m_transmitModel.reportedDax().value_or(false)
+        || m_daxTxOwnershipIntent || !daxTxStreamReady()) {
+        return;
+    }
+    const SliceModel* target = txSlice();
+    if (!target || !sliceOwnedByUs(target->sliceId()) || !isDaxTxMode(target->mode())
+        || !transmitInhibitMessageForTxSlice().isEmpty()
+        || std::count_if(m_slices.cbegin(), m_slices.cend(),
+                         [](const SliceModel* s) { return s && s->isTxSlice(); }) != 1) {
+        return;
+    }
+
+    // Queued audio checks the original stream grant and this single over.
+    // Neither predicate reaches back into the model on the audio thread.
+    const auto live = std::make_shared<std::atomic_bool>(true);
+    const TxCoordinator::Context context = m_txCoordinator.hardwareDaxContext(
+        {}, m_desktopTxActor, m_daxBridgeProducer, [live, permit = m_daxTxAudioPermit, id = m_daxTxStreamId] {
+            return live->load(std::memory_order_acquire) && permit.permitsStream(id);
+        });
+    if (context.permitsDispatch(m_txCoordinator.currentTimeMs())) {
+        m_hardwareDaxLive = live;
+        m_hardwareDaxSlice = target->sliceId();
+        m_hardwareDaxSource = source;
+        emit daxBridgeMediaReady(context);
+    }
 }
 
 bool RadioModel::daxTxStreamReady() const
@@ -356,6 +414,7 @@ void RadioModel::refreshDaxTxOwnershipGuards()
     const quint64 session = m_daxTxSession;
     m_daxTxGuardTimer.stop();
     if (profileLoadRadioStateWritesHeld()) {
+        retireHardwareDax();
         const qint64 remaining = m_profileLoadRadioStateWriteHoldUntilMs
             - QDateTime::currentMSecsSinceEpoch();
         m_daxTxGuardTimer.start(static_cast<int>(std::clamp<qint64>(remaining + 1, 1, 60000)));
@@ -386,6 +445,7 @@ void RadioModel::interruptDaxTxOwnership(const QString& reason)
 
 void RadioModel::resetDaxTxOwnership()
 {
+    retireHardwareDax();
     m_daxTxGuardTimer.stop();
     m_daxTxSelectionRxObserved = false;
     retireDaxTxInputs();
