@@ -145,9 +145,10 @@ public:
     QMetaObject::Connection subscribePcm(QObject* context, PcmSink sink) override;
     QMetaObject::Connection bindPcmQueue(QObject* context, PcmSink enqueue) override;
     QMetaObject::Connection subscribeIq(QObject* context, IqSink sink) override;
-    void bindControl(QObject* context, std::function<void(int, quint64)> create,
-                     std::function<void(quint32, int, quint64)> remove,
-                     std::function<void(int, quint32)> retired) override;
+    [[nodiscard]] ControlConnections bindControl(
+        QObject* context, std::function<void(int, quint64)> create,
+        std::function<void(quint32, int, quint64)> remove,
+        std::function<void(int, quint32)> retired) override;
     bool currentDaxRemoval(quint32 id, quint64 session) const override;
     bool currentDaxCommand(int channel, quint64 ticket) const override;
     quint64 pcmBlocks() const override { return m_pcmBlocks.load(); }

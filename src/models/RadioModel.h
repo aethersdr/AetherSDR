@@ -2063,6 +2063,7 @@ private:
     void reconcileMicrophoneRoute(const AudioStreamDelta& delta, quint32 localHandle);
     void applyAudioStreamDelta(const AudioStreamDelta& delta);
     DaxReceive* m_daxReceive{};
+    DaxReceive::ControlConnections m_daxControl;
     void applyDaxStreamDelta(const AudioStreamDelta& delta);
     void retireDaxStream(quint32 id);
     struct AudioStreamIdentity {

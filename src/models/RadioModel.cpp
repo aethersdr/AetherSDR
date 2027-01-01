@@ -1220,13 +1220,10 @@ void RadioModel::setupBackend(const QString& family)
     connect(m_backend.get(), &IRadioBackend::ntpSourceChanged, this,
             [this](const NtpSourceDelta& delta) { applyNtpSourceChanges(delta); });
 
-    // The PanadapterStream connects below exist only on Flex and Sim; a backend
-    // carrying its own IQ has no m_panStream. Each is guarded individually, not by an
-    // early return, because transport and backend signals interleaved
-    // below are still needed by such a backend.
-
+    // Disconnecting does not recall a command already queued by the worker.
+    m_daxControl.disconnect();
     if (m_daxReceive) {
-        m_daxReceive->bindControl(this, [this, generation](int ch, quint64 ticket) {
+        m_daxControl = m_daxReceive->bindControl(this, [this, generation](int ch, quint64 ticket) {
             if (generation != m_backendReceiverGeneration || !m_daxReceive
                 || !m_daxReceive->currentDaxCommand(ch, ticket)) { return; }
             if (!isConnected()) {
@@ -1324,13 +1321,6 @@ void RadioModel::setupBackend(const QString& family)
             this, &RadioModel::applyBackendLinkStats);
 
     wireBackendReceiveData();
-    // Only the simulator's compatibility producer still emits raw meter batches.
-    if (m_panStream && !backendReceiveTelemetry())
-    connect(m_panStream, &PanadapterStream::meterDataReady, this,
-            [this, generation](auto&&... values) {
-        if (generation != m_backendReceiverGeneration) return;
-        m_meterModel.updateValues(std::forward<decltype(values)>(values)...);
-    });
 
     // Seed a fresh backend with the mic level the model holds, so its memory
     // matches the slider until its own stored level is applied at connect
@@ -1875,8 +1865,7 @@ void RadioModel::teardownBackend()
         resetSetupObservations();
         return;
     }
-    if (m_panStream)
-        QObject::disconnect(m_panStream, nullptr, this, nullptr);
+    m_daxControl.disconnect();
     QObject::disconnect(m_backend.get(), nullptr, this, nullptr);
     // Null the transitional alias BEFORE destroying the backend so any status
     // slot running during teardown fails closed instead of dereferencing a
@@ -3084,13 +3073,7 @@ RadioModel::~RadioModel()
         }
     }
     restoreTuneInhibit();
-    // Disconnect RadioModel's own connections to the wire objects BEFORE they
-    // are torn down, to prevent use-after-free (ASAN). (#502) The objects are
-    // still alive here — the backend owns them and destroys them next. The WAN
-    // connection also delivers status lines — sever it too so a late WAN
-    // status can't reach a half-destroyed backend. (#4065 review)
-    if (m_panStream)                    // likewise
-        QObject::disconnect(m_panStream, nullptr, this, nullptr);
+    m_daxControl.disconnect();
 
     // Destroy the backend, which owns the RadioConnection + PanadapterStream and
     // their worker threads: ~FlexBackend runs the exact #502 teardown ordering
