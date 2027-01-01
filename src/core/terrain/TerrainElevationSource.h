@@ -2,7 +2,6 @@
 
 #include "core/terrain/TerrainAnalysis.h"
 
-#include <QElapsedTimer>
 #include <QHash>
 #include <QImage>
 #include <QList>
@@ -36,14 +35,19 @@ enum class TerrainElevationError {
 // What the map server learns: that someone at this internet address is within
 // one map square, 2.4 to 4.9 km across. Every request asks for the same whole
 // block of squares around it, so neither the exact position nor the direction
-// can be told from the requests. Tiles are kept on disk and never asked for
-// again. Positions are not logged or stored; the kept tiles name the squares.
+// can be told from the requests. Tiles are kept on disk, the newest kMaxKeptTiles
+// of them. Positions are not logged or stored; the kept tiles name the squares.
+//
+// Consent and the pause after a server error are shared by every instance. Use
+// them all from one thread.
 class TerrainElevationSource : public QObject {
     Q_OBJECT
 public:
     static constexpr double kMaxLatitude = 84.0;
     static constexpr double kStepMeters = 30.0;
     static constexpr int kPoints = 147;
+    // About 40 MB, and at least 16 places.
+    static constexpr int kMaxKeptTiles = 400;
 
     // `cacheDir` empty means the application's cache folder.
     explicit TerrainElevationSource(QNetworkAccessManager* network, QString cacheDir = {},
@@ -55,9 +59,9 @@ public:
     void requestProfile(double latitude, double longitude, double bearingDegrees);
     void cancel();
 
-    // Saves the operator's choice. Turning it off stops downloads at once;
-    // tiles already on disk still work.
-    void setDownloadsEnabled(bool enabled);
+    // Saves the operator's choice. Turning it off stops the downloads of every
+    // instance at once; tiles already on disk still work.
+    static void setDownloadsEnabled(bool enabled);
 
     // Deletes every kept tile. False if some could not be deleted.
     bool clearCache();
@@ -86,6 +90,7 @@ private:
     void finish();
     void fail(TerrainElevationError error);
     void stopReplies();
+    void store(const Tile& tile, const QByteArray& bytes);
     // Metres, or NaN where the data is missing.
     double heightAt(double latitude, double longitude) const;
     double pixelHeight(qint64 column, qint64 row) const;
@@ -103,7 +108,6 @@ private:
     QHash<Tile, QImage> m_tiles;
     QList<Tile> m_waiting;
     QList<QPointer<QNetworkReply>> m_replies;
-    QElapsedTimer m_serverPause;
 };
 
 } // namespace AetherSDR

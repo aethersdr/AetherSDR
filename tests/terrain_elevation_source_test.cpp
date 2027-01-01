@@ -20,6 +20,7 @@
 #include <cmath>
 #include <cstdio>
 #include <cstring>
+#include <functional>
 #include <optional>
 
 using namespace AetherSDR;
@@ -56,19 +57,29 @@ QByteArray tileBytes(const QUrl& url)
     return bytes;
 }
 
+// What the server sends. `status` is the HTTP status.
+struct Answer {
+    int status{200};
+    std::function<QByteArray(const QUrl&)> body{tileBytes};
+};
+
 class TileReply final : public QNetworkReply {
 public:
-    TileReply(const QNetworkRequest& request, bool answer, QObject* parent)
+    TileReply(const QNetworkRequest& request, const std::optional<Answer>& answer, QObject* parent)
         : QNetworkReply(parent)
     {
         setRequest(request);
         setUrl(request.url());
         open(QIODevice::ReadOnly | QIODevice::Unbuffered);
         if (answer) {
-            QTimer::singleShot(0, this, [this] {
+            QTimer::singleShot(0, this, [this, answer = *answer] {
                 if (!isFinished()) {
-                    m_bytes = tileBytes(url());
-                    setAttribute(QNetworkRequest::HttpStatusCodeAttribute, 200);
+                    m_bytes = answer.body(url());
+                    setAttribute(QNetworkRequest::HttpStatusCodeAttribute, answer.status);
+                    emit downloadProgress(m_bytes.size(), -1);
+                    if (isFinished()) {
+                        return;
+                    }
                     setFinished(true);
                     emit finished();
                 }
@@ -102,7 +113,7 @@ private:
 
 class TileNetwork final : public QNetworkAccessManager {
 public:
-    bool answer{true};
+    std::optional<Answer> answer{Answer{}};
     QSet<QString> urls;
     QList<QPointer<TileReply>> replies;
 
@@ -188,10 +199,11 @@ int main(int argc, char** argv)
     }
     {
         TileNetwork network;
-        network.answer = false;
+        network.answer.reset();
         TerrainElevationSource source(&network, dir.filePath(QStringLiteral("c")));
-        source.setDownloadsEnabled(true);
-        QTimer::singleShot(0, &source, [&] { source.setDownloadsEnabled(false); });
+        TerrainElevationSource::setDownloadsEnabled(true);
+        // From elsewhere in the app, not through the source that is downloading.
+        QTimer::singleShot(0, &app, [] { TerrainElevationSource::setDownloadsEnabled(false); });
         const Outcome outcome = run(source, kLatitudeA, kLongitudeA, 90.0);
         bool stopped = !network.replies.isEmpty();
         for (const QPointer<TileReply>& reply : std::as_const(network.replies)) {
@@ -199,6 +211,55 @@ int main(int argc, char** argv)
         }
         check(outcome.error == TerrainElevationError::DownloadsOff && stopped,
               "turning downloads off stops the ones under way");
+    }
+    {
+        // Each of these must end the request, and keep nothing.
+        const auto painted = [](QSize size, const QColor& color) {
+            return [size, color](const QUrl&) {
+                QImage image(size, QImage::Format_RGB888);
+                image.fill(color);
+                QByteArray bytes;
+                QBuffer buffer(&bytes);
+                buffer.open(QIODevice::WriteOnly);
+                image.save(&buffer, "PNG");
+                return bytes;
+            };
+        };
+        struct Case {
+            const char* name;
+            Answer answer;
+            TerrainElevationError error;
+        };
+        const std::vector<Case> cases{
+            {"a redirect is not followed", {302, tileBytes}, TerrainElevationError::Network},
+            {"a tile of the wrong size is refused", {200, painted({512, 512}, Qt::white)},
+             TerrainElevationError::BadData},
+            {"a gap in the data is not ground", {200, painted({256, 256}, Qt::black)},
+             TerrainElevationError::BadData},
+            {"an oversized reply is refused",
+             {200, [](const QUrl&) { return QByteArray(2 * 1024 * 1024, 'x'); }},
+             TerrainElevationError::BadData},
+            {"a server error is reported as busy", {503, tileBytes},
+             TerrainElevationError::ServerBusy},
+        };
+        TerrainElevationSource::setDownloadsEnabled(true);
+        for (const Case& item : cases) {
+            TileNetwork network;
+            network.answer = item.answer;
+            QTemporaryDir cache;
+            TerrainElevationSource source(&network, cache.path());
+            check(run(source, kLatitudeA, kLongitudeA, 90.0).error == item.error
+                      && network.urls.size() > 0,
+                  item.name);
+        }
+        TileNetwork network;
+        TerrainElevationSource another(&network, dir.filePath(QStringLiteral("d")));
+        check(run(another, kLatitudeA, kLongitudeA, 90.0).error
+                      == TerrainElevationError::ServerBusy
+                  && network.urls.isEmpty(),
+              "the pause after a server error holds for a new source");
+        check(run(another, 84.5, 0.0, 0.0).error == TerrainElevationError::BadPosition,
+              "a position too near a pole is refused");
     }
     return g_failures == 0 ? 0 : 1;
 }

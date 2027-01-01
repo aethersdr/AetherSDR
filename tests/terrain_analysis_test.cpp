@@ -141,6 +141,11 @@ int main()
         ok &= expect(parseTerrainProfile("feet\n0 100\n30 nan\n").error
                          == TerrainProfileError::BadLine,
                      "a height that is not a number is refused");
+        ok &= expect(parseTerrainProfile("\xEF\xBB\xBF" "feet\n0 100\n30 90\n").points.size() == 2,
+                     "a byte order mark does not hide the units");
+        const TerrainProfileResult far = parseTerrainProfile("meters\n0 1\n1e308 1\n");
+        ok &= expect(far.error == TerrainProfileError::OutOfRange && far.line == 3,
+                     "a distance that overflows in feet is refused, with its line");
     }
 
     {
@@ -148,6 +153,12 @@ int main()
         request.profile = {{0.0, 0.0}, {100.0, 10.0}, {100.0, 20.0}};
         request.elements = {{70.0, false}};
         ok &= expect(!analyzeTerrain(request), "a profile that doubles back is refused");
+        request.profile = {{0.0, 0.0}, {100.0, 10.0}};
+        request.ground.conductivitySm = 1e308;
+        ok &= expect(!analyzeTerrain(request), "an impossible conductivity is refused");
+        request.ground = {};
+        request.profile = {{0.0, 0.0}, {1e-320, 40.0}};
+        ok &= expect(!analyzeTerrain(request), "points on top of each other are refused");
         request.profile = {{0.0, 0.0}, {100.0, 10.0}};
         const std::atomic<bool> cancelled{true};
         ok &= expect(!analyzeTerrain(request, &cancelled), "a cancelled run returns nothing");

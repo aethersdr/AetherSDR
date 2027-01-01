@@ -670,13 +670,21 @@ bool isValidTerrainRequest(const TerrainRequest& request)
         || profile.front().distanceFt != 0.0) {
         return false;
     }
+    double lowest = kTerrainMaxHeightFt;
+    double highest = -kTerrainMaxHeightFt;
     for (std::size_t i = 0; i < profile.size(); ++i) {
         if (!std::isfinite(profile[i].distanceFt) || !std::isfinite(profile[i].heightFt)
             || profile[i].distanceFt > kTerrainMaxDistanceFt
             || std::abs(profile[i].heightFt) > kTerrainMaxHeightFt
-            || (i > 0 && profile[i].distanceFt <= profile[i - 1].distanceFt)) {
+            || (i > 0
+                && profile[i].distanceFt - profile[i - 1].distanceFt < kTerrainMinSpacingFt)) {
             return false;
         }
+        lowest = std::min(lowest, profile[i].heightFt);
+        highest = std::max(highest, profile[i].heightFt);
+    }
+    if (highest - lowest > kTerrainMaxReliefFt) {
+        return false;
     }
     if (request.elements.empty() || request.elements.size() > kTerrainMaxElements
         || !std::ranges::all_of(request.elements, [](const TerrainAntennaElement& element) {
@@ -686,9 +694,10 @@ bool isValidTerrainRequest(const TerrainRequest& request)
         return false;
     }
     return request.frequencyMhz >= 1.8 && request.frequencyMhz <= 54.0
-        && std::isfinite(request.ground.relativePermittivity)
-        && request.ground.relativePermittivity >= 1.0
-        && std::isfinite(request.ground.conductivitySm) && request.ground.conductivitySm >= 0.0;
+        && request.ground.relativePermittivity >= kTerrainMinPermittivity
+        && request.ground.relativePermittivity <= kTerrainMaxPermittivity
+        && request.ground.conductivitySm >= 0.0
+        && request.ground.conductivitySm <= kTerrainMaxConductivitySm;
 }
 
 std::optional<TerrainPattern> analyzeTerrain(const TerrainRequest& request,

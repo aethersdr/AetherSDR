@@ -1,3 +1,10 @@
+// The full-wave method is ported from LU5DX Terrain Analyzer (engine.js),
+// https://github.com/LU5DX/lu5dx-terrain-analyzer
+// Copyright (C) 2026 LU5DX
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Changed for AetherSDR in 2027: rewritten in C++, horizontal polarization and
+// one kind of ground only, several sources in one march.
+
 #include "core/terrain/TerrainFullWave.h"
 
 #include <algorithm>

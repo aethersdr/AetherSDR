@@ -1168,6 +1168,7 @@ No tile is in AetherSDR. The credits the data's owners require are in
 TerrainElevationSource::attribution().
 
   Authors:   Mapzen and the data owners credited there
-  License:   Differs by region; see
+  Copyright: The owners named in attribution(); the U.S. data has none
+  License:   Public domain, CC-BY, OGL and others, by region; the full list is at
              https://github.com/tilezen/joerd/blob/master/docs/attribution.md
   Source:    https://registry.opendata.aws/terrain-tiles/

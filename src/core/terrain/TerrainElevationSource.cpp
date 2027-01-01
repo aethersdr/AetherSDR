@@ -3,8 +3,12 @@
 #include "core/NetworkDiagnostics.h"
 #include "core/terrain/TerrainSettings.h"
 
+#include <QBuffer>
+#include <QDateTime>
 #include <QDir>
+#include <QElapsedTimer>
 #include <QFile>
+#include <QImageReader>
 #include <QNetworkAccessManager>
 #include <QNetworkReply>
 #include <QNetworkRequest>
@@ -31,6 +35,8 @@ constexpr double kReachM =
 constexpr int kTilePixels = 256;
 // Pixels of about 19 m at the equator and 9 m at 60 degrees.
 constexpr int kFinestZoom = 13;
+// The zoom used at kMaxLatitude.
+constexpr int kCoarsestZoom = 10;
 // Squares shrink towards the poles. Below this size use the next coarser zoom,
 // which keeps both the download and the revealed square about the same.
 constexpr double kSmallestTileM = 2400.0;
@@ -66,10 +72,14 @@ double rowLatitude(double row, int zoom)
     return std::atan(std::sinh(kPi * (1.0 - 2.0 * row / std::exp2(zoom)))) / kRadPerDeg;
 }
 
+// Decided for a whole row of the coarsest squares, so every position in a
+// square gets the same answer and the requests do not show where in it one is.
 int zoomFor(double latitude)
 {
+    const double row = std::floor(tileRow(latitude, kCoarsestZoom)) + 0.5;
+    const double middle = rowLatitude(row, kCoarsestZoom);
     int zoom = kFinestZoom;
-    while (tileMeters(latitude, zoom) < kSmallestTileM) {
+    while (zoom > kCoarsestZoom && tileMeters(middle, zoom) < kSmallestTileM) {
         --zoom;
     }
     return zoom;
@@ -77,11 +87,29 @@ int zoomFor(double latitude)
 
 QImage decodeTile(const QByteArray& bytes)
 {
-    const QImage image = QImage::fromData(bytes, "PNG");
-    if (image.width() != kTilePixels || image.height() != kTilePixels) {
+    QBuffer buffer;
+    buffer.setData(bytes);
+    buffer.open(QIODevice::ReadOnly);
+    // Check the size before decoding: a small file can claim a huge image.
+    QImageReader reader(&buffer, "PNG");
+    if (reader.size() != QSize(kTilePixels, kTilePixels)) {
         return {};
     }
-    return image.convertToFormat(QImage::Format_RGB888);
+    return reader.read().convertToFormat(QImage::Format_RGB888);
+}
+
+// Shared by every instance, so a new one cannot get round a pause or keep
+// downloading after the operator said no.
+QList<TerrainElevationSource*>& sources()
+{
+    static QList<TerrainElevationSource*> list;
+    return list;
+}
+
+QElapsedTimer& serverPause()
+{
+    static QElapsedTimer timer;
+    return timer;
 }
 
 } // namespace
@@ -96,10 +124,12 @@ TerrainElevationSource::TerrainElevationSource(QNetworkAccessManager* network, Q
         m_cacheDir = QStandardPaths::writableLocation(QStandardPaths::CacheLocation)
             + QStringLiteral("/terrain");
     }
+    sources().append(this);
 }
 
 TerrainElevationSource::~TerrainElevationSource()
 {
+    sources().removeOne(this);
     cancel();
 }
 
@@ -187,11 +217,16 @@ void TerrainElevationSource::requestProfile(double latitude, double longitude,
         QImage image;
         if (file.open(QIODevice::ReadOnly)) {
             image = decodeTile(file.read(kMaxTileBytes));
+            file.close();
         }
         if (image.isNull()) {
             m_waiting.append(tile);
         } else {
             m_tiles.insert(tile, image);
+            // The age decides which tiles are dropped first.
+            if (file.open(QIODevice::ReadWrite | QIODevice::ExistingOnly)) {
+                file.setFileTime(QDateTime::currentDateTime(), QFileDevice::FileModificationTime);
+            }
         }
     }
     if (m_waiting.isEmpty()) {
@@ -206,7 +241,7 @@ void TerrainElevationSource::requestProfile(double latitude, double longitude,
         failLater(TerrainElevationError::DownloadsOff);
         return;
     }
-    if (m_serverPause.isValid() && !m_serverPause.hasExpired(kServerPauseMs)) {
+    if (serverPause().isValid() && !serverPause().hasExpired(kServerPauseMs)) {
         failLater(TerrainElevationError::ServerBusy);
         return;
     }
@@ -219,6 +254,10 @@ void TerrainElevationSource::requestProfile(double latitude, double longitude,
 
 void TerrainElevationSource::startDownloads()
 {
+    if (!m_waiting.isEmpty() && !TerrainSettings::elevationDownloads()) {
+        fail(TerrainElevationError::DownloadsOff);
+        return;
+    }
     while (m_network && !m_waiting.isEmpty() && m_replies.size() < kParallelDownloads) {
         const Tile tile = m_waiting.takeFirst();
         QNetworkRequest request(QUrl(
@@ -252,7 +291,7 @@ void TerrainElevationSource::onFinished(QNetworkReply* reply, const Tile& tile)
     reply->deleteLater();
     const int status = reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
     if (status == 403 || status == 429 || status >= 500) {
-        m_serverPause.start();
+        serverPause().start();
         fail(TerrainElevationError::ServerBusy);
         return;
     }
@@ -266,17 +305,29 @@ void TerrainElevationSource::onFinished(QNetworkReply* reply, const Tile& tile)
         fail(TerrainElevationError::BadData);
         return;
     }
-    // A tile that cannot be kept still serves this request.
-    QSaveFile file(tilePath(tile));
-    if (QDir().mkpath(m_cacheDir) && file.open(QIODevice::WriteOnly)) {
-        file.write(bytes);
-        file.commit();
-    }
+    store(tile, bytes);
     m_tiles.insert(tile, image);
     if (m_waiting.isEmpty() && m_replies.isEmpty()) {
         finish();
     } else {
         startDownloads();
+    }
+}
+
+// A tile that cannot be kept still serves the request under way.
+void TerrainElevationSource::store(const Tile& tile, const QByteArray& bytes)
+{
+    QSaveFile file(tilePath(tile));
+    if (!QDir().mkpath(m_cacheDir) || !file.open(QIODevice::WriteOnly)) {
+        return;
+    }
+    file.write(bytes);
+    file.commit();
+    const QDir dir(m_cacheDir);
+    const QStringList kept =
+        dir.entryList({QStringLiteral("*-*-*.png")}, QDir::Files, QDir::Time);
+    for (qsizetype i = kMaxKeptTiles; i < kept.size(); ++i) {
+        QFile::remove(dir.filePath(kept[i]));
     }
 }
 
@@ -378,8 +429,20 @@ void TerrainElevationSource::stopReplies()
 void TerrainElevationSource::setDownloadsEnabled(bool enabled)
 {
     TerrainSettings::setElevationDownloads(enabled);
-    if (!enabled && (!m_replies.isEmpty() || !m_waiting.isEmpty())) {
-        fail(TerrainElevationError::DownloadsOff);
+    if (enabled) {
+        return;
+    }
+    // A slot on failed() may create or delete sources.
+    QList<QPointer<TerrainElevationSource>> running;
+    for (TerrainElevationSource* source : sources()) {
+        if (!source->m_replies.isEmpty() || !source->m_waiting.isEmpty()) {
+            running.append(source);
+        }
+    }
+    for (const QPointer<TerrainElevationSource>& source : running) {
+        if (source) {
+            source->fail(TerrainElevationError::DownloadsOff);
+        }
     }
 }
 

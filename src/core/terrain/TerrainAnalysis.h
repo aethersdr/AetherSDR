@@ -81,11 +81,19 @@ inline constexpr std::size_t kTerrainMaxElements = 4;
 inline constexpr std::size_t kTerrainMaxPoints = 1000;
 inline constexpr double kTerrainMaxDistanceFt = 50000.0;
 inline constexpr double kTerrainMaxHeightFt = 40000.0;
+// Between the lowest and the highest point of one profile.
+inline constexpr double kTerrainMaxReliefFt = 20000.0;
+inline constexpr double kTerrainMinSpacingFt = 0.1;
 inline constexpr double kTerrainMaxElementFt = 1000.0;
+// Dry sand is about 2, and water 81.
+inline constexpr double kTerrainMinPermittivity = 2.0;
+inline constexpr double kTerrainMaxPermittivity = 100.0;
+// Sea water is 5; the top of the range stands in for a perfect conductor.
+inline constexpr double kTerrainMaxConductivitySm = 1e7;
 
 // True if the request can be analysed: 2 to kTerrainMaxPoints finite points
 // starting at distance 0 with rising distances, 1 to 4 elements above ground,
-// 1.8 to 54 MHz, a physical ground, and nothing beyond the limits above.
+// 1.8 to 54 MHz, and everything within the limits above.
 bool isValidTerrainRequest(const TerrainRequest& request);
 
 // Runs for many seconds on the longest profiles at the highest frequencies: call it off the GUI thread.

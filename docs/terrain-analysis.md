@@ -75,7 +75,8 @@ do not all pass. The feature stays experimental.
 - The first two angles, 0.25 and 0.5 degrees, are not modelled, and `FullWave` is
   unreliable up to about 1 degree.
 - `FullWave` is weaker where the ground falls steeply, by about 8 degrees or more.
-- Profiles reach 50,000 ft at most. The longest takes 12 seconds at 54 MHz on a
+- Profiles reach 50,000 ft at most, with at most 20,000 ft between the lowest and
+  highest point. The longest takes 12 seconds at 54 MHz on a
   desktop computer; 14,400 ft at 14 MHz takes 0.1 seconds.
 
 ## Terrain from public elevation data
@@ -93,12 +94,12 @@ caller can forget to check.
   there is interested in one map square, 2.4 to 4.9 km across. Every profile from
   that square asks for the same whole block of 9 to 25 squares, so the requests
   show neither the exact position nor the direction.
-- **What is kept:** the tiles, in the application's cache folder, so each is
-  asked for once. Their names show which squares were used. `clearCache()`
-  deletes them. Positions are not stored or logged.
-- **Turning it off** stops downloads under way. Tiles already kept still work.
+- **What is kept:** the newest 400 tiles, about 40 MB, in the application's cache
+  folder. Their names show which squares were used. `clearCache()` deletes them.
+  Positions are not stored or logged.
+- **Turning it off** stops every download under way, whoever started it. Tiles already kept still work.
 - **Server errors:** nothing is retried by itself. If the server refuses or
-  fails, no request is sent for a minute.
+  has an error, no source sends a request for a minute.
 
 `TerrainElevationSource::attribution()` must be shown wherever a profile is.
 
@@ -113,7 +114,8 @@ Checked against the USGS point service at ten points on two profiles: within
 
 ## Comparison with published HFTA examples
 
-These rules were fixed before any published result was read.
+These rules were fixed before any published result was read. The Git history
+cannot show this, because the rules and the results were committed together.
 
 - **Settings:** the example's own terrain, frequency, heights and antenna, with
   the model under test. Soil is as stated, or average (13, 0.005 S/m) if not stated.

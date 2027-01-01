@@ -2,6 +2,7 @@
 
 #include <QList>
 
+#include <algorithm>
 #include <cmath>
 
 namespace AetherSDR {
@@ -38,9 +39,12 @@ TerrainProfileResult parseTerrainProfile(const QByteArray& data, std::optional<T
     }
 
     TerrainProfileResult result;
+    std::vector<int> lineNumbers;
     bool first = true;
     int number = 0;
-    const QList<QByteArray> lines = data.split('\n');
+    // Windows Notepad may start the file with a byte order mark.
+    const bool marked = data.startsWith("\xEF\xBB\xBF");
+    const QList<QByteArray> lines = (marked ? data.mid(3) : data).split('\n');
     for (const QByteArray& raw : lines) {
         ++number;
         const QByteArray line = raw.simplified();
@@ -67,9 +71,10 @@ TerrainProfileResult parseTerrainProfile(const QByteArray& data, std::optional<T
         }
         if (result.points.empty() ? distance != 0.0
                                   : distance <= result.points.back().distanceFt) {
-            return failure(TerrainProfileError::BadPoints);
+            return failure(TerrainProfileError::BadPoints, number);
         }
         result.points.push_back({distance, height});
+        lineNumbers.push_back(number);
     }
     if (result.points.size() < 2) {
         return failure(TerrainProfileError::BadPoints);
@@ -81,6 +86,21 @@ TerrainProfileResult parseTerrainProfile(const QByteArray& data, std::optional<T
         for (TerrainPoint& point : result.points) {
             point.distanceFt *= kFeetPerMeter;
             point.heightFt *= kFeetPerMeter;
+        }
+    }
+    double lowest = kTerrainMaxHeightFt;
+    double highest = -kTerrainMaxHeightFt;
+    for (std::size_t i = 0; i < result.points.size(); ++i) {
+        const TerrainPoint& point = result.points[i];
+        if (i > 0 && point.distanceFt - result.points[i - 1].distanceFt < kTerrainMinSpacingFt) {
+            return failure(TerrainProfileError::BadPoints, lineNumbers[i]);
+        }
+        lowest = std::min(lowest, point.heightFt);
+        highest = std::max(highest, point.heightFt);
+        if (point.distanceFt > kTerrainMaxDistanceFt
+            || std::abs(point.heightFt) > kTerrainMaxHeightFt
+            || highest - lowest > kTerrainMaxReliefFt) {
+            return failure(TerrainProfileError::OutOfRange, lineNumbers[i]);
         }
     }
     return result;
