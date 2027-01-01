@@ -142,7 +142,7 @@ The **WSPR beacon** group sends a single WSPR transmission.
 
 **Transmit once** arms one transmission for the next even UTC minute; it does not repeat. The button becomes **Cancel** while armed. The status line shows progress, then **Complete**.
 
-On a FlexRadio, the beacon waits for the radio to confirm this computer's DAX TX stream before it transmits. If you already selected the stream, it stays selected after the beacon ends.
+On a FlexRadio, the beacon waits for the radio to confirm this computer's DAX TX stream before it transmits. If you already selected the stream, it stays selected after the beacon ends. Otherwise the beacon deselects it again, even if the radio confirms the selection late.
 
 Screen readers receive an announcement when the beacon refuses to start, stops or completes.
 

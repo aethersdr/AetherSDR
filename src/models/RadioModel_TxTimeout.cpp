@@ -230,7 +230,12 @@ void RadioModel::expireTransmitTimeout()
         });
         cancelLocalTransmit();
     }
-    if (!current()) { return; }
+    if (!current()) {
+        // The transmitter changed hands during the stop. Nothing else would
+        // announce the latch that poll() set.
+        if (alive && session == controlSession()) { publishTxTimeoutLatch(false); }
+        return;
+    }
     QString message = tr("Transmit time-out: transmission stopped after %1 s.").arg(afterS);
     message += QLatin1Char(' ') + (m_radioPttObservedDown
         ? tr("The radio's PTT input is still held: release it before keying again.")

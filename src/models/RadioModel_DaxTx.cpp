@@ -381,7 +381,7 @@ void RadioModel::interruptDaxTxOwnership(const QString& reason)
     ++m_daxTxCreateTicket;
     m_daxTxCreatePending = false;
     m_daxTxUncertain = m_daxTxUncertain || written;
-    finishDaxTxOwnership(false, reason);
+    finishDaxTxOwnership(false, reason, written);
 }
 
 void RadioModel::resetDaxTxOwnership()
@@ -484,10 +484,11 @@ void RadioModel::observeDaxTxStream(const DaxTxStreamDelta& delta)
         m_daxTxClientHandle = *delta.clientHandle;
     }
     if (delta.invalidTx) {
+        const bool maybeSelected = !m_daxTxOwnershipIntent || daxTxOwnershipWritten();
         m_daxTxKnown = false;
         m_daxTxActive = false;
         ++m_daxTxIncarnation;
-        finishDaxTxOwnership(false, tr("The radio's DAX TX status was malformed."));
+        finishDaxTxOwnership(false, tr("The radio's DAX TX status was malformed."), maybeSelected);
         if (!self || session != m_daxTxSession) { return; }
     } else if (delta.tx && m_daxTxClientHandle == ourClientHandle()) {
         m_daxTxKnown = true;
@@ -656,15 +657,15 @@ void RadioModel::completeDaxTxOwnership()
     }
 }
 
-void RadioModel::finishDaxTxOwnership(bool success, const QString& reason)
+void RadioModel::finishDaxTxOwnership(bool success, const QString& reason, bool maybeSelected)
 {
     const QPointer<RadioModel> self(this);
     const quint64 session = m_daxTxSession;
     if (m_daxTxOwnershipIntent) { m_daxTxOwnershipIntent->guard.revoke(); }
     if (!success) {
-        // An unconfirmed or retired take cannot justify a later deselect,
+        // A refused take or a retired stream leaves nothing to hand back,
         // even if a new stream has the same numeric ID.
-        m_wsprTxYieldAfterUse = false;
+        if (!maybeSelected) { m_wsprTxYieldAfterUse = false; }
         m_daxTxCreateGuard.revoke();
         ++m_daxTxCreateTicket;
         m_daxTxCreatePending = false;
@@ -692,7 +693,10 @@ void RadioModel::expireDaxTxOwnership(quint64 ticket)
     m_daxTxCreatePending = false;
     m_daxTxOwnershipIntent.reset();
     m_daxTxUncertain = m_daxTxUncertain || written;
-    m_wsprTxYieldAfterUse = false;
+    // The radio can still apply a take that was sent. Uncertainty keeps the
+    // operator from selecting this stream until the next report, so a late
+    // tx=1 is the beacon's own and goes back.
+    if (!written) { m_wsprTxYieldAfterUse = false; }
     m_wsprTxReleaseWhenReady = false;
     m_daxTxOutcome = QStringLiteral("timed-out");
     m_daxTxError = tr("DAX TX stream selection was not confirmed. No retry or rollback was sent.");

@@ -18,6 +18,7 @@
 #include <QStringList>
 
 #include <cstdio>
+#include <functional>
 #include <memory>
 #include <optional>
 #include <utility>
@@ -78,6 +79,7 @@ public:
     quint32 client{kClient};
     bool connected{true};
     int keys{0};
+    std::function<void()> onUnkey;
     AudioStreamCompletion created;
     ReceiveDispatch requestAudioStream(const AudioStreamRequest& input,
                                        const AudioStreamCompletion& done) override
@@ -117,6 +119,7 @@ public:
     void setKeying(bool on, const TxCoordinator::Operation&, const TxCoordinator::Completion&) override
     {
         if (on) { ++keys; }
+        else if (onUnkey) { std::exchange(onUnkey, {})(); }
     }
     QString sendCwText(const QString&, const TxCoordinator::Operation&,
                        const TxCoordinator::Completion&) override { return {}; }
@@ -249,6 +252,25 @@ void handoff()
     check(!f.radio.txTimeoutLatched(), "actual idle releases the latch");
 }
 
+void handoffDuringStop()
+{
+    qint64 now = 0;
+    Fixture f;
+    f.backend->policy.timeoutScope = Policy::TimeoutScope::LocalClient;
+    f.backend->policy.stateSource = Policy::StateSource::Interlock;
+    Access::clock(f.radio, now);
+    Access::interlock(f.radio, kClient, QStringLiteral("TRANSMITTING"));
+    int latches = 0;
+    int expiries = 0;
+    QObject::connect(&f.radio, &RadioModel::txTimeoutLatchChanged, &f.radio, [&](bool on) { latches += on; });
+    QObject::connect(&f.radio, &RadioModel::txTimeoutExpired, &f.radio, [&] { ++expiries; });
+    f.backend->onUnkey = [&] { Access::interlock(f.radio, kOther); };
+    now = 180'000;
+    Access::tick(f.radio);
+    check(f.radio.txTimeoutLatched() && latches == 1 && expiries == 0,
+          "a handoff during the stop still announces the latch");
+}
+
 void routes()
 {
     Fixture f;
@@ -372,11 +394,56 @@ void selection()
         } else {
             f.reply(false);
         }
-        f.stream(true);
         check(!f.request.valid() && !f.ready() && f.backend->selections.size() == 1,
-              "late success never revives an ended request or retries the command");
+              "an ended request is not retried");
         f.release();
-        check(!f.held() && f.backend->selections.size() == 1, "no rollback after refusal or timeout");
+        f.stream(true);
+        check(!f.held() && !f.ready(), "late success never revives an ended request");
+        check(f.backend->selections.size() == (expire ? 2u : 1u)
+                  && f.backend->selections.back().take != expire,
+              "a take applied after the time-out is handed back, a refused one is not");
+    }
+
+    // The radio answers the expired take with tx=0. The next selection is the operator's.
+    Fixture settled;
+    settled.dax(false);
+    check(settled.prepare(), "selection before an unanswered take");
+    Access::expire(settled.radio);
+    settled.release();
+    settled.stream(false);
+    settled.stream(true);
+    check(settled.backend->selections.size() == 1 && settled.radio.daxTxStreamReady(),
+          "a fresh deselected report ends the beacon's claim");
+
+    Fixture reused;
+    reused.dax(false);
+    check(reused.prepare(), "selection before the stream is replaced");
+    Access::expire(reused.radio);
+    reused.release();
+    reused.stream(false, true);
+    reused.stream(true);
+    check(reused.backend->selections.size() == 1, "a reused stream ID is never handed back");
+
+    for (bool confirmed : {true, false}) {
+        Fixture f;
+        f.dax(false);
+        check(f.prepare(), "selection before a malformed report");
+        if (confirmed) {
+            f.reply(true);
+            f.stream(true);
+            check(f.ready(), "take confirmed before the malformed report");
+        }
+        DaxTxStreamDelta malformed;
+        malformed.streamId = 99;
+        malformed.clientHandle = kClient;
+        malformed.invalidTx = true;
+        Access::stream(f.radio, malformed);
+        check(!f.ready() && !f.request.valid(), "a malformed report ends the beacon");
+        f.release();
+        check(f.backend->selections.size() == 1, "nothing is sent until the radio reports again");
+        f.stream(true);
+        check(f.backend->selections.size() == 2 && !f.backend->selections.back().take,
+              "the beacon hands back its selection after a malformed report");
     }
 }
 
@@ -459,6 +526,7 @@ int main(int argc, char** argv)
     AppSettings::instance().load();
     stateSources();
     handoff();
+    handoffDuringStop();
     routes();
     creation();
     selection();

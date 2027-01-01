@@ -2165,7 +2165,9 @@ private:
     void continueDaxTxOwnership();
     void completeDaxTxOwnership();
     void expireDaxTxOwnership(quint64 ticket);
-    void finishDaxTxOwnership(bool success, const QString& reason);
+    // `maybeSelected`: a take went out, or had been confirmed, and the radio can
+    // still report the stream selected. The beacon then keeps its hand-back.
+    void finishDaxTxOwnership(bool success, const QString& reason, bool maybeSelected = false);
     void releaseWsprDaxTxOwnership();
     void finishWsprDaxTxRelease();
     bool acceptDaxTxCreate(quint32 id, quint64 startRevision);
