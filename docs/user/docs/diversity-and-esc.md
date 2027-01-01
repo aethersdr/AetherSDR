@@ -107,6 +107,7 @@ With the second antenna alone, ESC goes off, the main slice is muted and the lin
 
 - **Every time you retune** it waits until the frequency has been still for 2 seconds. Then it measures for about 3 seconds, and you can hear that. Moving the panadapter to another center frequency does the same
 - **When you change Phase, Gain, ESC or DIV yourself**, or unmute the main slice while the second antenna plays alone, Auto ESC lets go and your setting stays. Click **Auto ESC** to hand the controls back
+- **On each band** it starts with what worked there last time with the same two antennas, before it measures again. With one rotator in the [GHE applet](./green-heron-everyware.md), it remembers this for each direction
 - **While you transmit** nothing changes
 - **Compare** plays the better antenna alone, so you can hear what Auto ESC gains. Click it again to go back. Retuning or transmitting also ends it
 

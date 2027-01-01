@@ -3,7 +3,6 @@
 #include "core/DiversityIqPair.h"
 #include "core/AppSettings.h"
 #include "core/LogManager.h"
-#include "core/RadioSettingsScope.h"
 #include "core/backends/IRadioBackend.h"
 #include "models/DaxIqChannelLease.h"
 #include "models/MeterModel.h"
@@ -31,6 +30,7 @@ constexpr qint64 kMovingMs = 300;       // until both panadapters are where they
 constexpr int kLeftoversMs = 4000;      // after connecting, until the radio has restored its panadapters
 const QString kFeature = QStringLiteral("AutoEsc");
 constexpr int kSchema = 1;
+constexpr qint64 kLearnMs = 10000;      // of steering: then it was no passing thing
 } // namespace
 
 // The part that needs the CPU, on its own thread. Calls and answers carry the
@@ -145,6 +145,7 @@ DiversityModel::DiversityModel(RadioModel& radio, QObject* parent)
         const std::optional<double> gain = std::isnan(gainDb) ? std::nullopt : std::optional<double>(gainDb);
         if (m_state == now && m_gainDb == gain && m_comparing == comparing) { return; }
         m_comparing = comparing;
+        if (now == EscAutopilot::State::Steering && m_state != now) { m_steeringSinceMs = m_clock.elapsed(); }
         m_state = now;
         m_gainDb = gain;
         emit changed();
@@ -197,6 +198,7 @@ void DiversityModel::sample()
     const qint64 now = m_clock.elapsed();
     if (now - m_sampledMs < kSampleMs) { return; }
     m_sampledMs = now;
+    learn();
     std::optional<Sample> entry;
     if (m_fresh && m_slice) {
         m_latest = Sample{std::move(*m_fresh), m_slice->escPhaseShift(), m_slice->escGain()};
@@ -367,6 +369,10 @@ void DiversityModel::start(SliceModel* slice)
     }
 
     noteBorrowed();  // first: a crash may follow
+    m_scope = m_radio.settingsScope();
+    m_place.clear();
+    m_learned.reset();
+    m_recalled = false;
 
     m_links = new QObject(this);
     connect(slice, &SliceModel::escPhaseShiftChanged, m_links, [this](float value) { escSeen(value, m_phaseWrites); });
@@ -464,12 +470,12 @@ void DiversityModel::secondReady(const QString& sourceId)
         letGo(tr("DAX IQ %1 could not be started.").arg(m_channels[1]));
         return;
     }
-    if (m_pan && m_pan->centerMhz() != m_centerMhz) { spotChanged(); } else { beginSpot(); }
     if (m_slice && !m_slice->escEnabled()) {
         m_writing = true;
         m_slice->setEscEnabled(true);
         m_writing = false;
     }
+    if (m_pan && m_pan->centerMhz() != m_centerMhz) { spotChanged(); } else { beginSpot(); }
     emit changed();
 }
 
@@ -500,10 +506,13 @@ void DiversityModel::beginSpot()
     m_stale = false;
     m_feedFromMs = m_clock.elapsed() + kMovingMs;
     // After a test setting the worker still knows what to go back to.
-    const EscAutopilot::Setting current = m_testing
+    EscAutopilot::Setting current = m_testing
         ? m_kept : EscAutopilot::Setting{m_slice->escPhaseShift(), m_slice->escGain(), m_secondAlone};
     m_kept = current;
-    if (m_testing && !m_held) { apply(current, false); }
+    const auto remembered = recall();
+    if (remembered) { current = *remembered; }
+    if ((m_testing || remembered) && !m_held) { apply(current, false); }
+    if (!m_on || !m_slice) { return; }
     const EscAutopilot::Spot spot{static_cast<double>(m_rate), offsetHz() + m_slice->filterLow(),
                                   offsetHz() + m_slice->filterHigh(), offsetHz()};
     ++m_run;  // what the worker still says is about the old spot
@@ -684,6 +693,8 @@ void DiversityModel::stop()
     // A setting that was only a test doesn't stay.
     if (m_testing && m_slice && m_radio.isConnected()) { apply(m_kept, false); }
     playSecond(false);
+    storeLearned();
+    m_recalled = false;
     m_on = false;
     ++m_run;
     m_tick.stop();
@@ -715,6 +726,46 @@ void DiversityModel::stop()
     m_second.clear();
     m_pan.clear();
     QMetaObject::invokeMethod(m_worker, [worker = m_worker, run = m_run] { worker->start(run); });
+}
+
+std::optional<EscAutopilot::Setting> DiversityModel::recall()
+{
+    // Only on coming to another band: within one, what is set now is newer.
+    const QString place = EscMemory::place(m_slice->frequency(), m_slice->rxAntenna(), m_second->rxAntenna());
+    if (place == m_place) { return std::nullopt; }
+    if (m_held || m_radio.profileLoadRadioStateWritesHeld() || m_radio.isRadioTransmitting()) { return std::nullopt; }
+    storeLearned();
+    m_place = place;
+    m_recalled = false;
+    if (place.isEmpty() || !m_scope.hasRadioIdentity()) { return std::nullopt; }
+    int schema = 0;
+    const EscMemory memory(m_scope.featureExact(EscMemory::kFeature, &schema));
+    if (schema > EscMemory::kSchema) { return std::nullopt; }
+    const auto entry = memory.recall(place, m_heading ? m_heading() : std::nullopt);
+    if (!entry) { return std::nullopt; }
+    m_recalled = true;
+    return EscAutopilot::Setting{entry->phaseRad, entry->gain, entry->second};
+}
+
+void DiversityModel::learn()
+{
+    if (m_place.isEmpty() || m_held || m_testing || m_comparing || activity() != Activity::Steering
+        || m_clock.elapsed() - m_steeringSinceMs < kLearnMs) {
+        return;
+    }
+    m_learned = Learned{m_place, m_heading ? m_heading() : std::nullopt,
+                        {m_kept.phaseRad, m_kept.gain, m_kept.second}};
+}
+
+void DiversityModel::storeLearned()
+{
+    const auto learned = std::exchange(m_learned, std::nullopt);
+    if (!learned || !m_scope.hasRadioIdentity()) { return; }
+    int schema = 0;
+    EscMemory memory(m_scope.featureExact(EscMemory::kFeature, &schema));
+    if (schema > EscMemory::kSchema || !memory.remember(learned->place, learned->heading, learned->entry)) { return; }
+    m_scope.setFeature(EscMemory::kFeature, EscMemory::kSchema, memory.document());
+    AppSettings::instance().save();
 }
 
 void DiversityModel::noteBorrowed()

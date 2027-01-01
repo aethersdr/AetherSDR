@@ -218,7 +218,8 @@ void StripDiversityPanel::refresh()
         break;
     case Activity::Settling:
         title = tr("Waiting");
-        detail = tr("Measures once the frequency stays.");
+        detail = m_model->isRecalled() ? tr("Starts with what worked here last time.")
+                                       : tr("Measures once the frequency stays.");
         break;
     case Activity::Measuring:
         title = tr("Measuring");

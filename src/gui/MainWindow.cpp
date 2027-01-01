@@ -88,6 +88,8 @@
 #include "VfoWidget.h"
 #include "AppletPanel.h"
 #include "DemoApplet.h"
+#include "GreenHeronApplet.h"
+#include "models/GreenHeronModel.h"
 #include "LpMeterApplet.h"
 #include "containers/ContainerManager.h"
 #include "RxApplet.h"
@@ -1240,6 +1242,14 @@ MainWindow::MainWindow(QWidget* parent)
     m_aetherAgc->setSliceSource([this] { return activeSlice(); });
     m_diversity = new DiversityModel(m_radioModel, this);
     m_diversity->setSliceSource([this] { return activeSlice(); });
+    m_diversity->setHeadingSource([this]() -> std::optional<double> {
+        // With more than one it isn't known which of them turns these antennas.
+        const GreenHeronApplet* applet = m_appletPanel ? m_appletPanel->greenHeronApplet() : nullptr;
+        const GreenHeronModel* rotators = applet ? applet->model() : nullptr;
+        const QStringList names = rotators ? rotators->rotorNames() : QStringList{};
+        if (names.size() != 1 || !rotators->isRotorLive(names.first())) { return std::nullopt; }
+        return rotators->rotorState(names.first()).heading;
+    });
     AetherSDR::startStreamThread(m_audioThread);   // High QoS; see AppActivity.h
     const auto updateAetherDspPolicy = [this](bool) {
         updateAetherDspModePolicy();

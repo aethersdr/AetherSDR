@@ -1,6 +1,8 @@
 #pragma once
 
 #include "core/EscAutopilot.h"
+#include "core/RadioSettingsScope.h"
+#include "models/EscMemory.h"
 
 #include <QElapsedTimer>
 #include <QList>
@@ -38,11 +40,17 @@ public:
     // Gives the slice to work on. Asked when it is turned on.
     void setSliceSource(std::function<SliceModel*()> source) { m_source = std::move(source); }
 
+    // Where the beam points, if that is known. Asked when a setting is kept or
+    // looked up.
+    void setHeadingSource(std::function<std::optional<double>()> source) { m_heading = std::move(source); }
+
     [[nodiscard]] bool canPair() const;  // whether DIV can be switched here
     [[nodiscard]] QString reasonAgainst() const;  // empty if it can be turned on
     [[nodiscard]] bool isOn() const { return m_on; }
     [[nodiscard]] bool isSecondAlone() const { return m_secondAlone; }
     void setOn(bool on);
+    // Whether it began here with what worked last time.
+    [[nodiscard]] bool isRecalled() const { return m_recalled; }
     // The better antenna alone instead of its own choice, to compare.
     [[nodiscard]] bool canCompare() const;
     [[nodiscard]] bool isComparing() const { return m_comparing; }
@@ -96,6 +104,10 @@ private:
     // connection, as a panadapter on screen: then it is given back there.
     void noteBorrowed();
     void forgetBorrowed();
+    // What ESC was set to last, for the next time here.
+    std::optional<EscAutopilot::Setting> recall();
+    void learn();
+    void storeLearned();
     void giveBackLeftovers();
     void spotChanged();
     void beginSpot();
@@ -111,6 +123,7 @@ private:
 
     RadioModel& m_radio;
     std::function<SliceModel*()> m_source;
+    std::function<std::optional<double>()> m_heading;
     QThread m_thread;
     EscWorker* m_worker;  // lives on m_thread
     std::unique_ptr<DaxIqChannelLease> m_leases[2];
@@ -136,6 +149,16 @@ private:
     int m_rate{0};
     int m_run{0};
     double m_centerMhz{0.0};
+    RadioSettingsScope m_scope;    // a slice or radio may be gone when it is stored
+    QString m_place;
+    bool m_recalled{false};
+    qint64 m_steeringSinceMs{0};
+    struct Learned {
+        QString place;
+        std::optional<double> heading;
+        EscMemory::Entry entry;
+    };
+    std::optional<Learned> m_learned;
     EscAutopilot::Setting m_kept;  // the last that wasn't a test
     QList<Write> m_phaseWrites;
     QList<Write> m_gainWrites;

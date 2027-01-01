@@ -13,6 +13,8 @@
 
 #include <QCoreApplication>
 #include <QSignalSpy>
+#include <QJsonArray>
+#include <QElapsedTimer>
 #include <QtTest>
 
 #include <cmath>
@@ -296,6 +298,63 @@ private slots:
         }
         QVERIFY(!r.model.isSecondAlone());
         QVERIFY(r.parent()->escEnabled() && r.parent()->escGain() > 0.0f);
+    }
+
+    void theMemoryKeepsOnePerPlaceAndHeading()
+    {
+        EscMemory memory;
+        const QString here = EscMemory::place(144.2, QStringLiteral("ANT1"), QStringLiteral("XVTA"));
+        QVERIFY(!here.isEmpty());
+        QVERIFY(here != EscMemory::place(144.2, QStringLiteral("XVTA"), QStringLiteral("ANT1")));
+        QVERIFY(EscMemory::place(9.5, QStringLiteral("ANT1"), QStringLiteral("ANT2")).isEmpty());
+        QVERIFY(!memory.recall(here, std::nullopt));
+        QVERIFY(memory.remember(here, 358.0, {1.0, 0.5, false}));
+        QVERIFY(!memory.remember(here, 358.0, {1.0, 0.5, false}));
+        QVERIFY(!memory.recall(here, std::nullopt));  // which way isn't known
+        QVERIFY(memory.remember(here, std::nullopt, {2.0, 1.0, true}));
+        QVERIFY(memory.remember(here, 20.0, {3.0, 1.5, false}));
+        QCOMPARE(memory.recall(here, 5.0)->gain, 0.5);    // across north
+        QCOMPARE(memory.recall(here, 12.0)->gain, 1.5);   // the nearer one
+        QVERIFY(memory.recall(here, 180.0)->second);      // none that way
+        QVERIFY(memory.remember(here, 1.0, {1.0, 0.8, false}));  // the same heading
+        QCOMPARE(memory.recall(here, 358.0)->gain, 0.8);
+        QCOMPARE(memory.document()[here].toArray().size(), 3);
+        QVERIFY(std::abs(memory.recall(here, 20.0)->phaseRad - 3.0) < 0.002);
+        // What can't be a setting isn't taken for one.
+        const EscMemory broken(QJsonObject{{here, QJsonArray{QJsonObject{{"gain", 7.0}, {"phaseDeg", 20.0}}, 5}}});
+        QVERIFY(!broken.recall(here, std::nullopt));
+    }
+
+    void itStartsWithWhatWorkedLast()
+    {
+        Radio r;
+        TxOperationIntegrationTestAccess::serial(r.radio, QStringLiteral("MEMORY-1"));
+        const RadioSettingsScope scope = r.radio.settingsScope();
+        r.lend();
+        QVERIFY(!r.model.isRecalled());
+        QCOMPARE(r.parent()->escGain(), 0.5f);
+        QVERIFY(r.until(Activity::Steering, 10));
+        QElapsedTimer clock;
+        clock.start();
+        while (clock.elapsed() < 11000) { r.play(0.1); QTest::qWait(60); }
+        QCOMPARE(r.model.activity(), Activity::Steering);
+        const float phase = r.parent()->escPhaseShift();
+        const float gain = r.parent()->escGain();
+        r.model.setOn(false);
+        const auto kept = EscMemory(scope.featureExact(EscMemory::kFeature))
+            .recall(EscMemory::place(7.2, QStringLiteral("ANT1"), QStringLiteral("ANT2")), std::nullopt);
+        QVERIFY(kept.has_value());
+        QVERIFY(std::abs(kept->phaseRad - phase) < 0.01 && std::abs(kept->gain - gain) < 0.01);
+
+        Radio again;  // the same radio, next time
+        TxOperationIntegrationTestAccess::serial(again.radio, QStringLiteral("MEMORY-1"));
+        again.lend();
+        scope.removeFeature(EscMemory::kFeature);
+        QVERIFY(again.model.isRecalled());
+        QCOMPARE(again.model.activity(), Activity::Settling);
+        QVERIFY(std::abs(again.parent()->escPhaseShift() - phase) < 0.01f);
+        QVERIFY(std::abs(again.parent()->escGain() - gain) < 0.02f);
+        QVERIFY(again.until(Activity::Measuring, 5));  // and measures all the same
     }
 
     void unmutingTheMainSliceEndsIt()
