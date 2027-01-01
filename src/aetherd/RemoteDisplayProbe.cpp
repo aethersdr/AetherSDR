@@ -1,5 +1,6 @@
 #include "core/backends/aetherd/RemoteEngineBackend.h"
 #include "core/backends/aetherd/RemoteEngineStore.h"
+#include <QByteArray>
 #include <QCommandLineParser>
 #include <QCoreApplication>
 #include <QJsonArray>
@@ -22,7 +23,20 @@ int report(int status, const QString& outcome, QJsonObject data = {})
 
 int main(int argc, char** argv)
 {
+#ifdef Q_OS_MACOS
+    // The Keychain completion runs on the native main dispatch queue,
+    // as in the daemon's credential path. Select it for this event loop only.
+    const QByteArray prior = qgetenv("QT_EVENT_DISPATCHER_CORE_FOUNDATION");
+    qputenv("QT_EVENT_DISPATCHER_CORE_FOUNDATION", "1");
+#endif
     QCoreApplication app(argc, argv);
+#ifdef Q_OS_MACOS
+    if (prior.isNull()) {
+        qunsetenv("QT_EVENT_DISPATCHER_CORE_FOUNDATION");
+    } else {
+        qputenv("QT_EVENT_DISPATCHER_CORE_FOUNDATION", prior);
+    }
+#endif
     app.setOrganizationName("AetherSDR");
     app.setApplicationName("AetherSDR");
     QCommandLineParser parser;
@@ -51,7 +65,7 @@ int main(int argc, char** argv)
     };
     const auto first = parser.isSet("view") ? parse("view") : control::RemoteView::fromEnvironment();
     const auto second = parse("replace");
-    if (!ok || delay < 0 || delay > 5000 || seconds < 2 || seconds > 3600
+    if (id.isEmpty() || !ok || delay < 0 || delay > 5000 || seconds < 2 || seconds > 3600
         || !first || (parser.isSet("replace") && !second)) {
         return report(2, "invalid-arguments");
     }
