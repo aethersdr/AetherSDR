@@ -1,4 +1,5 @@
 #include "DxClusterDialog.h"
+#include "GlassColorDialog.h"
 #include "CanonIndicators.h"
 #include "CanonScrollBarStyle.h"
 #include "CanonTableStyle.h"
@@ -69,7 +70,7 @@ QColor getColorForLiveParent(const QColor& initial, DxClusterDialog* parent,
                             const QString& title)
 {
     const QPointer<DxClusterDialog> parentGuard(parent);
-    const QColor color = QColorDialog::getColor(initial, parent, title);
+    const QColor color = QColorDialog::getColor(initial, parent, title, glassColorOptions());
     return parentGuard ? color : QColor();
 }
 

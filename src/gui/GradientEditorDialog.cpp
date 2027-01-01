@@ -1,4 +1,5 @@
 #include "GradientEditorDialog.h"
+#include "GlassColorDialog.h"
 #include "Theme.h"
 #include "core/AppSettings.h"
 #include "core/ThemeManager.h"
@@ -623,7 +624,7 @@ void GradientEditorDialog::onEditColorBtnClicked()
     const QColor current = m_gradient.stops[idx].color;
     const QColor chosen = QColorDialog::getColor(current, this,
         QStringLiteral("Edit stop %1 color").arg(idx),
-        QColorDialog::ShowAlphaChannel);
+        glassColorOptions(QColorDialog::ShowAlphaChannel));
     if (!chosen.isValid()) return;
     m_gradient.stops[idx].color = chosen;
     syncStripAndList();

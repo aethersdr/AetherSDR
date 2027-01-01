@@ -1,4 +1,5 @@
 #include "SpectrumOverlayMenu.h"
+#include "GlassColorDialog.h"
 #include "PanMenuGlass.h"
 #include "FrontEndOverloadIndicator.h"
 #include "core/TxKeyingMarker.h"
@@ -2511,7 +2512,7 @@ void SpectrumOverlayMenu::buildDisplayPanel()
             const auto m = hexRe.match(m_bgFillColorBtn->styleSheet());
             if (m.hasMatch()) initial = QColor(m.captured(1));
             QColor chosen = QColorDialog::getColor(initial, this,
-                QStringLiteral("Spectrum background fill"));
+                QStringLiteral("Spectrum background fill"), glassColorOptions());
             if (chosen.isValid())
                 emit backgroundFillColorChanged(chosen);
         });
