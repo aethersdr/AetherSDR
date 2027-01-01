@@ -114,6 +114,14 @@ Thin lines across the waterfall at clock boundaries, each labeled with its UTC t
 
 Drag the divider between the spectrum and the waterfall to resize them. The split is remembered.
 
+### FlexRadio native waterfall
+
+During receive, AetherSDR compares nearby waterfall rows when the center frequency or zoom changes. This also applies when the radio or another client recenters the panadapter. The correction runs automatically on FlexRadio models with a native waterfall. It has been verified only on the FLEX-6700. There is no setting to turn it off.
+
+- When signals still line up with the previous center, AetherSDR can realign them and reduce extra copies in the live display and scrollback. A new signal can briefly look like a copy. If a signal seems to disappear, stop panning and check the incoming rows at that frequency.
+- During a zoom, AetherSDR reduces misplaced dots and short bands of uneven brightness. With hardware auto black, the display can keep the previous black level for a fraction of a second while the radio updates its estimate. The radio's settings stay unchanged.
+- Older rows stay blank at the edges where the radio did not capture those frequencies.
+
 ### dBm scale
 
 - **Drag** the scale up or down to shift the reference level.

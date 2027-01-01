@@ -34,6 +34,7 @@
 #include "SpectrumPreviewLogic.h"
 #include "SpectrumTraceBins.h"
 #include "WaterfallHistoryBuffer.h"
+#include "WaterfallPanFilter.h"
 #include "WaterfallScrollback.h"
 #include "WaterfallTimeMarkers.h"
 #include "WaterfallTimeScaleLock.h"
@@ -1843,7 +1844,7 @@ private:
     float dbmToWaterfallLevel(float dbm) const;
     WaterfallLevelMap::Window kiwiSdrWaterfallRange() const;
     float kiwiSdrWaterfallLevel(float level) const;
-    float intensityToWaterfallLevel(float intensity) const;
+    float intensityToWaterfallLevel(float intensity, float radioBlackRaw) const;
     QRgb waterfallLevelToRgb(float level) const;
     // The colour a cleared / not-yet-painted waterfall pixel takes: the current
     // palette's floor, not Qt::black. Every preset through Purple is #000000 at
@@ -2247,6 +2248,7 @@ private:
     // expected cadence.  RX uses paced FFT-derived rows only as a stale-native
     // fallback so slow requested waterfall rates do not look falsely timed out.
     bool m_hasNativeWaterfall{false};
+    WaterfallPanFilter m_wfPanFilter;
     qint64 m_lastNativeTileMs{0};    // timestamp of last native tile (for fallback)
     bool m_waterfallFallbackActive{false};
     qint64 m_nextFallbackWaterfallRowMs{0};
