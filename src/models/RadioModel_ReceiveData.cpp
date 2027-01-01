@@ -69,6 +69,7 @@ void RadioModel::wireBackendReceiveData()
     connect(m_backend.get(), &IRadioBackend::receiveSpectrumReady, this,
             [model, generation](const ReceiveSpectrumFrame& frame) {
         if (!model || generation != model->m_backendReceiverGeneration || !frame.current()) { return; }
+        model->m_lastSpectrumMs = QDateTime::currentMSecsSinceEpoch();
         quint32 stream = frame.streamId;
         PanDelivery delivery;
         if (!frame.mapping.id.isEmpty()) {
@@ -79,7 +80,6 @@ void RadioModel::wireBackendReceiveData()
             delivery.presented = frame.mapping.presented;
             delivery.height = frame.mapping.height;
         }
-        model->m_lastSpectrumMs = QDateTime::currentMSecsSinceEpoch();
         delivery.valid = [lease = frame.lease] { return lease->current(); };
         emit model->panFeedSpectrumReady(stream, frame.binsDbm, frame.emittedNs, frame.decodeScale, delivery);
     });

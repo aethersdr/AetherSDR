@@ -47,7 +47,7 @@ while AetherSDR holds the radio. The kiosk starts the app with
 uses with the radio engine. The app's connection controls still own the radio
 connection, and the panel uses this endpoint for receive only.
 
-### Connect through a remote engine
+### Use a paired remote engine {#connect-through-a-remote-engine}
 
 With display streaming on both ends, the desktop shows the live spectrum and waterfall for each panadapter the engine owns. Two viewers can use different display rates and widths. Connecting a viewer leaves the radio's pan size, tuning and saved settings unchanged. Receive audio and transmit remain unavailable over this connection.
 
@@ -57,7 +57,7 @@ When AetherSDR's radio engine already controls the G2, use its remote engine ent
 
 #### Pair and connect
 
-1. Join the G2's local network. On the G2's screen, open **Settings → Remote clients → Pair a device** to get the ten-digit code.
+1. Connect to the G2's local network. On the G2's screen, open **Settings → Remote clients → Pair a device** to get the ten-digit code.
 2. On the desktop, open **File → Connect to Radio... → Nearby radios**. Under **Remote engine**, choose the advertised engine in **Address** or enter its `wss://<IP address>:<port>`.
 3. Enter the code and click **Pair**. Select the remote engine entry in **Nearby radios** and click **Connect Selected Radio**. Disconnecting the desktop leaves the G2 connected to its engine.
 4. To connect later through a configured Tailnet listener, right-click the engine and choose **Set Tailnet Address…**. Enter its `ws://<IP address>:<port>` and select the **(tailnet)** entry when connecting over Tailscale or a Linux WireGuard subnet.

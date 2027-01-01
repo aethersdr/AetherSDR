@@ -204,12 +204,16 @@ Seam verbs become protocol methods:
 Anything else the seam offers stays at its default (unsupported) and its
 capability is absent (#5554: no capability without a verb behind it).
 
-**Older engines without display delivery.** The panadapter carries the engine's
-center, bandwidth and RF gain, but no frames, and there is no receive audio.
 **Display-capable engines.** The [remote display protocol](aetherd-remote-display.md)
 delivers separate leased spectrum frames and waterfall rows. Each view
 shares the existing resource subscription and request budget. The mapped
 pan must exist before presentation. Audio remains unavailable.
+
+**Older engines without display delivery.** The panadapter carries the engine's
+center, bandwidth and RF gain, but no frames, and there is no receive audio.
+Both wait for the binary data plane: step 4 of RFC #3849, numbered step 5 in
+[`aetherd-headless-engine-design.md`](aetherd-headless-engine-design.md) §10.
+Upgrade both endpoints for display streaming.
 
 **Builds without `HAVE_WEBSOCKETS`.** Qt6::WebSockets is optional. For any
 family it does not recognize, `RadioModel::makeBackend()` falls through to
