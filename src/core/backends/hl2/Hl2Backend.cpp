@@ -2182,7 +2182,7 @@ void Hl2Backend::connectRadio(const RadioConnectRequest& request)
             QMetaObject::invokeMethod(m_metis, "abandon", Qt::BlockingQueuedConnection);
         m_busyProbeRequest = request;
         const auto discovery = discoveryRequest();
-        m_busyProbe->start(probeHost, kMetisPort,
+        m_busyProbe->start(probeHost, metisPortOrDefault(request.port),
             QByteArray(reinterpret_cast<const char*>(discovery.data()),
                        static_cast<qsizetype>(discovery.size())),
             [](std::span<const std::uint8_t> datagram) -> std::optional<bool> {
@@ -2333,7 +2333,7 @@ void Hl2Backend::startConnect(const RadioConnectRequest& request)
 
     MetisClient::Params mp;
     mp.host = host;
-    mp.port = request.port ? request.port : kMetisPort;
+    mp.port = metisPortOrDefault(request.port);
     if (request.localBindAddress.protocol() == QAbstractSocket::IPv4Protocol)
         mp.localAddress = request.localBindAddress;
     mp.sampleRate = sampleRateEnum(m_sampleRateHz);
@@ -2344,7 +2344,7 @@ void Hl2Backend::startConnect(const RadioConnectRequest& request)
     m_boardMaxRx = request.params.value(QStringLiteral("boardMaxRx")).toInt();
     if (m_boardMaxRx <= 0) {
         QMetaObject::invokeMethod(m_metis, [this, &host, &mp] {
-            for (const auto& d : m_metis->discover(400, host, kMetisPort)) {
+            for (const auto& d : m_metis->discover(400, host, mp.port)) {
                 if (mp.localAddress.isNull())
                     mp.localAddress = d.localAddress;
                 if (d.reply.numRx > 0) {

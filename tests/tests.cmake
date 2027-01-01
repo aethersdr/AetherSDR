@@ -12372,6 +12372,25 @@ add_test(NAME connection_panel_source_pick_test COMMAND connection_panel_source_
 set_tests_properties(connection_panel_source_pick_test PROPERTIES
     ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 
+# The Hermes-Lite 2 UDP port for a relay or port forward: its row, the saved
+# port and the default for older saved addresses. Socket-free.
+add_executable(connection_panel_hl2_port_test
+    tests/connection_panel_hl2_port_test.cpp
+    $<TARGET_OBJECTS:aether_test_connection_panel>
+    $<TARGET_OBJECTS:aether_test_canon_window>
+    $<TARGET_OBJECTS:aether_test_persistent_dialog>
+    $<TARGET_OBJECTS:aether_test_frameless_resizer>
+    $<TARGET_OBJECTS:aether_test_frameless_title_bar>
+)
+target_include_directories(connection_panel_hl2_port_test PRIVATE src tests)
+target_link_libraries(connection_panel_hl2_port_test PRIVATE
+    aethercore Qt6::Core Qt6::Network Qt6::Widgets
+)
+set_target_properties(connection_panel_hl2_port_test PROPERTIES AUTOMOC ON)
+add_test(NAME connection_panel_hl2_port_test COMMAND connection_panel_hl2_port_test)
+set_tests_properties(connection_panel_hl2_port_test PROPERTIES
+    ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+
 # The rtl_tcp server choice: its port row, endpoint identity and saved port.
 # Stops at the connect request; socket-free.
 if(AETHER_BACKEND_RTL)
