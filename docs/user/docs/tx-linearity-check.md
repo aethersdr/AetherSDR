@@ -53,8 +53,8 @@ For an amplifier with its sample connected to the radio, that is for example **A
 
 | Sampler input | Use it for |
 |---|---|
-| Your transmit antenna, such as **ANT1** | The radio's own output, with no cable |
-| A receive port, such as **RX_A** | A sample from after your amplifier |
+| A receive port, such as **RX_A** | A sample from after your amplifier. The choice for most stations |
+| Your transmit antenna, such as **ANT1** | The radio's own output, with no cable. Works only on some radios |
 | **None** | Nothing is measured, and your receiver is left alone |
 
 On a FlexRadio on your own network, opening the tab starts with your transmit antenna by itself. Over SmartLink, choose an input first.

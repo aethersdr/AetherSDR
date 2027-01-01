@@ -14,7 +14,7 @@ A compressor narrows the distance. It holds the loud words back, and **Makeup** 
 
 The price is life. Too much of it and every word is equally loud, the room breathes in your pauses, and you are tiring to listen to.
 
-**Compressor or AetherVoice?** Use the Compressor for an even, natural voice on good signals. Use [AetherVoice](./aethertx-aethervoice.md) to be copied through noise. Don't run both hard.
+**Compressor or AetherVoice?** Use the Compressor for an even, natural voice on good signals. Use [AetherVoice](./aethertx-aethervoice.md) to be copied through noise. Don't run both hard. [Compression Explained](./aethertx-compression.md) compares all of them.
 
 ## Set the threshold
 
@@ -60,7 +60,7 @@ The curve explains the rest. Up to the bend, what goes in comes out. Above it, l
 
 ## Common mistakes
 
-- **Two compressors.** Turn off **PROC** in the radio.
+- **Two compressors.** Turn off **PROC** in the radio, and keep Multiband and CFC gentle or off.
 - **Makeup without looking.** Check the peaks on [Final Output](./aethertx-final-output.md) afterwards.
 - **On a Hermes-Lite 2**, **PROC** in the **P/CW** applet switches this very stage and writes its settings. Turning **PROC** off there turns this Compressor off too.
 
@@ -68,4 +68,5 @@ The curve explains the rest. Up to the bend, what goes in comes out. Above it, l
 
 - [AetherTX Guide](./aethertx-guide.md)
 - [Compressor reference](./aetherial-audio.md#compressor)
+- [Compression Explained](./aethertx-compression.md)
 - [Final Output and Quindar Tones](./aethertx-final-output.md)

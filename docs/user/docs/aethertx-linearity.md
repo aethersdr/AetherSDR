@@ -26,15 +26,15 @@ The pictures on this page were made with test signals, not with a real transmitt
 
 ## Tell it where to listen
 
-<picture><source srcset="/img/aethertx/lin-setup.png" media="(prefers-reduced-motion: reduce)" /><img src="/img/aethertx/lin-setup.webp" width="720" alt="The pointer opens the Linearity page, opens the Sampler input list at the bottom right and picks ANT1. The empty picture changes to two bright walls, the edges of the transmit filter, with the words Transmit to see your signal." /></picture>
+<picture><source srcset="/img/aethertx/lin-setup.png" media="(prefers-reduced-motion: reduce)" /><img src="/img/aethertx/lin-setup.webp" width="720" alt="The pointer opens the Linearity page, opens the Sampler input list at the bottom right and picks RX_A. The empty picture changes to two bright walls, the edges of the transmit filter, with the words Transmit to see your signal." /></picture>
 
-*Linearity → Sampler input.*
+*Linearity → Sampler input → RX_A.*
 
 1. Click **Linearity**, the last name in the column.
 2. **TX output** is the antenna you transmit on.
 3. **Sampler input** is where the sample of your signal comes back:
-   - Choose your **transmit antenna**, such as **ANT1**, to see the radio alone. You need no cable.
-   - Choose a receive port, such as **RX_A**, to see the signal **after your amplifier**. You need the amplifier's sample output or a coupler, connected to that port.
+   - **RX_A**, or another receive port, is the choice for most stations. It shows the signal **after your amplifier**. You need the amplifier's sample output, or a coupler or RF sampler, connected to that port.
+   - Your **transmit antenna**, such as **ANT1**, needs no cable and shows the radio alone. Only some radios can do this. The others hear nothing there while they transmit, and the page says so.
 
 :::danger[A transmitter can destroy a receiver input]
 

@@ -164,7 +164,8 @@ confirmation.
   microphone and [Aetherial Audio](./aetherial-audio.md)'s AetherTX chain.
 - **Mic level slider** (0–100), remembered across launches
 - **+ACC** — accessory input toggle
-- **PROC** — speech processor (NOR/DX/DX+)
+- **PROC** — the radio's speech processor (NOR/DX/DX+). Leave it off while you
+  use AetherTX; see [Compression Explained](./aethertx-compression.md#turn-proc-off)
 - **DAX** — DAX audio toggle
 - **MON** — monitor + volume slider. Both are disabled, with an explanation
   in their tooltips and accessible descriptions, when the connected radio

@@ -39,9 +39,36 @@ Talk, and the picture shows your voice from low pitches on the left to high ones
 3. The buttons above the picture set the shape of each band: a cut at the bottom or top, a shelf, or a bump.
 4. **Reset** makes everything flat again.
 
-**How to find a bad spot:** raise one band by 9 dB and sweep it slowly from left to right while you talk. Where it sounds worst is your problem. Now turn that band down by 3 to 4 dB.
+## Cut first, then turn up OUT
 
-**Cut before you boost.** A cut removes what is in the way and costs nothing. A boost costs headroom, and you soon need another one to balance it.
+Whenever you can, **cut instead of boosting**. If your voice sounds dull, there is often too much at the bottom and not too little at the top. Take the bottom down and the top is suddenly there.
+
+- A cut removes what is in the way, and leaves room under the peak.
+- A boost uses that room up. It also raises the hiss and the room at that pitch, and pushes the compressors after it harder.
+
+Cutting makes you quieter. Bring that back with the **OUT** slider under the picture, which turns the whole voice up by the same amount. Turn **OUT** up until you are as loud as with the EQ off, and compare.
+
+## Find the peaks and holes in your voice
+
+<picture><source srcset="/img/aethertx/eq-peaks.png" media="(prefers-reduced-motion: reduce)" /><img src="/img/aethertx/eq-peaks.webp" width="720" alt="The pointer sets Smoothing to 1/6 and clicks Peak Hold. The gold Peaks line builds up and shows a bump near 370 Hz. The pointer pulls a dot down there to minus 4 dB and sets Q to 1.8. With Peak Hold started again, the bump is level with what stands beside it. Then the pointer drags the OUT handle up to plus 1.8 dB." /></picture>
+
+*Peak Hold on, talk, cut the bump, then bring the level back with OUT.*
+
+A voice spectrum jumps about too quickly to read. **Peak Hold** keeps the highest level at every pitch, so after half a minute you see the shape of your voice through your microphone, in your room.
+
+1. Tick **EQ** and click **Reset**, so that you see your voice as it is.
+2. Set **Smoothing** to **1/6**. That hides the fine teeth and leaves the shape.
+3. Click **Peak Hold** and talk normally for 30 seconds. Use many different words.
+4. Look at the **Peaks** line between the two **TX filter** lines. A healthy voice is strongest at the low end and slopes down to the right. **Don't try to make it flat.** Look for what stands out from the slope:
+   - **A bump** is a boost: a resonance of your voice, your microphone or your desk.
+   - **A hole** is a null: a pitch that gets lost on the way.
+5. **Bump:** put a dot on it and pull it down 3 to 4 dB. Set **Q** so that your dip is as wide as the bump.
+6. **Wide, shallow hole:** cut what stands beside it first. If it is still there, raise it by 2 to 3 dB with a low **Q**.
+7. **Narrow, deep hole:** leave it. It is nearly always an echo from your desk or screen that cancels your voice at that pitch, and no boost can fill it. Move the microphone closer, or to another place, and the hole moves or goes away.
+8. Click **Peak Hold** off, wait a few seconds for the line to fall, and click it on again. Talk, and check your work.
+9. Bring the level back with **OUT**.
+
+**By ear instead:** raise one band by 9 dB and sweep it slowly from left to right while you talk. Where it sounds worst is your bump. Now turn that band down by 3 to 4 dB.
 
 ## Compare with a known curve
 
@@ -51,21 +78,19 @@ Talk, and the picture shows your voice from low pitches on the left to high ones
 
 **Ref** lays a well-known curve over the picture, such as the AT&T target for telephone speech or a classic microphone. Use it as a hint of the direction, not as something to copy exactly: it does not know your voice.
 
-**Smoothing** and **Peak Hold** only change how the spectrum is drawn.
-
 ## Recipes
 
 | Your voice sounds | Try |
 |---|---|
 | Boomy, close to a dynamic microphone | Low cut at 80 Hz, −3 dB at 200 Hz, −2 dB at 500 Hz |
-| Muffled | +3 dB at 2 kHz, +2 dB at 3.5 kHz |
-| Thin or sharp, condenser microphone | +2 dB at 200 Hz, −2 dB at 3 kHz |
+| Muffled | −3 dB at 250 Hz and **OUT** up by 2 dB. Still muffled? +2 dB at 2.5 kHz |
+| Sharp or thin, condenser microphone | −3 dB at 3 kHz. Still thin? +2 dB at 200 Hz |
 | Hissing "s" | A gentle cut around 5 to 7 kHz, for wide SSB, AM and FM |
 
 ## Common mistakes
 
 - **Two EQs.** Leave the radio's own TX EQ flat while you use this one.
-- **Big boosts.** More than 6 dB usually means that something else is wrong, most often the distance to the microphone.
+- **Big boosts.** More than 3 or 4 dB usually means that something else is wrong, most often the distance to the microphone.
 - **Boosting outside the filter.** You hear it in your recording and nobody else ever does.
 
 ## See also
