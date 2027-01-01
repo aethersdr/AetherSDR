@@ -156,6 +156,8 @@ bool layout(const QString& endpoint)
     if (!view || reader.stale(Plane::Spectrum, 6000) || !reader.stale(Plane::Waterfall, 6000)) {
         return false;
     }
+    writer.invalidate();
+    if (view->current()) { return false; }
     view.reset();
     auto pin = std::atomic_ref<quint64>(*reinterpret_cast<quint64*>(cursor.data() + 136));
     pin.store(4);
