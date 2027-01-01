@@ -21,6 +21,7 @@
 #include "core/LogManager.h"
 #include "models/BandSettings.h"
 #include "models/RadioModel.h"
+#include "models/DiversityModel.h"
 #include "models/SliceModel.h"
 #include "models/TransmitModel.h"
 
@@ -573,6 +574,8 @@ void MainWindow::setKiwiSdrVirtualAntennaForSliceInternal(int sliceId,
 
     // Likewise C-QUAM's Flex-path mute: restore it before the snapshot below.
     m_cquam->releaseFlex(sliceId);
+    // Nor must Auto ESC's, while the second antenna plays alone.
+    if (m_diversity) { m_diversity->makeWayForExternalReceiver(slice->panId()); }
     // A Monitor TX hold's temporary mute must not become the "previous" Flex
     // mute Kiwi restores on removal, or the receiver comes back silent. (#2242)
     endSplitMonitorForSlice(sliceId, /*deferWrites=*/false);

@@ -80,9 +80,9 @@ public:
         const bool wereAligned = std::exchange(m_aligned, m_pair.aligned());
         if (wereAligned && !m_aligned) { m_pilot->interrupted(); }
         if (block.restarted && m_flowed && wereAligned) {
-            // Samples were lost: the phase between the streams is void. Lined
-            // up for the first time, there was none yet: starting over would
-            // throw away what lined them up.
+            // One stream went quiet and the rest was thrown away: start over.
+            // A short loss ends in being lined up again, with the phase as it
+            // was: interrupted() above is enough.
             m_flowed = false;
             emit restarted(m_run);
         }
@@ -637,6 +637,11 @@ void DiversityModel::setSecondShown(bool on)
     m_wasShown = m_wasShown || on;
     noteBorrowed();  // it is as wide as the panadapter now
     emit changed();
+}
+
+void DiversityModel::makeWayForExternalReceiver(const QString& panId)
+{
+    if (m_on && m_pan && m_pan->panId() == panId) { letGo(tr("A KiwiSDR plays on this panadapter.")); }
 }
 
 bool DiversityModel::canCompare() const

@@ -59,6 +59,8 @@ public:
     [[nodiscard]] bool canShowSecond() const { return m_on && m_secondHeld; }
     [[nodiscard]] bool isSecondShown() const { return m_secondShown; }
     void setSecondShown(bool on);
+    // Before one takes the place of a slice there: gives back mute and ESC.
+    void makeWayForExternalReceiver(const QString& panId);
     [[nodiscard]] QString panId() const;  // it works on, while on
     // Why it went off by itself, until it is used again.
     [[nodiscard]] QString lastNote() const { return m_note; }
