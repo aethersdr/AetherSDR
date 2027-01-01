@@ -20,10 +20,12 @@ bool expect(bool condition, const char* label)
 }
 
 // Level ground has an exact solution: the antenna plus its image, weighted by
-// the Fresnel coefficient, averaged over five angles as the engine does.
-double worstFlatGroundError(double frequencyMhz, double heightFt, const TerrainGround& ground)
+// the Fresnel coefficient. The ray model averages over five angles.
+double worstFlatGroundError(TerrainModel model, double frequencyMhz, double heightFt, const TerrainGround& ground)
 {
     TerrainRequest request;
+    request.model = model;
+    request.earthCurvature = false;
     request.profile = {{0.0, 500.0}, {5000.0, 500.0}};
     request.frequencyMhz = frequencyMhz;
     request.ground = ground;
@@ -41,16 +43,16 @@ double worstFlatGroundError(double frequencyMhz, double heightFt, const TerrainG
         const double s = std::sin(angle);
         const std::complex<double> root = std::sqrt(soil - (1.0 - s * s));
         const std::complex<double> gamma = (s - root) / (s + root);
-        return 1.281 * std::cos(angle * 2.0 / 3.0)
+        return 1.281
             * std::abs(1.0 + gamma * std::polar(1.0, -2.0 * k * heightFt * s));
     };
     double worst = 0.0;
     for (std::size_t i = 2; i < TerrainPattern::kAngles; ++i) {
-        double sum = 0.0;
-        for (std::size_t bin = i - 1; bin <= i + 3; ++bin) {
-            sum += field(bin);
+        double exact = field(i + 1);
+        if (model == TerrainModel::LossyGround) {
+            exact = (field(i - 1) + field(i) + exact + field(i + 2) + field(i + 3)) / 5.0;
         }
-        worst = std::max(worst, std::abs(pattern->gainDbi[i] - 20.0 * std::log10(sum / 5.0)));
+        worst = std::max(worst, std::abs(pattern->gainDbi[i] - 20.0 * std::log10(exact)));
     }
     return worst;
 }
@@ -61,7 +63,8 @@ double worstFlatGroundError(double frequencyMhz, double heightFt, const TerrainG
 double worstWedgeError()
 {
     TerrainRequest request;
-    request.profile = {{0.0, 0.0}, {1000.0, 200.0}, {150000.0, -20000.0}};
+    request.model = TerrainModel::LossyGround;
+    request.profile = {{0.0, 0.0}, {1000.0, 200.0}, {50000.0, -6443.0}};
     request.frequencyMhz = 14.2;
     request.ground = {10.0, 1e7};
     request.elements = {{70.0, false}};
@@ -73,13 +76,39 @@ double worstWedgeError()
         double degrees;
         double gainDbi;
     };
-    constexpr std::array<Expected, 7> kExact{{{15.0, 0.64}, {18.0, 3.62}, {21.0, 5.97},
-                                             {24.0, 7.48}, {27.0, 7.88}, {30.0, 6.97},
-                                             {33.0, 4.80}}};
+    constexpr std::array<Expected, 7> kExact{{{15.0, 0.77}, {18.0, 3.81}, {21.0, 6.23},
+                                             {24.0, 7.82}, {27.0, 8.32}, {30.0, 7.51},
+                                             {33.0, 5.46}}};
     double worst = 0.0;
     for (const Expected& point : kExact) {
         const auto index = static_cast<std::size_t>(std::lround(point.degrees * 4.0)) - 1;
         worst = std::max(worst, std::abs(pattern->gainDbi[index] - point.gainDbi));
+    }
+    return worst;
+}
+
+// Five bends in perfectly conducting ground, where rays miss by up to 5 dB.
+// Expected gains at 3, 6, ... 33 degrees are a method-of-moments solution with
+// 20 unknowns per wavelength.
+double worstRollingError()
+{
+    TerrainRequest request;
+    request.model = TerrainModel::FullWave;
+    request.earthCurvature = false;
+    request.profile = {{0.0, 0.0}, {600.0, 60.0}, {1200.0, -30.0}, {2000.0, 90.0},
+                       {3000.0, -60.0}, {4500.0, 30.0}, {6000.0, 0.0}};
+    request.frequencyMhz = 14.2;
+    request.ground = {10.0, 1e7};
+    request.elements = {{50.0, false}};
+    const std::optional<TerrainPattern> pattern = analyzeTerrain(request);
+    if (!pattern) {
+        return 1e9;
+    }
+    constexpr std::array<double, 11> kExpected{-8.77, -3.84, -0.71, 2.42, 3.43, 5.56,
+                                               7.45, 7.72, 8.55, 7.70, 6.96};
+    double worst = 0.0;
+    for (std::size_t i = 0; i < kExpected.size(); ++i) {
+        worst = std::max(worst, std::abs(pattern->gainDbi[12 * i + 11] - kExpected[i]));
     }
     return worst;
 }
@@ -90,11 +119,16 @@ int main()
 {
     bool ok = true;
 
-    ok &= expect(worstFlatGroundError(14.2, 70.0, {13.0, 0.005}) < 0.02,
-                 "level average ground matches the image solution");
-    ok &= expect(worstFlatGroundError(7.15, 100.0, {5.0, 0.001}) < 0.02,
-                 "level poor ground matches the image solution");
-    ok &= expect(worstWedgeError() < 1.0, "a conducting wedge matches the exact series");
+    ok &= expect(worstFlatGroundError(TerrainModel::LossyGround, 14.2, 70.0, {13.0, 0.005}) < 0.02,
+                 "rays over level average ground match the image solution");
+    ok &= expect(worstFlatGroundError(TerrainModel::LossyGround, 7.15, 100.0, {5.0, 0.001}) < 0.02,
+                 "rays over level poor ground match the image solution");
+    ok &= expect(worstFlatGroundError(TerrainModel::FullWave, 14.2, 70.0, {13.0, 0.005}) < 0.3,
+                 "the full wave over level average ground matches the image solution");
+    ok &= expect(worstWedgeError() < 1.0,
+                 "rays over a conducting wedge match the exact series");
+    ok &= expect(worstRollingError() < 1.0,
+                 "the full wave over rolling ground matches the method of moments");
 
     {
         const TerrainProfileResult meters = parseTerrainProfile("meters\r\n 0 100\r\n 30 90.5\r\n");

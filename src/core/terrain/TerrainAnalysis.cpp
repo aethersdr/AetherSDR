@@ -1,5 +1,7 @@
 #include "core/terrain/TerrainAnalysis.h"
 
+#include "core/terrain/TerrainFullWave.h"
+
 #include <algorithm>
 #include <cmath>
 #include <complex>
@@ -42,6 +44,25 @@ AntennaShape antennaShape(TerrainAntenna antenna)
     case TerrainAntenna::Yagi8: return {45.0, 3.981};
     }
     return {90.0, 1.281};
+}
+
+// Elevation shape of each antenna in free space, as a power of the cosine with
+// the given half-power width. A dipole seen broadside is uniform.
+double elementShape(TerrainAntenna antenna, double angle)
+{
+    double widthDeg = 0.0;
+    switch (antenna) {
+    case TerrainAntenna::Dipole: return 1.0;
+    case TerrainAntenna::Yagi2: widthDeg = 120.0; break;
+    case TerrainAntenna::Yagi3: widthDeg = 100.0; break;
+    case TerrainAntenna::Yagi4: widthDeg = 90.0; break;
+    case TerrainAntenna::Yagi5: widthDeg = 80.0; break;
+    case TerrainAntenna::Yagi6: widthDeg = 72.0; break;
+    case TerrainAntenna::Yagi8: widthDeg = 62.0; break;
+    }
+    const double power = std::log(std::numbers::sqrt2 / 2.0)
+        / std::log(std::cos(widthDeg / 2.0 * kRadPerDeg));
+    return std::pow(std::max(0.0, std::cos(angle)), power);
 }
 
 // The UTD transition function F(x) for x >= 0: a series for small x, linear
@@ -122,6 +143,7 @@ public:
     Solver(const TerrainRequest& request, const std::atomic<bool>* cancelled)
         : m_cancelled(cancelled)
         , m_lossy(request.model == TerrainModel::LossyGround)
+        , m_antenna(request.antenna)
         , m_elements(request.elements)
         , m_lambda(kLightFtMhz / request.frequencyMhz)
         , m_k(kTwoPi / m_lambda)
@@ -175,7 +197,9 @@ private:
     double elementPhase(std::size_t e) const { return m_elements[e].outOfPhase ? kPi : 0.0; }
     double elementField(double angle) const
     {
-        return std::cos(angle * m_patternScale) * m_elementGain;
+        const double shape = m_lossy ? elementShape(m_antenna, angle)
+                                     : std::cos(angle * m_patternScale);
+        return shape * m_elementGain;
     }
 
     // Points that differ in height by less than an eighth of a wavelength from
@@ -586,6 +610,7 @@ private:
 
     const std::atomic<bool>* m_cancelled;
     bool m_lossy;
+    TerrainAntenna m_antenna;
     std::vector<TerrainAntennaElement> m_elements;
     double m_lambda;
     double m_k;
@@ -601,6 +626,43 @@ private:
 
 } // namespace
 
+namespace {
+
+std::optional<TerrainPattern> fullWavePattern(const TerrainRequest& request,
+                                              const std::atomic<bool>* cancelled)
+{
+    constexpr double kFloorDb = -30.0;
+    constexpr std::size_t kFirst = 2;
+    FullWaveRequest wave;
+    wave.profile = request.profile;
+    wave.frequencyMhz = request.frequencyMhz;
+    wave.ground = request.ground;
+    wave.earthCurvature = request.earthCurvature;
+    wave.elementPattern = [antenna = request.antenna](double angle) {
+        return elementShape(antenna, angle);
+    };
+    for (const TerrainAntennaElement& element : request.elements) {
+        wave.sources.push_back({element.heightFt, element.outOfPhase ? -1.0 : 1.0});
+    }
+    for (std::size_t i = kFirst; i < TerrainPattern::kAngles; ++i) {
+        wave.anglesDegrees.push_back(TerrainPattern::angleDegrees(i));
+    }
+    const std::optional<std::vector<double>> field = fullWaveField(wave, cancelled);
+    if (!field) {
+        return std::nullopt;
+    }
+    const double gain = antennaShape(request.antenna).fieldGain
+        / std::sqrt(static_cast<double>(request.elements.size()));
+    TerrainPattern result;
+    result.gainDbi.fill(kFloorDb);
+    for (std::size_t i = kFirst; i < TerrainPattern::kAngles; ++i) {
+        result.gainDbi[i] = 20.0 * std::log10(std::max((*field)[i - kFirst] * gain, 1e-4));
+    }
+    return result;
+}
+
+} // namespace
+
 bool isValidTerrainRequest(const TerrainRequest& request)
 {
     const std::vector<TerrainPoint>& profile = request.profile;
@@ -610,13 +672,16 @@ bool isValidTerrainRequest(const TerrainRequest& request)
     }
     for (std::size_t i = 0; i < profile.size(); ++i) {
         if (!std::isfinite(profile[i].distanceFt) || !std::isfinite(profile[i].heightFt)
+            || profile[i].distanceFt > kTerrainMaxDistanceFt
+            || std::abs(profile[i].heightFt) > kTerrainMaxHeightFt
             || (i > 0 && profile[i].distanceFt <= profile[i - 1].distanceFt)) {
             return false;
         }
     }
     if (request.elements.empty() || request.elements.size() > kTerrainMaxElements
         || !std::ranges::all_of(request.elements, [](const TerrainAntennaElement& element) {
-               return std::isfinite(element.heightFt) && element.heightFt > 0.0;
+               return std::isfinite(element.heightFt) && element.heightFt > 0.0
+                   && element.heightFt <= kTerrainMaxElementFt;
            })) {
         return false;
     }
@@ -631,6 +696,9 @@ std::optional<TerrainPattern> analyzeTerrain(const TerrainRequest& request,
 {
     if (!isValidTerrainRequest(request)) {
         return std::nullopt;
+    }
+    if (request.model == TerrainModel::FullWave) {
+        return fullWavePattern(request, cancelled);
     }
     return Solver(request, cancelled).run(request.diffraction);
 }

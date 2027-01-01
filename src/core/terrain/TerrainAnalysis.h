@@ -7,8 +7,9 @@
 #include <vector>
 
 // Elevation pattern of horizontally polarized HF antennas over a terrain
-// profile: ray tracing with Fresnel reflection, and uniform-theory diffraction
-// at the terrain's edges. Ported from OpenHFTA; see THIRD_PARTY_LICENSES.
+// profile, by the full wave or by rays: Fresnel reflection, and uniform-theory
+// diffraction at the terrain's edges. The rays are ported from OpenHFTA and the
+// full wave from LU5DX Terrain Analyzer; see THIRD_PARTY_LICENSES.
 
 namespace AetherSDR {
 
@@ -45,6 +46,9 @@ enum class TerrainModel {
     // Soil losses in every reflection and, by Luebbers' method, at every edge
     // (IEEE Trans. Antennas Propag. 32(1), 70-76, 1984).
     LossyGround,
+    // The full wave over the terrain, from LU5DX Terrain Analyzer: no rays and
+    // no edges, so it stays accurate where many bends lie close together.
+    FullWave,
 };
 
 struct TerrainRequest {
@@ -53,8 +57,11 @@ struct TerrainRequest {
     TerrainGround ground;
     TerrainAntenna antenna{TerrainAntenna::Dipole};
     std::vector<TerrainAntennaElement> elements;
-    TerrainModel model{TerrainModel::LossyGround};
+    TerrainModel model{TerrainModel::FullWave};
+    // Used by the ray models only.
     bool diffraction{true};
+    // Used by the full wave only: 4/3 of the earth's radius.
+    bool earthCurvature{true};
 };
 
 struct TerrainPattern {
@@ -72,13 +79,16 @@ struct TerrainPattern {
 
 inline constexpr std::size_t kTerrainMaxElements = 4;
 inline constexpr std::size_t kTerrainMaxPoints = 1000;
+inline constexpr double kTerrainMaxDistanceFt = 50000.0;
+inline constexpr double kTerrainMaxHeightFt = 40000.0;
+inline constexpr double kTerrainMaxElementFt = 1000.0;
 
 // True if the request can be analysed: 2 to kTerrainMaxPoints finite points
 // starting at distance 0 with rising distances, 1 to 4 elements above ground,
-// 1.8 to 54 MHz, and a physical ground.
+// 1.8 to 54 MHz, a physical ground, and nothing beyond the limits above.
 bool isValidTerrainRequest(const TerrainRequest& request);
 
-// Runs for up to seconds on long profiles: call it off the GUI thread.
+// Runs for many seconds on the longest profiles at the highest frequencies: call it off the GUI thread.
 // Returns nothing for an invalid request, or once `*cancelled` becomes true.
 std::optional<TerrainPattern> analyzeTerrain(const TerrainRequest& request,
                                              const std::atomic<bool>* cancelled = nullptr);

@@ -9307,6 +9307,7 @@ add_test(NAME mqtt_antenna_alias_test COMMAND mqtt_antenna_alias_test)
 add_executable(terrain_analysis_test
     tests/terrain_analysis_test.cpp
     src/core/terrain/TerrainAnalysis.cpp
+    src/core/terrain/TerrainFullWave.cpp
     src/core/terrain/TerrainProfileFile.cpp
 )
 target_include_directories(terrain_analysis_test PRIVATE src)

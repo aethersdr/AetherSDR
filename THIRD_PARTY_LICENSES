@@ -1150,3 +1150,13 @@ terrain analysis core, with lossy-ground reflection and diffraction added.
 
   License:   0BSD
   Source:    https://github.com/RioDXGroup/openhfta
+
+
+51. LU5DX Terrain Analyzer — full-wave terrain method (ported code in-binary)
+-------------------------------------------------------------------------------
+src/core/terrain/TerrainFullWave.cpp is a C++ port of its full-wave method, and
+the antenna patterns in TerrainAnalysis.cpp follow it.
+
+  Copyright: Copyright (C) 2026 LU5DX
+  License:   GPL-3.0-or-later
+  Source:    https://github.com/LU5DX/lu5dx-terrain-analyzer
