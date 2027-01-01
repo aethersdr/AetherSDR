@@ -16,7 +16,7 @@ It needs **room in the filter**. In ordinary SSB, which ends near 3 kHz, most of
 
 ## Use it
 
-<picture><source srcset="/img/aethertx/exciter-on.png" media="(prefers-reduced-motion: reduce)" /><img src="/img/aethertx/exciter-on.webp" width="720" alt="The pointer opens Exciter and ticks it. The voice hangs under a line in cyan and what is added rises over the line in mint. It turns the Clarity Mix knob up to 48 percent, then clicks Odd." /></picture>
+<picture><source srcset="/img/aethertx/exciter-on.png" media="(prefers-reduced-motion: reduce)" /><img src="/img/aethertx/exciter-on.webp" width="720" alt="The pointer opens Exciter and ticks it. The voice hangs under a line in blue and what is added rises over the line in light blue. It turns the Clarity Mix knob up to 48 percent, then clicks Odd." /></picture>
 
 *Tick it, then turn the two Mix knobs.*
 
