@@ -17,6 +17,8 @@ Each page is mainly one of four kinds. Don't mix them on one page; link instead.
 | **Reference** | "Look it up" — complete, dry, accurate tables | [Menu Reference](./menu-reference.md), [Keyboard Shortcuts](./keyboard-shortcuts.md) |
 | **Explanation** | "Help me understand" — background and trade-offs | [DSP Noise Mitigation](./dsp-noise-mitigation.md), [GPU Rendering](./gpu-rendering.md) |
 
+**Illustrated guides** are the one exception, so far only the [AetherTX Guide](./aethertx-guide.md). A page about one stage opens with "What it is for", because someone who doesn't know why a stage exists can't set it. Steps with moving pictures follow, then "Common mistakes". Ranges and defaults stay in the reference page it links to.
+
 **Landing pages** (for example [FlexRadio](./flexradio.md), [Linux](./linux.md), [macOS](./macos.md), [Windows](./windows.md), [Supported Radios](./supported-radios.md)) are a second way in: they are organized by the reader's situation and link across all four types.
 
 ## Page Skeleton

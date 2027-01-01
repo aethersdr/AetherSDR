@@ -180,8 +180,9 @@ A page that sets up an audio stage has one large live picture above its
 controls that shows what the stage does to the audio (#8331). AetherTX's
 pages do; `StageView` (`src/gui/StageView.h`) is the base class.
 
-- **Colors mean the same everywhere:** cyan is what goes in, mint what comes
-  out, gold a peak or what is held back, red over a limit. Gold is the
+- **Colors mean the same everywhere:** `color.canon.cyan` is what goes
+  in, `color.canon.aqua` what comes out (cyan and mint in AetherSDR 2026, blue
+  and light blue in 2027), gold a peak or what is held back, red over a limit. Gold is the
   `color.meter.gainReduction` pair, never `color.canon.sparkGold`.
 - **Never color alone:** lamps fill, buttons carry a mark, and every picture
   describes itself to a screen reader (`spokenState()`).

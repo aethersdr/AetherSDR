@@ -2,6 +2,7 @@
 // agent automation bridge over an owner-only local socket (no radio transport).
 // #6437 regression: published FlexLib rates, production request
 // admission, applet restore and replacement. No firmware peer or RF operation.
+#include "FlexStatusTestSupport.h"
 #include "TestSettingsProfile.h"
 #include "PanControlTestFixture.h"
 #include "core/AppSettings.h"
@@ -63,10 +64,10 @@ public:
         server.m_clients.append(cs);
         QObject::connect(&client, &TciClient::textMessageReceived,
                          &server, &TciServer::onTextMessage);
-        model.handleStatusForTest(QStringLiteral("slice 0"),
+        FlexStatusTestPeer::status(model, QStringLiteral("slice 0"),
             {{"in_use", "1"}, {"client_handle", "0x71"}, {"pan", "0x40000000"}, {"mode", "USB"}});
         server.wireSlice(0, model.slice(0));
-        model.handleStatusForTest(QStringLiteral("display pan 0x40000000"), {{"client_handle", "0x71"}});
+        FlexStatusTestPeer::status(model, QStringLiteral("display pan 0x40000000"), {{"client_handle", "0x71"}});
         QSignalSpy commands(&model.daxIqModel(), &DaxIqModel::controlRequested);
         bool ok = true;
         const auto expect = [&ok](bool value, const char* phase) {
@@ -114,10 +115,10 @@ public:
     {
         changeModel(QStringLiteral("FLEX-6700"));
         TciServer server(&model);
-        model.handleStatusForTest(QStringLiteral("slice 0"),
+        FlexStatusTestPeer::status(model, QStringLiteral("slice 0"),
             {{"in_use", "1"}, {"client_handle", "0x71"}, {"pan", "0x40000001"}, {"mode", "USB"}});
         server.wireSlice(0, model.slice(0));
-        model.handleStatusForTest(QStringLiteral("display pan 0x40000001"), {{"client_handle", "0x71"}});
+        FlexStatusTestPeer::status(model, QStringLiteral("display pan 0x40000001"), {{"client_handle", "0x71"}});
         server.m_iqPanChannel.insert(QStringLiteral("0x4000000f"), 1);
         server.m_tciIqChannels.insert(1);
         (void)server.ensureIqStream(0);
@@ -183,10 +184,10 @@ public:
         server.m_clients.append(cs);
         QObject::connect(&client, &TciClient::textMessageReceived,
                          &server, &TciServer::onTextMessage);
-        model.handleStatusForTest(QStringLiteral("slice 0"),
+        FlexStatusTestPeer::status(model, QStringLiteral("slice 0"),
             {{"in_use", "1"}, {"client_handle", "0x71"}, {"pan", "0x40000000"}, {"mode", "USB"}});
         server.wireSlice(0, model.slice(0));
-        model.handleStatusForTest(QStringLiteral("display pan 0x40000000"), {{"client_handle", "0x71"}});
+        FlexStatusTestPeer::status(model, QStringLiteral("display pan 0x40000000"), {{"client_handle", "0x71"}});
         emit client.textMessageReceived(QStringLiteral("iq_samplerate:192000;"));
         bool ok = server.m_iqSampleRate == 192000 && server.ensureIqStream(0);
         model.daxIqModel().handleDisconnect();

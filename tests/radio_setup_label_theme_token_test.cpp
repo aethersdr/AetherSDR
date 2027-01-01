@@ -46,7 +46,7 @@ using namespace AetherSDR;
 
 namespace {
 
-const char* const kDarkTheme  = "Default Dark";
+const char* const kDarkTheme  = "AetherSDR 2027";
 const char* const kLightTheme = "Default Light";
 
 QList<QLabel*> captionLabels(QWidget* root)

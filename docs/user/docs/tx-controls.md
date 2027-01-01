@@ -378,8 +378,9 @@ a value (any edit here, or leaving one of its boxes), the stored values apply,
 even if the radio's Timeout is raised later. On a radio without a timeout of
 its own, **Timeout (sec):** stays dimmed and this group is the time-out that
 applies. On a FlexRadio shared by several stations (multiFLEX), only this
-station's own transmissions are timed; another station's over is left to the
-radio.
+station's own transmissions are timed. The timer stops counting when another
+station takes over, even if the radio stays in transmit. A new interval starts
+when the radio reports this station transmitting again.
 
 When it stops a transmission, a notification says **Transmit time-out:
 transmission stopped after N s**. Nothing transmits again until every PTT input

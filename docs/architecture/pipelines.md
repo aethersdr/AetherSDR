@@ -191,14 +191,21 @@ FLEX COMMAND PIPELINE
               │
               ▼ CONNECTION THREAD
         RadioConnection.processLine()
-              │ emits statusReceived, commandResponse
-              ▼ [auto-queued signal to MAIN]
-        Flex status decoding and model routing                       [MAIN]
-              ├─→ slice and display observations   ──→ GUI signals
-              ├─→ transmit and EQ deltas           ──→ applets
-              └─→ meter and client state           ──→ meters and title bar
+              │ emits lineReceived(line, epoch)
+              ▼ [one queued hop to MAIN]
+        FlexStatusIngress → FlexBackend → typed model receivers           [MAIN]
+              │
+              ├─→ SliceModel.applyChanges()            ──→ GUI signals
+              ├─→ PanadapterModel.applyDisplayValues() ──→ SpectrumWidget
+              ├─→ TransmitModel.applyChanges()         ──→ TxApplet
+              ├─→ TunerModel.applyChanges()            ──→ TunerApplet
+              ├─→ EqualizerModel.applyEqStatus()       ──→ EqApplet
+              ├─→ MeterModel.defineMeter()             ──→ meter definitions
+              └─→ Multi-Flex client tracking           ──→ TitleBar badge
 
-        Command replies return to their originating session and callback.
+        RadioConnection.commandResponse → FlexCommandSession              [MAIN]
+              │ matches the session and sequence number
+              └─→ invokes callback on main thread (safe model access)
 
 EXTERNAL CONTROL PIPELINES:                 ◄── EXTCONTROLLERS THREAD
   FlexControl (USB serial) ──→ FlexControlManager ──┐

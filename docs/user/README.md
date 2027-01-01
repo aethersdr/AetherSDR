@@ -97,7 +97,7 @@ appends, so a snapshot carries it too.
 
 `static/img/screens/` holds screenshots captured by
 `tools/docs/capture_screenshots.py` from the steps in `screens.json`, each in
-a fresh settings profile with the default dark theme. Most are taken on a real
+a fresh settings profile with the AetherSDR 2026 theme. Most are taken on a real
 FlexRadio on 20 m, so they show real signals; shots tagged `"radio": "demo"`
 are shot against the demo simulator. Shots tagged `"offscreen": true` (popup
 menus, which need a focused window on Wayland, and a few others) run in a
@@ -125,6 +125,16 @@ positions, the bridge token and the scratch paths, found from the widget tree
 and by OCR (`tesseract`), plus any `redact` boxes in the manifest. It then
 OCRs the result again and reports anything that still looks like one; look at
 every image before committing it all the same.
+
+`static/img/aethertx/` holds the moving pictures of the AetherTX Guide: an
+animated `.webp` and, under the same name, a still `.png` for the PDF and for
+readers who ask for reduced motion. Embed both on one line, as
+`aethertx-guide.md` does. `capture_screenshots.py` does not make these, and the program that records
+them is not in the repository. When a change to AetherTX makes a clip wrong,
+ask the maintainer for a new one, or replace it with a still from
+`capture_screenshots.py`. Replace only the clips that are wrong: each one adds
+about 0.5 MB to the history. `src/clientModules/movingPictures.js` puts a
+**Pause** button under every moving picture.
 
 `tools/docs/embed_screenshots.py` puts each shot on its `page` under its
 `anchor_heading` (`intro` is the end of the introduction) as an `<img>` sized

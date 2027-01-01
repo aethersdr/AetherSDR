@@ -1,5 +1,5 @@
+#include "FlexStatusTestSupport.h"
 #include "FlexSliceStatusTestSupport.h"
-#include "FlexSetupStatusTestSupport.h"
 // Real typed model/decoder/encoder paths, with an injected sink and no radio peer.
 #include "TestSettingsProfile.h"
 #include "core/backends/DspParameter.h"
@@ -74,7 +74,7 @@ public:
     static void reclaim(RadioModel& radio)
     {
         radio.stageSessionModelsForReconnect();
-        radio.beginStatusSession();
+        FlexStatusTestPeer::beginSession(radio);
         startCommands(radio);
         identity(radio, QStringLiteral("FLEX-8600"), QStringLiteral("4.3.16.42034"));
         own(radio, true);
@@ -177,6 +177,7 @@ struct Fixture {
             return true;
         });
         identity(QStringLiteral("FLEX-8600"), QStringLiteral("4.3.16.42034"));
+        createOwnedFlexSlice(radio, 0);
         SliceDelta initial;
         initial.panId = QStringLiteral("0x40000000");
         initial.mode = QStringLiteral("USB");

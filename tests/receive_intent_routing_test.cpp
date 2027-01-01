@@ -3,6 +3,7 @@
 // Injected state/dispatch only: no sockets, firmware peer, hardware or keying.
 // WAN fixtures inject connected state without opening the TLS socket.
 #include "TestSettingsProfile.h"
+#include "core/backends/IRadioBackend.h"
 #include "core/backends/flex/WanConnection.h"
 #include "core/backends/flex/FlexBackend.h"
 #include "models/RadioModel.h"
@@ -54,6 +55,8 @@ void check(bool ok, const char* message)
 
 class Backend final : public IRadioBackend {
 public:
+    ReceiverTopology topology;
+    ReceiverTopology receiverTopology() const override { return topology; }
     bool connected = false;
     bool confirmed = false;
     bool declaresPitch = false;
@@ -171,6 +174,31 @@ SliceDelta report(double frequency = 14.2)
     delta.agcOffLevel = 10;
     delta.inUse = true;
     return delta;
+}
+
+void independentReceiverTopology()
+{
+    RadioModel model;
+    auto owned = std::make_unique<Backend>();
+    Backend* backend = owned.get();
+    backend->topology.pacing = ReceiverTopology::Pacing::Radio;
+    model.setBackendForTest(std::move(owned), QStringLiteral("mixed"));
+    backend->connected = true;
+    emit backend->sliceChanged(0, report());
+    emit backend->panCenterBandwidthChanged(QStringLiteral("receiver"), 14.2, 0.048);
+    const QString id = RadioModel::neutralPanIdStringForTest(0);
+    check(!model.shapesDisplayRatesLocally() && model.slice(0) && model.slice(0)->panId() == id
+              && model.receiveControlPanId(id) == QStringLiteral("receiver"),
+          "radio-paced frames can use mapped IDs and a slice arriving before geometry");
+
+    auto replacement = std::make_unique<Backend>();
+    backend = replacement.get();
+    backend->topology.sliceCreation = ReceiverTopology::SliceCreation::Observation;
+    model.setBackendForTest(std::move(replacement), QStringLiteral("mixed"));
+    backend->connected = true;
+    emit backend->sliceChanged(0, report());
+    check(!model.slice(0) && model.shapesDisplayRatesLocally(),
+          "a partial echo cannot create an observation-owned receiver");
 }
 
 struct Fixture {
@@ -858,6 +886,7 @@ int main(int argc, char** argv)
     qputenv("AETHER_AUTOMATION", "1");
     QCoreApplication app(argc, argv);
     if (!profile.isValid()) { return 1; }
+    independentReceiverTopology();
     confirmedReceiveControls();
     optimisticDeclaredPitchKeepsEdgeRoute();
     ritLifecycle();

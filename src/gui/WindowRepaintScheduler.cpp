@@ -3,7 +3,6 @@
 #include <QCoreApplication>
 #include <QEvent>
 #include <QScreen>
-#include <QPointer>
 #include <QWidget>
 
 #include <algorithm>
@@ -23,8 +22,21 @@ WindowRepaintScheduler* WindowRepaintScheduler::ensureFor(QWidget* window, bool 
     window = window->window();
     auto* existing = window->findChild<WindowRepaintScheduler*>(
         QStringLiteral("windowRepaintScheduler"), Qt::FindDirectChildrenOnly);
-    return existing ? existing
-                    : new WindowRepaintScheduler(window, s_processOverride.value_or(initiallyEnabled));
+    if (!existing) { return new WindowRepaintScheduler(window, s_processOverride.value_or(initiallyEnabled)); }
+    if (!existing->m_pacingChosen) {
+        existing->m_pacingChosen = true;
+        existing->m_enabled = s_processOverride.value_or(initiallyEnabled);
+    }
+    return existing;
+}
+
+void WindowRepaintScheduler::watch(QWidget* window)
+{
+    if (!window) { return; }
+    window = window->window();
+    if (window->findChild<WindowRepaintScheduler*>(
+            QStringLiteral("windowRepaintScheduler"), Qt::FindDirectChildrenOnly)) { return; }
+    (new WindowRepaintScheduler(window, false))->m_pacingChosen = false;
 }
 
 WindowRepaintScheduler::WindowRepaintScheduler(QWidget* window, bool initiallyEnabled)
@@ -51,10 +63,26 @@ qint64 WindowRepaintScheduler::frameIntervalNs() const
 
 bool WindowRepaintScheduler::eventFilter(QObject* watched, QEvent* event)
 {
+    switch (event->type()) {
+    case QEvent::WindowStateChange:
+    case QEvent::Show:
+    case QEvent::WinIdChange:   // a new QWindow, to be watched instead of the old one
+    case QEvent::Expose:        // of m_exposeSource
+        resumeIfShown();
+        return false;
+    default:
+        break;
+    }
     if (watched != m_window || event->type() != QEvent::UpdateRequest || m_delivering) {
         return false;
     }
     ++m_requests;
+    if (holdWhileHidden()) {
+        // Qt keeps the dirty regions, and sends no further request until this one is delivered.
+        ++m_deferred;
+        m_pending = true;
+        return true;
+    }
     const qint64 remaining = m_lastDelivery.isValid()
         ? frameIntervalNs() - m_lastDelivery.nsecsElapsed() : 0;
     if (!m_enabled || remaining <= 0) {
@@ -74,10 +102,30 @@ bool WindowRepaintScheduler::eventFilter(QObject* watched, QEvent* event)
     return true;
 }
 
+// True while the window is on screen for nobody. An unexposed window's QWindow is watched
+// from here on, because its Expose event doesn't reach the widget.
+bool WindowRepaintScheduler::holdWhileHidden()
+{
+    QWindow* const handle = m_window->windowHandle();
+    if (!handle || !m_window->isVisible()) { return false; }   // Qt itself presents nothing
+    if (m_exposeSource != handle) {
+        if (m_exposeSource) { m_exposeSource->removeEventFilter(this); }
+        m_exposeSource = handle;
+        handle->installEventFilter(this);
+    }
+    return m_window->isMinimized() || !handle->isExposed();
+}
+
+void WindowRepaintScheduler::resumeIfShown()
+{
+    // From the event loop: the window is still handling the event that shows it.
+    if (m_pending && !m_timer.isActive() && !holdWhileHidden()) { m_timer.start(0); }
+}
+
 void WindowRepaintScheduler::deliverPending()
 {
-    if (!m_pending) { return; }
     m_timer.stop();
+    if (!m_pending || holdWhileHidden()) { return; }
     m_pending = false;
     m_lastDelivery.start();
     ++m_deliveries;
@@ -90,6 +138,7 @@ void WindowRepaintScheduler::deliverPending()
 
 void WindowRepaintScheduler::setEnabled(bool enabled)
 {
+    m_pacingChosen = true;
     if (m_enabled == enabled) { return; }
     m_enabled = enabled;
     m_lastDelivery.invalidate();
@@ -101,7 +150,8 @@ void WindowRepaintScheduler::setEnabled(bool enabled)
 void WindowRepaintScheduler::setEnabledForProcess(bool enabled)
 {
     s_processOverride = enabled;
-    setEnabled(enabled);
+    // A window that is only watched has no pan to pace; ensureFor() applies the override if it gets one.
+    if (m_pacingChosen) { setEnabled(enabled); }
 }
 
 void WindowRepaintScheduler::clearProcessOverride()

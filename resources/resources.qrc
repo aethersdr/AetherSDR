@@ -1,7 +1,8 @@
 <RCC>
     <qresource prefix="/">
         <file alias="icon.png">../docs/assets/logo-circle.png</file>
-        <file alias="bg-default.jpg">../docs/assets/logo.jpg</file>
+        <file alias="bg-2027.jpg">images/bg-canon-light-minimal.jpg</file>
+        <file alias="bg-silk-wave.jpg">images/bg-canon-light-wave.jpg</file>
         <file alias="cty.dat">cty.dat</file>
         <!-- AetherTX AetherVoice: format in docs/architecture/tx-clarity.md -->
         <file alias="clarity/tx-clarity.bin">clarity/tx-clarity.bin</file>
@@ -51,6 +52,7 @@
         <file alias="logo-96.png">images/logo-96.png</file>
     </qresource>
     <qresource prefix="/themes">
+        <file alias="aethersdr-2027.json">themes/aethersdr-2027.json</file>
         <file alias="default-dark.json">themes/default-dark.json</file>
         <file alias="default-light.json">themes/default-light.json</file>
     </qresource>

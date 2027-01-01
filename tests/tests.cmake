@@ -150,6 +150,7 @@ aether_add_test_desktop_object(aether_test_tuner_genius_setup_dialog src/gui/Tun
 aether_add_test_desktop_object(aether_test_power_genius_setup_dialog src/gui/PowerGeniusSetupDialog.cpp)
 aether_add_test_desktop_object(aether_test_control_availability_registry src/gui/ControlAvailabilityRegistry.cpp)
 aether_add_test_desktop_object(aether_test_vfo_widget src/gui/VfoWidget.cpp)
+target_sources(aether_test_vfo_widget PRIVATE src/gui/VfoFlagGlass.cpp)
 aether_add_test_desktop_object(aether_test_dsp_advanced_controls src/gui/DspAdvancedControls.cpp)
 aether_add_test_desktop_object(aether_test_rx_applet src/gui/RxApplet.cpp)
 aether_add_test_desktop_object(aether_test_ntp_sources_page src/gui/NtpSourcesPage.cpp)
@@ -3342,6 +3343,8 @@ add_executable(aethertx_control_accessibility_test
     src/gui/ClientEqParamRow.cpp
     src/gui/EditorFramelessTitleBar.cpp
     src/gui/StripFinalOutputPanel.cpp
+    $<TARGET_OBJECTS:aether_test_canon_window>
+    $<TARGET_OBJECTS:aether_test_modem_chrome>
     $<TARGET_OBJECTS:aether_test_resources>
 )
 target_include_directories(aethertx_control_accessibility_test PRIVATE src)
@@ -6542,6 +6545,7 @@ add_executable(waveform_scope_accessibility_test
     tests/waveform_scope_accessibility_test.cpp
     src/gui/WaveformScopeModel.cpp
     src/gui/WaveformWidget.cpp
+    $<TARGET_OBJECTS:aether_test_resources>
 )
 target_include_directories(waveform_scope_accessibility_test PRIVATE src)
 target_link_libraries(waveform_scope_accessibility_test PRIVATE aetherdesktop_support Qt6::Test)
@@ -7011,6 +7015,11 @@ add_executable(waterfall_history_buffer_test
 target_include_directories(waterfall_history_buffer_test PRIVATE src)
 target_link_libraries(waterfall_history_buffer_test PRIVATE Qt6::Core)
 add_test(NAME waterfall_history_buffer_test COMMAND waterfall_history_buffer_test)
+
+add_executable(waterfall_pan_filter_test tests/waterfall_pan_filter_test.cpp)
+target_include_directories(waterfall_pan_filter_test PRIVATE src)
+target_link_libraries(waterfall_pan_filter_test PRIVATE Qt6::Core)
+add_test(NAME waterfall_pan_filter_test COMMAND waterfall_pan_filter_test)
 
 # 16-bit waterfall rows (#8077): encoding, and level parity with the 8-bit law.
 add_executable(waterfall_value_test tests/waterfall_value_test.cpp)
@@ -10350,6 +10359,27 @@ target_include_directories(vu_meter_settings_test PRIVATE src)
 target_link_libraries(vu_meter_settings_test PRIVATE Qt6::Core)
 add_test(NAME vu_meter_settings_test COMMAND vu_meter_settings_test)
 
+# Socket-free: what a new install starts with, and the PWR meter's face
+# following the app theme (#8251).
+add_executable(new_install_defaults_test
+    tests/new_install_defaults_test.cpp
+    src/gui/NewInstallDefaults.cpp
+    src/gui/VuMeterSettings.cpp
+    src/gui/CrossNeedleMeterApplet.cpp
+    src/gui/CrossNeedleMeterSettings.cpp
+    src/gui/CrossNeedleMeterWidget.cpp
+    src/gui/CrossNeedleMeterGeometry.cpp
+    src/gui/CrossNeedleRangeSelector.cpp
+    src/gui/AnalogMeterFaceTheme.cpp
+    $<TARGET_OBJECTS:aether_test_resources>
+)
+target_include_directories(new_install_defaults_test PRIVATE src tests)
+target_link_libraries(new_install_defaults_test PRIVATE aethercore Qt6::Widgets Qt6::Test)
+set_target_properties(new_install_defaults_test PROPERTIES AUTOMOC ON)
+add_test(NAME new_install_defaults_test COMMAND new_install_defaults_test)
+set_tests_properties(new_install_defaults_test PROPERTIES
+    ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+
 # LAN source-family selection, without binding sockets or contacting a radio.
 add_executable(flex_lan_bind_address_test tests/flex_lan_bind_address_test.cpp)
 target_include_directories(flex_lan_bind_address_test PRIVATE src)
@@ -11948,6 +11978,12 @@ target_include_directories(tx_timeout_radio_model_test PRIVATE src tests)
 target_link_libraries(tx_timeout_radio_model_test PRIVATE aethercore Qt6::Core)
 add_test(NAME tx_timeout_radio_model_test COMMAND tx_timeout_radio_model_test)
 
+# Injected TX status, timeout ownership and WSPR stream selection.
+add_executable(tx_routing_policy_test tests/tx_routing_policy_test.cpp)
+target_include_directories(tx_routing_policy_test PRIVATE src tests)
+target_link_libraries(tx_routing_policy_test PRIVATE aethercore Qt6::Core)
+add_test(NAME tx_routing_policy_test COMMAND tx_routing_policy_test)
+
 add_executable(tci_cw_msg_test tests/tci_cw_msg_test.cpp)
 target_include_directories(tci_cw_msg_test PRIVATE src tests)
 target_link_libraries(tci_cw_msg_test PRIVATE aethercore Qt6::Core)
@@ -12815,7 +12851,6 @@ add_test(NAME transmit_model_test COMMAND transmit_model_test)
 
 add_executable(transmit_inhibit_policy_test
     tests/transmit_inhibit_policy_test.cpp
-    src/core/backends/flex/CommandParser.cpp
 )
 target_include_directories(transmit_inhibit_policy_test PRIVATE src)
 target_link_libraries(transmit_inhibit_policy_test PRIVATE Qt6::Core)
@@ -13932,6 +13967,38 @@ add_test(NAME vfo_frequency_size_test
 set_tests_properties(vfo_frequency_size_test PROPERTIES
     ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 
+# Socket-free: the glass VFO flag of AetherSDR 2027 (#8251).
+add_executable(vfo_flag_glass_test
+    tests/vfo_flag_glass_test.cpp
+    $<TARGET_OBJECTS:aether_test_resources>
+    $<TARGET_OBJECTS:aether_test_rx_applet>
+    $<TARGET_OBJECTS:aether_test_control_availability_registry>
+    $<TARGET_OBJECTS:aether_test_vfo_widget>
+    $<TARGET_OBJECTS:aether_test_dsp_advanced_controls>
+    $<TARGET_OBJECTS:aether_test_canon_window>
+    $<TARGET_OBJECTS:aether_test_mode_filter_presets>
+    $<TARGET_OBJECTS:aether_test_vfo_display_defaults>
+    src/gui/FrequencyEntryParser.cpp
+    $<TARGET_OBJECTS:aether_test_drag_value_popup>
+    $<TARGET_OBJECTS:aether_test_filter_passband_widget>
+    $<TARGET_OBJECTS:aether_test_slice_color_manager>
+    $<TARGET_OBJECTS:aether_test_slice_label>
+    $<TARGET_OBJECTS:aether_test_phase_knob>
+    $<TARGET_OBJECTS:aether_test_tuning_indicator_bar>
+    $<TARGET_OBJECTS:aether_test_smart_mtr_widget>
+    src/gui/SmartMtrConfig.cpp
+    $<TARGET_OBJECTS:aether_test_meter_view_controller>
+    $<TARGET_OBJECTS:aether_test_adaptive_filter_controls>
+)
+target_include_directories(vfo_flag_glass_test PRIVATE src tests)
+target_link_libraries(vfo_flag_glass_test PRIVATE
+    aethercore Qt6::Widgets Qt6::Test
+)
+add_test(NAME vfo_flag_glass_test
+         COMMAND vfo_flag_glass_test)
+set_tests_properties(vfo_flag_glass_test PROPERTIES
+    ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+
 # Socket-free: the VFO DAX list names a reserved slot's channel (#7139).
 add_executable(vfo_dax_reserved_test
     tests/vfo_dax_reserved_test.cpp
@@ -14734,6 +14801,8 @@ add_executable(tx_showcase_ui_test
     src/gui/StripCompPanel.cpp
     src/gui/StripEqPanel.cpp
     src/gui/StripFinalOutputPanel.cpp
+    $<TARGET_OBJECTS:aether_test_canon_window>
+    $<TARGET_OBJECTS:aether_test_modem_chrome>
     src/gui/StripCfcPanel.cpp
     src/gui/StripMultibandPanel.cpp
     src/gui/StripPuduPanel.cpp
@@ -15188,6 +15257,7 @@ set(AETHER_SETTINGS_CONSUMERS
     offline_health_registry_test
     rigctl_host_cw_text_test
     tx_operation_integration_test
+    tx_routing_policy_test
     flex_cw_controls_test
     tune_inhibit_restore_test
     transmit_services_test

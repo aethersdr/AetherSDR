@@ -4,6 +4,7 @@
 #include <QVector>
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstdio>
 #include <limits>
@@ -1024,10 +1025,342 @@ int testSurfaceProjection()
     return 0;
 }
 
+int testSmoothSurface()
+{
+    constexpr int kSignal = 300;
+    constexpr int kWeak = 500;
+    DssRenderer renderer;
+    renderer.setSmoothSurface(true);
+    renderer.setColumns(DssRenderer::kDetailCols);
+    quint32 seed = 1;
+    const auto push = [&](double centerMhz) {
+        QVector<float> bins(DssRenderer::kDetailCols);
+        for (float& bin : bins) {
+            seed = seed * 1664525u + 1013904223u;
+            bin = -120.0f + static_cast<float>(seed >> 16) / 65536.0f * 6.0f;
+        }
+        for (int c = kSignal - 4; c <= kSignal + 4; ++c) {
+            bins[c] = -50.0f;
+        }
+        bins[kWeak] += 5.0f;
+        renderer.pushRowWithSupplemental(bins, centerMhz, 0.2, {}, 0.0, 0.0, true);
+    };
+    for (int i = 0; i < 60; ++i) {
+        push(14.1);
+    }
+
+    std::array<float, DssRenderer::kDetailCols> soft;
+    renderer.softenedRow(0, soft.data());
+    const float* raw = renderer.rowDataRing(renderer.headRing());
+    double rawRough = 0.0;
+    double softRough = 0.0;
+    for (int c = 1; c < kSignal - 20; ++c) {
+        rawRough += std::abs(raw[c] - raw[c - 1]);
+        softRough += std::abs(soft[c] - soft[c - 1]);
+    }
+    if (softRough > rawRough * 0.8) {
+        return fail("smooth surface must calm the noise floor");
+    }
+    if (std::abs(soft[kSignal] - raw[kSignal]) > 0.1f
+        || std::abs(soft[kSignal + 4] - raw[kSignal + 4]) > 0.1f
+        || soft[kSignal + 6] > -110.0f) {
+        return fail("smooth surface must keep a signal's level and edges");
+    }
+
+    // A steady one-bin signal 5 dB over the noise must stay visible.
+    double weakLift = 0.0;
+    for (int age = 0; age < 48; ++age) {
+        std::array<float, DssRenderer::kDetailCols> row;
+        renderer.softenedRow(age, row.data());
+        weakLift += (row[kWeak] + 117.0f) / 48.0;
+    }
+    if (weakLift < 3.5) {
+        return fail("smooth surface must not flatten a weak steady signal");
+    }
+
+    // A weak signal that has just appeared must show at once: its first row is
+    // averaged with older rows that hold only noise. This is the input path for
+    // exact FFT rows; the other path first drops one-row impulses on purpose.
+    DssRenderer onset;
+    onset.setSmoothSurface(true);
+    onset.setColumns(DssRenderer::kDetailCols);
+    QVector<float> quiet(DssRenderer::kDetailCols, -117.0f);
+    for (int i = 0; i < 110; ++i) {
+        onset.pushRowWithSupplemental(quiet, 14.1, 0.2, {}, 0.0, 0.0, true);
+    }
+    quiet[kWeak] += 5.0f;
+    onset.pushRowWithSupplemental(quiet, 14.1, 0.2, {}, 0.0, 0.0, true);
+    std::array<float, DssRenderer::kDetailCols> first;
+    onset.softenedRow(0, first.data());
+    std::printf("5 dB onset shows %.2f dB\n", first[kWeak] + 117.0f);
+    if (first[kWeak] < -117.0f + 3.5f) {
+        return fail("a brief weak signal must keep most of its level");
+    }
+
+    // A row that changed after it was drawn would bounce as it scrolls back.
+    push(14.1);
+    std::array<float, DssRenderer::kDetailCols> later;
+    renderer.softenedRow(1, later.data());
+    if (later != soft) {
+        return fail("a softened row must not change when newer rows arrive");
+    }
+
+    // The first row of a new frequency frame must not mix in the old frame.
+    DssRenderer alone;
+    alone.setSmoothSurface(true);
+    alone.setColumns(DssRenderer::kDetailCols);
+    push(14.2);
+    const float* newest = renderer.rowDataRing(renderer.headRing());
+    alone.pushRowWithSupplemental(
+        QVector<float>(newest, newest + DssRenderer::kDetailCols),
+        14.2, 0.2, {}, 0.0, 0.0, true);
+    std::array<float, DssRenderer::kDetailCols> expected;
+    alone.softenedRow(0, expected.data());
+    renderer.softenedRow(0, soft.data());
+    if (soft != expected) {
+        return fail("softening must not mix rows from different frequency frames");
+    }
+    return 0;
+}
+
+int testTilt()
+{
+    if (DssRenderer::depthSpanForTilt(DssRenderer::kDefaultTiltPct) != DssRenderer::kDepthSpanFrac
+        || DssRenderer::maxRidgeFrac(DssRenderer::kDepthSpanFrac)
+            != DssRenderer::kFrontMaxRidgeFrac) {
+        return fail("the default tilt must keep the original view");
+    }
+    DssRenderer renderer;
+    for (int i = 0; i < DssRenderer::kRows; ++i) {
+        renderer.pushRow(QVector<float>(DssRenderer::kCols, -60.0f), 14.1, 0.2);
+    }
+    const auto palette = [](float) { return qRgb(0, 60, 120); };
+    double lastBack = 1.0;
+    for (const int tilt : {-5, 10, 30, 58, 75, 90, 200}) {
+        const float span = DssRenderer::depthSpanForTilt(tilt);
+        const double back = DssRenderer::projectPerspective(0.5f, 1.0f, span).y();
+        const double peak = DssRenderer::projectSurface(
+            0.5f, 1.0f, 0.0f, -120.0f, 60.0f, 1.0f, span).y();
+        if (back > lastBack || peak >= back || peak < -0.0001) {
+            return fail("a higher tilt must raise the back edge and keep ridges in the plot");
+        }
+        lastBack = back;
+        // The software picture must use the same tilt.
+        renderer.setDepthSpan(span);
+        const QImage& image = renderer.image(
+            QSize(400, 200), 0, -120.0f, 60.0f, 1.0f, palette, 1, QColor(0, 0, 0));
+        int top = 0;
+        while (top < image.height() && image.pixelColor(200, top).blue() < 20) {
+            ++top;
+        }
+        // On a flat view the taller front ridges reach above the back row.
+        double expected = 200.0;
+        for (int age = 0; age < DssRenderer::kVisibleRows; ++age) {
+            const float depth = static_cast<float>(age) / DssRenderer::kVisibleRows;
+            expected = std::min(expected, 200.0 * DssRenderer::projectSurface(
+                0.5f, depth, -60.0f, -120.0f, 60.0f, 1.0f, span).y());
+        }
+        if (std::abs(top - expected) > 2.0) {
+            return fail("the software picture must follow the tilt");
+        }
+    }
+    return 0;
+}
+
+int testHistoryRows()
+{
+    if (DssRenderer::visibleRowsForHistory(0) != DssRenderer::kVisibleRows
+        || DssRenderer::visibleRowsForHistory(130) != 120
+        || DssRenderer::visibleRowsForHistory(900) != DssRenderer::kMaxVisibleRows
+        || DssRenderer::historyPctStep(std::numeric_limits<int>::max()) != 400
+        || DssRenderer::historyPctStep(std::numeric_limits<int>::min()) != 100
+        || DssRenderer::historyPctStep(112) != 100
+        || DssRenderer::historyPctStep(113) != 125
+        || DssRenderer::historyPctStep(387) != 375
+        || DssRenderer::historyPctStep(388) != 400) {
+        return fail("the history setting must stay between today's depth and four times that");
+    }
+    for (const int tilt : {10, 25, 58, 75, 90}) {
+        const float span = DssRenderer::depthSpanForTilt(tilt);
+        const float back = DssRenderer::depthForRows(4.0f, span);
+        const float ridge = DssRenderer::maxRidgeFrac(span, back);
+        float last = -1.0f;
+        float lastStep = 1.0f;
+        for (int row = 0; row <= DssRenderer::kMaxVisibleRows; ++row) {
+            const float age = static_cast<float>(row) / DssRenderer::kVisibleRows;
+            const float depth = DssRenderer::depthForRows(age, span);
+            const float width = 1.0f - depth * (1.0f - DssRenderer::kBackWidthFrac);
+            if (row <= DssRenderer::kVisibleRows && depth != age) {
+                return fail("added history must not move the nearest rows or change their speed");
+            }
+            if (row > 0 && (depth <= last || depth - last > lastStep + 1.0e-5f)) {
+                return fail("older rows must recede without a jump");
+            }
+            if (width <= 0.0f || depth * span + ridge * width > 1.0001f) {
+                return fail("added history must stay inside the plot");
+            }
+            lastStep = row > 0 ? depth - last : 1.0f;
+            last = depth;
+        }
+    }
+    DssRenderer renderer;
+    int pushed = 0;
+    const auto push = [&](int rows) {
+        for (int i = 0; i < rows; ++i, ++pushed) {
+            // Row `pushed` can be told apart by its center frequency.
+            renderer.pushRow(QVector<float>(DssRenderer::kCols, -100.0f),
+                             14.0 + pushed * 0.001, 0.2);
+        }
+    };
+    const auto newestFirst = [&](int rows) {
+        if (renderer.rowCount() != rows) {
+            return false;
+        }
+        for (int age = 0; age < rows; ++age) {
+            const double expected = 14.0 + (pushed - 1 - age) * 0.001;
+            if (std::abs(renderer.rowCenterMhzAtAge(age) - expected) > 1.0e-9) {
+                return false;
+            }
+        }
+        return true;
+    };
+    push(DssRenderer::kRows + 30);
+    const quint64 smallBytes = renderer.fixedStorageBytes();
+    if (!newestFirst(DssRenderer::kRows)) {
+        return fail("the default history must hold today's rows");
+    }
+    const quint64 before = renderer.rowGeneration();
+    renderer.setVisibleRows(DssRenderer::kMaxVisibleRows);
+    if (!newestFirst(DssRenderer::kRows)
+        || renderer.rowGeneration() - before < quint64(renderer.rows())) {
+        return fail("more history must keep the rows on screen and send all of them again");
+    }
+    push(DssRenderer::kMaxRows + 5);
+    if (!newestFirst(DssRenderer::kMaxRows)
+        || renderer.visibleRowCount() != DssRenderer::kMaxVisibleRows) {
+        return fail("the longest history must fill up with the newest rows");
+    }
+    renderer.setVisibleRows(0);
+    if (!newestFirst(DssRenderer::kRows)
+        || renderer.visibleRowCount() != DssRenderer::kVisibleRows) {
+        return fail("less history must keep the newest rows");
+    }
+    push(3);
+    if (!newestFirst(DssRenderer::kRows)) {
+        return fail("rows must keep arriving in order after a change");
+    }
+    DssRenderer fresh;
+    fresh.pushRow(QVector<float>(DssRenderer::kCols, -100.0f), 14.0, 0.2);
+    if (fresh.fixedStorageBytes() != smallBytes) {
+        return fail("the default history must not pay for the longest one");
+    }
+    return 0;
+}
+
+int testDetailColumns()
+{
+    constexpr int kCols = DssRenderer::kDetailCols;
+    const auto push = [](DssRenderer& renderer, int bins, int peak) {
+        QVector<float> row(bins, -100.0f);
+        row[peak] = -40.0f;
+        renderer.pushRowWithSupplemental(row, 14.1, 0.2, {}, 0.0, 0.0);
+        return renderer.rowDataRing(renderer.headRing());
+    };
+    const auto above = [](const float* row, int columns) {
+        return std::count_if(row, row + columns, [](float v) { return v > -99.0f; });
+    };
+    for (const int bins : {kCols, 1601, 3000}) {
+        for (const int peak : {0, 1, 511, 777, bins - 1}) {
+            DssRenderer renderer;
+            renderer.setSmoothSurface(true);
+            renderer.setColumns(kCols);
+            const float* row = push(renderer, bins, peak);
+            if (*std::max_element(row, row + kCols) != -40.0f || above(row, kCols) != 1) {
+                return fail("a one-bin signal must fill one column at its level");
+            }
+        }
+    }
+    for (const int bins : {600, 1024, 1535}) {
+        DssRenderer renderer;
+        renderer.setSmoothSurface(true);
+        renderer.setColumns(kCols);
+        QVector<float> ramp(bins);
+        for (int i = 0; i < bins; ++i) {
+            ramp[i] = -120.0f + 60.0f * static_cast<float>(i) / static_cast<float>(bins);
+        }
+        renderer.pushRow(ramp, 14.1, 0.2);
+        const float* row = renderer.rowDataRing(renderer.headRing());
+        for (int c = 4; c < kCols - 4; ++c) {
+            if (row[c] <= row[c - 1]) {
+                return fail("bins must not repeat as steps");
+            }
+        }
+        renderer.resetInputSmoothing();
+        row = push(renderer, bins, bins / 3);
+        if (*std::max_element(row, row + kCols) != -40.0f) {
+            return fail("a one-bin signal between columns must keep its level");
+        }
+    }
+
+    // A style change keeps the rows on screen, in both directions.
+    DssRenderer renderer;
+    push(renderer, DssRenderer::kCols, 200);
+    if (renderer.cols() != DssRenderer::kCols
+        || above(renderer.rowDataRing(renderer.headRing()), DssRenderer::kCols) != 3) {
+        return fail("the stacked-trace style must keep its columns and smoothing");
+    }
+    const float level = renderer.rowDataRing(renderer.headRing())[200];
+    renderer.setColumns(kCols);
+    const float* row = renderer.rowDataRing(renderer.headRing());
+    if (row[400] != level || row[401] != level || renderer.rowCount() != 1) {
+        return fail("more columns must keep the stored rows");
+    }
+    renderer.setColumns(DssRenderer::kCols);
+    if (renderer.rowDataRing(renderer.headRing())[200] != level) {
+        return fail("fewer columns must keep the stored rows");
+    }
+    return 0;
+}
+
+int testSmoothSurfaceHasNoRidgeOutline()
+{
+    // One flat palette color: without outlines nothing is drawn brighter than
+    // the palette, apart from the slope light.
+    DssRenderer renderer;
+    for (int i = 0; i < 20; ++i) {
+        renderer.pushRow(QVector<float>(DssRenderer::kCols, -100.0f), 14.1, 0.2);
+    }
+    const auto palette = [](float) { return qRgb(0, 60, 120); };
+    const auto brightest = [&]() {
+        const QImage& image = renderer.image(
+            QSize(400, 200), 0, -120.0f, 60.0f, 1.0f, palette, 1, QColor(0, 0, 0));
+        int blue = 0;
+        for (int y = 0; y < image.height(); ++y) {
+            for (int x = 0; x < image.width(); ++x) {
+                blue = std::max(blue, image.pixelColor(x, y).blue());
+            }
+        }
+        return blue;
+    };
+    if (brightest() <= 125) {
+        return fail("the stacked-trace style must keep its ridge outlines");
+    }
+    renderer.setSmoothSurface(true);
+    if (brightest() > 125) {
+        return fail("the smooth style must draw no ridge outline");
+    }
+    return 0;
+}
+
 } // namespace
 
 int main()
 {
+    if (int rc = testSmoothSurface(); rc != 0) { return rc; }
+    if (int rc = testDetailColumns(); rc != 0) { return rc; }
+    if (int rc = testTilt(); rc != 0) { return rc; }
+    if (int rc = testHistoryRows(); rc != 0) { return rc; }
+    if (int rc = testSmoothSurfaceHasNoRidgeOutline(); rc != 0) { return rc; }
     if (int rc = testLazyStorageAndChunkWrap(); rc != 0) { return rc; }
     if (int rc = testCoherentCaptureHistory(); rc != 0) { return rc; }
     if (int rc = testFrequencyReprojection(); rc != 0) {

@@ -10,6 +10,7 @@
 #include <QPainter>
 #include <QPainterPath>
 #include <QPolygonF>
+#include <QRadialGradient>
 
 #include <algorithm>
 #include <cmath>
@@ -318,8 +319,21 @@ void SmartMtrWidget::rebuildStaticLayers(const SmartMtrGeometry& g)
     m_cacheValid = true;
 }
 
+void SmartMtrWidget::setGlass(const std::optional<Glass>& glass)
+{
+    if (m_glass == glass) {
+        return;
+    }
+    m_glass = glass;
+    m_cacheValid = false;
+    update();
+}
+
 void SmartMtrWidget::drawControl(QPainter& p, const SmartMtrGeometry& g) const
 {
+    if (m_glass) {
+        return;
+    }
     p.fillRect(g.rect(0.0, 0.0, kControlW, kControlH), SmartMtrColors::kControl);
 }
 
@@ -328,7 +342,14 @@ void SmartMtrWidget::drawHole(QPainter& p, const SmartMtrGeometry& g) const
     const QRectF hole = g.rect(kHoleMargX, kHoleMargY, kHoleW, kHoleH);
     const double r = g.len(kHoleRadius);
     p.setPen(Qt::NoPen);
-    p.setBrush(SmartMtrColors::kBackground);
+    if (m_glass) {
+        QLinearGradient hollow(hole.topLeft(), hole.bottomLeft());
+        hollow.setColorAt(0.0, m_glass->hollowTop);
+        hollow.setColorAt(1.0, m_glass->hollowBottom);
+        p.setBrush(hollow);
+    } else {
+        p.setBrush(SmartMtrColors::kBackground);
+    }
     p.drawRoundedRect(hole, r, r);
 }
 
@@ -349,7 +370,40 @@ void SmartMtrWidget::drawIndicator(QPainter& p, const SmartMtrGeometry& g) const
     // still renders a short 0..10 stub rather than nothing.
     p.save();
     p.setClipPath(clip);
-    if (m_activeCfg.reversed) {
+    if (m_glass) {
+        const double from = m_activeCfg.reversed ? pos : 0.0;
+        const double width = m_activeCfg.reversed ? kHoleW - pos : pos;
+        const QRectF bar = g.rect(kHoleMargX + from, kHoleMargY, width, kHoleH);
+        // Light up to the first high mark, hot from there on.
+        double over = kHoleW;
+        for (const ScaleMarker& m : m_activeCfg.markers) {
+            if (m.color == MarkerColor::High) {
+                over = std::min(over, m.position);
+            }
+        }
+        QLinearGradient fill(hole.topLeft(), hole.topRight());
+        QColor dim = m_glass->light;
+        dim.setAlphaF(m_activeCfg.reversed ? 1.0f : 0.30f);
+        fill.setColorAt(0.0, dim);
+        if (over < kHoleW) {
+            fill.setColorAt(std::clamp((over - 6.0) / kHoleW, 0.01, 0.97), m_glass->light);
+            fill.setColorAt(std::clamp((over + 6.0) / kHoleW, 0.02, 0.98), m_glass->over);
+            fill.setColorAt(1.0, m_glass->over);
+        } else {
+            fill.setColorAt(1.0, m_activeCfg.reversed ? dim : m_glass->light);
+        }
+        p.fillRect(bar, fill);
+        const QPointF tip(m_activeCfg.reversed ? bar.left() : bar.right(), bar.center().y());
+        QRadialGradient spark(tip, g.len(16.0));
+        QColor hot = m_glass->lightHot;
+        hot.setAlphaF(0.75f);
+        spark.setColorAt(0.0, hot);
+        hot.setAlphaF(0.0f);
+        spark.setColorAt(1.0, hot);
+        p.fillRect(bar, spark);
+        p.fillRect(QRectF(tip.x() - g.len(m_activeCfg.reversed ? 0.0 : 1.6), bar.top(),
+                          g.len(1.6), bar.height()), m_glass->glint);
+    } else if (m_activeCfg.reversed) {
         // Reversed (gain-reduction) fill: mirror of the normal bar. The normal bar
         // is anchored at the hole's LEFT edge (hole-local 0) and grows to pos; this
         // one is anchored at the hole's RIGHT edge (kHoleW) and grows leftward to
@@ -385,6 +439,22 @@ void SmartMtrWidget::drawInsetShadow(QPainter& p, const SmartMtrGeometry& g) con
     const double s = g.len(kShadow);
     if (s <= 0.0)
         return;
+    if (m_glass) {
+        const auto faded = [](QColor color, double alpha) {
+            color.setAlphaF(static_cast<float>(color.alphaF() * alpha));
+            return color;
+        };
+        QLinearGradient shine(hole.topLeft(), hole.bottomLeft());
+        shine.setColorAt(0.0, faded(m_glass->glint, 20 / 255.0));
+        shine.setColorAt(0.22, faded(m_glass->glint, 105 / 255.0));
+        shine.setColorAt(0.48, faded(m_glass->glint, 10 / 255.0));
+        shine.setColorAt(0.80, faded(m_glass->shade, 80 / 255.0));
+        shine.setColorAt(1.0, faded(m_glass->shade, 20 / 255.0));
+        p.setPen(QPen(m_glass->rim, 0.9));
+        p.setBrush(shine);
+        p.drawRoundedRect(hole, r, r);
+        return;
+    }
 
     QColor edge = SmartMtrColors::kShadow;
     QColor fade = edge;
@@ -470,7 +540,8 @@ void SmartMtrWidget::drawMarkers(QPainter& p, const SmartMtrGeometry& g) const
 
         double h = 0.0, w = 0.0;
         markerExtent(m.size, h, w);
-        const QColor& color = markerColor(m.color);
+        const QColor color = !m_glass ? markerColor(m.color)
+            : m.color == MarkerColor::High ? m_glass->over : m_glass->ink;
         const double x = kHoleMargX + m.position - w / 2.0; // centered on position
 
         // Small ticks read as secondary, so draw them a bit transparent.

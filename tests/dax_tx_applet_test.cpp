@@ -1,3 +1,4 @@
+#include "FlexStatusTestSupport.h"
 #include "FlexCommandTestSupport.h"
 // Socket-free UI/bridge checks: production models and dispatcher, no radio,
 // listener, audio device or peer. Model ownership/ACK lifecycle tests are separate.
@@ -213,7 +214,7 @@ struct SelectionFixture {
     }
     void stream(bool selected, quint32 id = 0x4a000001, const QString& owner = QStringLiteral("0x12345678"))
     {
-        model.handleStatusForTest(QStringLiteral("stream 0x%1").arg(id, 0, 16), {
+        FlexStatusTestPeer::status(model, QStringLiteral("stream 0x%1").arg(id, 0, 16), {
             {QStringLiteral("type"), QStringLiteral("dax_tx")},
             {QStringLiteral("client_handle"), owner},
             {QStringLiteral("tx"), selected ? QStringLiteral("1") : QStringLiteral("0")}});
@@ -313,7 +314,7 @@ void selectionFailuresAndCreation()
         "a refused selection retains the confirmed state and displays its reason");
     f.stream(true, 0x4a000002, QStringLiteral("0x87654321"));
     check(!f.toggle->isChecked() && f.writes.size() == 2, "foreign stream status cannot select this client's toggle");
-    f.model.handleStatusForTest(QStringLiteral("stream 0x4a000001"), {{QStringLiteral("tx"), QStringLiteral("2")}});
+    FlexStatusTestPeer::status(f.model, QStringLiteral("stream 0x4a000001"), {{QStringLiteral("tx"), QStringLiteral("2")}});
     check(f.toggle->text() == QLatin1String("Unknown") && !f.toggle->isEnabled(),
         "malformed selection status cannot be presented as Not selected");
 

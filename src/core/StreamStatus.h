@@ -8,6 +8,20 @@
 
 namespace AetherSDR {
 
+// Display object IDs and create replies are hexadecimal even when bare
+// digits would also parse as a decimal status handle. Zero is a valid parse.
+inline QString normalizedFlexId(QString text)
+{
+    text = text.trimmed();
+    if (text.startsWith(QStringLiteral("0x"), Qt::CaseInsensitive)) {
+        text = text.mid(2);
+    }
+
+    bool ok = false;
+    const quint32 id = text.toUInt(&ok, 16);
+    return ok ? QStringLiteral("0x%1").arg(id, 8, 16, QLatin1Char('0')) : QString();
+}
+
 // Parse a hex-or-decimal handle/token string (e.g. "0x12345678" or "305419896")
 // into a quint32.  Returns 0 on failure.
 inline quint32 parseStatusHandle(QString text)

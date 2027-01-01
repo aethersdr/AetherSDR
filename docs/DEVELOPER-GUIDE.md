@@ -54,6 +54,8 @@ changes.
 - **Model → Radio** passes typed requests through `RadioModel` to the selected
   backend, which owns protocol encoding and transport.
 - **Radio → Model** applies backend observations without echoing operator requests.
+  For Flex, `FlexStatusIngress` decodes the active LAN or SmartLink session's
+  lines, and the backend delivers typed observations to model receivers.
 - **Model → GUI**: Models emit signals → GUI widgets update via slots.
 - **GUI → Model**: GUI widgets call model setters. Use `QSignalBlocker` or
   `m_updatingFromModel` guards to prevent echo loops.

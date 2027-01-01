@@ -1,3 +1,4 @@
+#include "FlexSliceStatusTestSupport.h"
 #include "FlexCommandTestSupport.h"
 // Socket-free production model/encoder and routing checks. No radio peer or TX.
 #include "TestSettingsProfile.h"
@@ -457,6 +458,7 @@ void routingAndReentrancy()
     backend->setCommandSinkForTest([&](const QString& cmd) { commands.append(cmd); });
     backend->setSliceCommandSinkForTest([&](const QString& cmd) { commands.append(cmd); });
     radio.setBackendForTest(std::move(owned), QStringLiteral("model-control-test"));
+    createOwnedFlexSlice(radio, 0);
     SliceDelta delta;
     delta.inUse = true; delta.frequency = 14.2; delta.mode = QStringLiteral("USB");
     delta.panId = QStringLiteral("receiver"); delta.filterLow = 100; delta.filterHigh = 2800;

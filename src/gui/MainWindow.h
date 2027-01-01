@@ -165,6 +165,7 @@ class AetherLabWidget;
 class AutomationServer;
 class ShortcutTooltips;
 class CanonWindow;
+class CanonStatusBar;
 class ConnectionPanel;
 class Ctr2ProxyModel;
 class FirmwareInstallDialog;
@@ -1899,6 +1900,7 @@ private:
 
     // GUI — main area
     TitleBar*         m_titleBar{nullptr};
+    CanonStatusBar*   m_canonStatusBar{nullptr};
     ::QSizeGrip*      m_sizeGrip{nullptr};
     QSplitter*        m_splitter{nullptr};
     PanadapterStack*  m_panStack{nullptr};

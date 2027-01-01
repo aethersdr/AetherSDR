@@ -50,6 +50,9 @@ compact view of both chains (see [Using the docked applet](#using-the-docked-app
 
 *The AetherTX window: the transmit processing chain on the left, the selected stage's controls on the right.*
 
+New to AetherTX? The [AetherTX Guide](./aethertx-guide.md) explains each stage in
+plain words, with moving pictures. This page is the reference.
+
 ## Requirements
 
 AetherTX needs a computer microphone. AetherRX has no requirements: it
@@ -692,7 +695,7 @@ Dry/Wet 40 %, Output about −1 dB to match unity gain.
 
 Adds sparkle at the top and body at the bottom. **Even** generates even
 harmonics with asymmetric shaping (warmer); **Odd** generates odd harmonics
-with symmetric shaping (edgier, cuts through noise).
+with symmetric shaping (edgier).
 
 | Section | Knob | Range | What it does |
 |---|---|---|---|
@@ -751,7 +754,7 @@ keeps its own slider position:
 | Mode | Sends your voice from | Slider starts at |
 |---|---|---|
 | **Contest** (default) | 215 Hz with most filters, down to 165 Hz with a 50 Hz low cut | 75 % |
-| **DX** | 100 Hz | 33 % |
+| **DX** | 100 Hz | 60 % |
 | **Rag Chew** | 50 Hz | 20 % |
 
 Set the low cut of the radio's transmit filter at or below that figure;

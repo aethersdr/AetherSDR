@@ -96,7 +96,7 @@ public:
     // Contest keeps the low margin below; the others send from a fixed edge, whatever the
     // radio filter's is. 50 Hz is the lowest the weights were trained with.
     enum class Mode { Contest, Dx, RagChew };
-    static constexpr std::array<float, 3> kModeAmounts{kDefaultAmount, 0.33f, 0.20f};
+    static constexpr std::array<float, 3> kModeAmounts{kDefaultAmount, 0.60f, 0.20f};
     void setAmount(Mode mode, float amount) noexcept;
     float amount(Mode mode) const noexcept;
     void setMode(Mode mode);  // as setRadioFilter()

@@ -1,3 +1,4 @@
+#include "core/backends/flex/FlexCreateReply.h"
 #include "models/RadioStatusOwnership.h"
 #include "core/DaxTxPolicy.h"
 #include "core/StreamStatus.h"
@@ -404,23 +405,40 @@ void testUdpRegistrationPolicy()
 
 void testCreateResponseParsing()
 {
-    check(parseCreateResponseStreamId(QStringLiteral("4000009")) == 0x04000009,
+    check(FlexCreateReply::parseCreateResponseStreamId(QStringLiteral("4000009")) == 0x04000009,
           "numeric-only bare create response stream id parses as hex");
-    check(parseCreateResponseStreamId(QStringLiteral("400000A")) == 0x0400000A,
+    check(FlexCreateReply::parseCreateResponseStreamId(QStringLiteral("400000A")) == 0x0400000A,
           "alpha bare create response stream id parses as hex");
-    check(parseCreateResponseStreamId(QStringLiteral("stream=0x0400000B")) == 0x0400000B,
+    check(FlexCreateReply::parseCreateResponseStreamId(QStringLiteral("stream=0x0400000B")) == 0x0400000B,
           "keyed create response stream id parses");
-    check(parseCreateResponseStreamId(QStringLiteral("stream=4000009")) == 0x04000009,
+    check(FlexCreateReply::parseCreateResponseStreamId(QStringLiteral("stream=4000009")) == 0x04000009,
           "numeric-only keyed create response stream id parses as hex");
+    check(FlexCreateReply::parseCreateResponseStreamId(QStringLiteral("id=00000012")) == 0x12,
+          "stream id fallback preserves leading-zero hex");
+    check(FlexCreateReply::parseCreateResponseStreamId(QStringLiteral("stream=invalid id=4000009")) == 0,
+          "invalid stream id cannot adopt the fallback id");
+    check(FlexCreateReply::parseCreateResponseStreamId(QStringLiteral("100000000")) == 0,
+          "overflowing stream id is refused");
+    check(FlexCreateReply::parsePanafallCreatePanId(QStringLiteral("id=00000012")) == QStringLiteral("0x00000012"),
+          "pan id fallback preserves leading-zero hex");
+    check(normalizedFlexId(QStringLiteral("  0XABc  ")) == QStringLiteral("0x00000abc")
+              && normalizedFlexId(QStringLiteral("FFFFFFFF")) == QStringLiteral("0xffffffff"),
+          "display ids normalize mixed case, whitespace and the full unsigned range");
+    check(normalizedFlexId(QStringLiteral("0")) == QStringLiteral("0x00000000")
+              && normalizedFlexId(QStringLiteral("0x")).isEmpty()
+              && normalizedFlexId(QStringLiteral("100000000")).isEmpty(),
+          "an explicit zero stays distinct from missing or overflowing display ids");
+    check(FlexCreateReply::parsePanafallCreatePanId(QStringLiteral("pan=bad-id id=40000000")).isEmpty(),
+          "invalid pan cannot adopt the fallback id");
     check(streamCommandId(0x0400000A) == QStringLiteral("0400000a"),
           "stream command id is normalized for stream remove");
-    check(parsePanafallCreatePanId(QStringLiteral("0x40000000,0x42000000"))
+    check(FlexCreateReply::parsePanafallCreatePanId(QStringLiteral("0x40000000,0x42000000"))
               == QStringLiteral("0x40000000"),
           "panafall create comma response returns only the pan id");
-    check(parsePanafallCreatePanId(QStringLiteral("40000000,0x42000000"))
+    check(FlexCreateReply::parsePanafallCreatePanId(QStringLiteral("40000000,0x42000000"))
               == QStringLiteral("0x40000000"),
           "panafall create bare comma response normalizes only the pan id");
-    check(parsePanafallCreatePanId(QStringLiteral("pan=0x40000001 waterfall=0x42000001"))
+    check(FlexCreateReply::parsePanafallCreatePanId(QStringLiteral("pan=0x40000001 waterfall=0x42000001"))
               == QStringLiteral("0x40000001"),
           "panafall create keyed response returns pan id");
 }

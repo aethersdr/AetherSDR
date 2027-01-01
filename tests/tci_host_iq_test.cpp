@@ -1,6 +1,7 @@
 // TCI IQ from a backend with its own IQ (HL2): no DAX IQ plane, the backend's
 // per-slice tap instead. Socket-free: real RadioModel and TciServer, an
 // injected backend that records the taps and emits sliceIqFrameReady.
+#include "FlexStatusTestSupport.h"
 #include "TestSettingsProfile.h"
 #include "FlexSliceStatusTestSupport.h"
 #include "core/AppSettings.h"
@@ -195,7 +196,7 @@ public:
         delta.mode = QStringLiteral("USB");
         delta.panId = QStringLiteral("0x40000000");
         beginFlexStatusSession(f.model);
-        f.model.handleLineForTest(QStringLiteral(
+        FlexStatusTestPeer::line(f.model, QStringLiteral(
             "S0|slice 3 in_use=1 RF_frequency=14.074 mode=USB pan=0x40000000"));
         check(f.model.slice(3) && f.model.slice(3)->panId() == *delta.panId,
               "Flex fixture publishes its slice through the production status ingress");
