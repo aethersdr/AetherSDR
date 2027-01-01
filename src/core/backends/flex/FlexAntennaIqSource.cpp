@@ -53,6 +53,7 @@ bool FlexAntennaIqSource::start(const AntennaIqRequest& request, AntennaIqComple
 void FlexAntennaIqSource::create()
 {
     m_state = State::Creating;
+    m_awaiting = true;
     const quint64 run = m_run;
     if (!send(QStringLiteral("display panafall create x=100 y=100"),
               [this, run](const RadioControlReply& result) {
@@ -65,7 +66,6 @@ void FlexAntennaIqSource::create()
 
 void FlexAntennaIqSource::claim(const QString& panId)
 {
-    if (!m_panId.isEmpty()) { return; }
     m_panId = panId;
     m_known.insert(panId);
     m_sliceWindow.start();
@@ -77,7 +77,10 @@ void FlexAntennaIqSource::created(const RadioControlReply& result)
     if (m_state != State::Creating && m_state != State::Stopping) { return; }
     const QString id = result.kind == RadioControlReply::Kind::Accepted
         ? FlexCreateReply::parsePanafallCreatePanId(result.message) : QString();
-    if (!id.isEmpty()) { claim(id); }
+    // Without a name it is the one that came meanwhile, if one did.
+    const QString ours = id.isEmpty() ? m_guess : id;
+    if (!ours.isEmpty()) { claim(ours); }
+    if (m_state == State::Off) { return; }  // removed again already
     if (m_panId.isEmpty()) {
         gone();
         finish({RadioControlReply::Kind::Failed, result.code, result.message});
@@ -231,6 +234,7 @@ void FlexAntennaIqSource::sessionEnded()
     const bool was = active();
     m_known.clear();
     m_held.clear();
+    m_heldSlices.clear();
     m_active.clear();
     m_otherCreations = 0;
     m_queued.clear();
@@ -259,18 +263,50 @@ void FlexAntennaIqSource::panCreationEnded()
 
 void FlexAntennaIqSource::releaseHeld()
 {
+    m_awaiting = false;
+    m_guess.clear();
+    m_candidates.clear();
+    m_fallOf.clear();
+    m_sliceOf.clear();
+    // Now it is clear whose each of them is.
     const QList<DisplayObservation> held = std::exchange(m_held, {});
-    for (const DisplayObservation& observation : held) {
-        if (m_panId.isEmpty() || observation.id != m_panId) { emit displayObserved(observation); }
-    }
+    const QList<SliceObservation> slices = std::exchange(m_heldSlices, {});
+    for (const DisplayObservation& observation : held) { filter(observation); }
+    for (const SliceObservation& observation : slices) { filter(observation); }
     const auto queued = std::exchange(m_queued, {});
     for (const auto& create : queued) { create(); }
+}
+
+void FlexAntennaIqSource::leave(const QString& panId)
+{
+    m_candidates.remove(panId);
+    m_known.insert(panId);
+    QList<DisplayObservation> displays;
+    QList<SliceObservation> slices;
+    m_held.removeIf([&](const DisplayObservation& held) {
+        const bool its = held.id == panId || m_fallOf.value(held.id) == panId;
+        if (its) { displays.append(held); }
+        return its;
+    });
+    m_heldSlices.removeIf([&](const SliceObservation& held) {
+        const bool its = m_sliceOf.value(held.sliceId) == panId;
+        if (its) { slices.append(held); }
+        return its;
+    });
+    m_fallOf.removeIf([&](const auto& entry) { return entry.value() == panId; });
+    m_sliceOf.removeIf([&](const auto& entry) { return entry.value() == panId; });
+    for (const DisplayObservation& observation : displays) { filter(observation); }
+    for (const SliceObservation& observation : slices) { filter(observation); }
 }
 
 void FlexAntennaIqSource::filter(const DisplayObservation& observation)
 {
     const QString& id = observation.id;
     if (observation.kind == DisplayObservation::Kind::Waterfall) {
+        if (m_awaiting && observation.pairedId && m_candidates.contains(*observation.pairedId)) {
+            m_fallOf.insert(id, *observation.pairedId);
+        }
+        if (m_awaiting && m_fallOf.contains(id)) { m_held.append(observation); return; }
         const bool ours = m_waterfalls.contains(id)
             || (!m_panId.isEmpty() && observation.pairedId == m_panId);
         if (!ours) { emit displayObserved(observation); return; }
@@ -291,20 +327,20 @@ void FlexAntennaIqSource::filter(const DisplayObservation& observation)
         }
         return;
     }
-    const bool deciding = m_panId.isEmpty()
-        && (m_state == State::Creating || m_state == State::Stopping);
-    if (deciding && !observation.removed && !m_known.contains(id)) {
-        if (!observation.ownerHandle) { m_held.append(observation); return; }
-        if (*observation.ownerHandle == m_handle()) {
-            claim(id);
-            filter(observation);
+    if (m_awaiting && !m_known.contains(id) && (m_candidates.contains(id) || !observation.removed)) {
+        if (!observation.ownerHandle || *observation.ownerHandle == m_handle()) {
+            m_candidates.insert(id);
+            if (observation.pairedId && !observation.pairedId->isEmpty()) {
+                m_fallOf.insert(*observation.pairedId, id);
+            }
+            m_held.append(observation);
+            if (observation.ownerHandle && m_guess.isEmpty()) {
+                m_guess = id;
+                m_sliceWindow.start();
+            }
             return;
         }
-        // Another client's: what was held about it goes first.
-        const QList<DisplayObservation> held = std::exchange(m_held, {});
-        for (const DisplayObservation& earlier : held) {
-            if (earlier.id == id) { emit displayObserved(earlier); } else { m_held.append(earlier); }
-        }
+        leave(id);  // what was held about it goes first
     }
     if (observation.removed) { m_known.remove(id); } else { m_known.insert(id); }
     emit displayObserved(observation);
@@ -324,6 +360,10 @@ void FlexAntennaIqSource::filter(const SliceObservation& observation)
     const int id = observation.sliceId;
     const SliceDelta& values = observation.values;
     const bool removed = values.inUse && !*values.inUse;
+    if (m_awaiting && values.panId && m_candidates.contains(*values.panId)) {
+        m_sliceOf.insert(id, *values.panId);
+    }
+    if (m_awaiting && m_sliceOf.contains(id)) { m_heldSlices.append(observation); return; }
     if (m_slices.contains(id)) {
         if (removed) {
             m_slices.remove(id);

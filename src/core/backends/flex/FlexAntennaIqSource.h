@@ -4,6 +4,7 @@
 #include "core/backends/DisplayObservation.h"
 #include "core/backends/SliceObservation.h"
 
+#include <QHash>
 #include <QList>
 #include <QMap>
 #include <QObject>
@@ -80,6 +81,7 @@ private:
     void remove();
     void gone();
     void releaseHeld();
+    void leave(const QString& panId);  // another client's
     void removeSlice(int sliceId);
     void releaseActive();
     void hide();
@@ -95,7 +97,15 @@ private:
     QSet<QString> m_waterfalls;
     QSet<int> m_slices;            // the radio put on it, being removed
     QSet<QString> m_known;         // panadapters reported by the radio
-    QList<DisplayObservation> m_held;  // about a new one, of whom it isn't clear yet
+    // Until the reply names ours, every new panadapter that may be it is kept
+    // back with its waterfall and slices. Nothing of it is touched before.
+    bool m_awaiting{false};
+    QString m_guess;               // the first one of this client
+    QSet<QString> m_candidates;
+    QHash<QString, QString> m_fallOf;  // waterfall -> candidate
+    QHash<int, QString> m_sliceOf;     // slice -> candidate
+    QList<DisplayObservation> m_held;
+    QList<SliceObservation> m_heldSlices;
     QMap<int, SliceObservation> m_active;  // who was active, until its slice is gone
     QTimer m_sliceWindow;
     QString m_shownPan;

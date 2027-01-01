@@ -71,7 +71,8 @@ DiversitySteering::Channel DiversitySteering::makeChannel(Band band) const
         const double u = 2.0 * kPi * i / (count - 1);
         const double window = 0.42 - 0.5 * std::cos(u) + 0.08 * std::cos(2.0 * u);
         const double sinc = t == 0.0 ? 2.0 * half : std::sin(2.0 * kPi * half * t) / (kPi * t);
-        channel.taps[i] = std::polar(window * sinc, 2.0 * kPi * center * t);
+        // The side lobes are negative, which std::polar() takes for no magnitude.
+        channel.taps[i] = window * sinc * std::polar(1.0, 2.0 * kPi * center * t);
     }
     return channel;
 }

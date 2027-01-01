@@ -125,9 +125,13 @@ private slots:
         QVERIFY(same());
         r.hiddenSliceReports();
         QVERIFY(same());
-        // Removed at first sight, once, and with no other command to it.
+        // Not before the reply says which panadapter it is.
+        if (!replyFirst) {
+            QVERIFY(r.backend->commands().filter(QStringLiteral("slice ")).isEmpty());
+            r.accept(Radio::kCreate, kHidden + ',' + kHiddenFall);
+        }
+        // Once, and with no other command to it.
         QCOMPARE(r.backend->commands().filter(QStringLiteral("slice ")), QStringList{QStringLiteral("slice remove 1")});
-        if (!replyFirst) r.accept(Radio::kCreate, kHidden + ',' + kHiddenFall);
         r.sliceGone();
         QVERIFY(same());
         QCOMPARE(active.count(), 0);
@@ -156,6 +160,7 @@ private slots:
                  ReceiveDispatch::Dispatched);  // not refused
         QCOMPARE(r.backend->commands().filter(QStringLiteral("create")).size(), 1);
         r.hiddenPanReports();
+        r.accept(Radio::kCreate, kHidden + ',' + kHiddenFall);
         const auto creations = [&] { return r.backend->commands().count(Radio::kCreate); };
         QCOMPARE(creations(), 2);
         const QString theirs = QStringLiteral("0x40000002");
@@ -351,6 +356,7 @@ private slots:
         r.hiddenPanReports();
         r.hiddenSliceReports();
         r.status(QStringLiteral("slice 2"), {{"active", "1"}});  // meanwhile
+        r.accept(Radio::kCreate, kHidden + ',' + kHiddenFall);
         r.status(QStringLiteral("slice 1"), {{"in_use", "0"}, {"active", "0"}});
         QVERIFY(r.radio.slice(2)->isActive());
         QVERIFY(!r.radio.slice(0)->isActive());

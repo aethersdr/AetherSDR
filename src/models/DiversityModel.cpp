@@ -333,6 +333,10 @@ QString DiversityModel::reasonFor(const SliceModel* slice) const
 {
     if (const QString why = reasonForRadio(); !why.isEmpty()) { return why; }
     if (!slice) { return tr("Choose a slice first."); }
+    // Its note would be replaced by a new one.
+    if (m_leftovers.isActive() && !m_radio.settingsScope().featureExact(kFeature).isEmpty()) {
+        return tr("One moment: first the radio gets back what was left from last time.");
+    }
     if (!slice->isDiversityParent()) { return tr("Turn on DIV first."); }
     const SliceModel* second = partner(*slice);
     if (!second) { return tr("Turn on DIV first."); }
@@ -560,7 +564,6 @@ void DiversityModel::spotChanged()
         // Both antennas on one center, or their samples don't compare.
         m_centerMhz = m_pan->centerMhz();
         if (m_secondHeld) { m_radio.backend()->retuneAntennaIq(m_centerMhz); }
-        noteBorrowed();
     }
     const int rate = rateFor(widestHz());
     if ((rate == 0) != m_tooFar) {
@@ -579,7 +582,7 @@ void DiversityModel::beginSpot(std::optional<EscAutopilot::Setting> start)
 {
     // Without the linked slice the next tick lets go.
     if (!m_on || !m_secondHeld || !m_slice || !m_second) { return; }
-    m_stale = false;
+    m_stale = m_radio.profileLoadRadioStateWritesHeld();  // then it isn't set yet
     m_feedFromMs = m_clock.elapsed() + kMovingMs;
     // After a test setting the worker still knows what to go back to.
     EscAutopilot::Setting current = m_testing
@@ -628,6 +631,8 @@ void DiversityModel::tick()
     if (hold != m_held) {
         m_held = hold;
         if (!hold && m_stale) {
+            // The radio took no new center meanwhile.
+            if (m_secondHeld) { m_radio.backend()->retuneAntennaIq(m_centerMhz); }
             beginSpot();
         } else {
             QMetaObject::invokeMethod(m_worker, [worker = m_worker, run = m_run, held = hold || m_tooFar] {
