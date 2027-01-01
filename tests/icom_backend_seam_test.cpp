@@ -1550,15 +1550,18 @@ void testModeNormalizationLeavesRadioFilterMemory()
     }
 
     // The display still follows the radio: a confirmed mode change reads the
-    // width and both PBTs back and publishes the new mode's edges.
-    {
+    // width and both PBTs back and publishes the new mode's edges. The IC-905
+    // confirms through 04, the IC-705 through 26.
+    for (const char* model : {"IC-705", "IC-905"}) {
         IcomCivBackend backend;
-        Access::prepare(backend, "IC-705");
+        Access::prepare(backend, model);
         Access::setMode(backend, CivMode::Usb);
         Access::forget(backend);
         QSignalSpy slice(&backend, &IRadioBackend::sliceChanged);
-        Access::deliver(backend, frame(cmd::kVfoMode, vfoMode::kSelected,
-                                       {static_cast<std::uint8_t>(CivMode::Lsb), 0x00, 0x01}));
+        const auto lsb = static_cast<std::uint8_t>(CivMode::Lsb);
+        Access::deliver(backend, profileFor(*modelForName(model)).supports(IcomFeature::VfoMode)
+            ? frame(cmd::kVfoMode, vfoMode::kSelected, {lsb, 0x00, 0x01})
+            : frame(cmd::kReadMode, std::nullopt, {lsb, 0x01}));
         const auto sent = Access::issued(backend);
         const auto reads = [&](std::uint8_t command, std::uint8_t sub) {
             return any(sent, [&](const CivFrame& f) {

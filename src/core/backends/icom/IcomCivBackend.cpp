@@ -4170,6 +4170,9 @@ void IcomCivBackend::onCivFrame(const CivFrame& incoming,
             confirmState(QStringLiteral("mode"), QStringLiteral("%1/%2/%3")
                 .arg(static_cast<int>(m_mode)).arg(0).arg(m_filter));
             publishModeState();
+            if (!passbandWidthIsCurrent()) {
+                requestPassbandState();
+            }
         }
         return;
     }
