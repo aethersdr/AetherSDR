@@ -67,9 +67,11 @@ bool TciProtocol::transmitPermitted(const RadioModel* model, const SliceModel* s
     return model && slice && model->isConnected() && model->backendCanTransmit()
         && model->sliceOwnedByUs(slice->sliceId())
         && !modeIsReceiveOnly(model->backendCapabilities(), slice->mode())
-        // A client transverter is receive-only (#6472). It is one model-wide
-        // state on a single-receiver radio, so it covers every receiver.
-        && !model->activeClientTransverter()
+        // A client transverter transmits only with a Max Power (#6472). It is
+        // one model-wide state on a single-receiver radio, so it covers every
+        // receiver. The power check itself is made when the key is asked for.
+        && (!model->activeClientTransverter()
+            || model->activeClientTransverter()->canTransmit())
         && model->panTransmitInhibitReason(slice->panId()).isEmpty();
 }
 
@@ -133,12 +135,13 @@ QString TciProtocol::smartsdrToTci(const QString& mode)
     static const QMap<QString, QString> map = {
         {"USB",  "usb"},   {"LSB",  "lsb"},
         {"CW",   "cw"},    {"CWL",  "cwr"},
-        {"AM",   "am"},    {"SAM",  "sam"},
+        {"AM",   "am"},    {"SAM",  "sam"},  {"DAM",  "am"},
         {"DSB",  "dsb"},
         {"FM",   "fm"},    {"NFM",  "nfm"},
+        {"WFM",  "fm"},    {"WBFM", "fm"},
         {"DFM",  "fm"},    {"FDM",  "fm"},
         {"DIGU", "digu"},  {"DIGL", "digl"},
-        {"RTTY", "rtty"},  {"FDV",  "digu"},
+        {"RTTY", "rtty"},  {"RTTYR", "rtty"}, {"FDV",  "digu"},
         {"FDVU", "digu"},  {"FDVL", "digl"},
         {"RAD2", "digu"},
     };
@@ -159,6 +162,16 @@ QString TciProtocol::tciToSmartSDR(const QString& mode, bool* ok)
     const auto it = map.find(mode.toLower());
     if (ok) *ok = (it != map.end());
     return it != map.end() ? it.value() : QStringLiteral("USB");
+}
+
+QString TciProtocol::tciToSmartSDR(const QString& mode, const QString& current, bool* ok)
+{
+    if ((current.startsWith(QLatin1String("FDV")) || current == QLatin1String("RAD2"))
+        && smartsdrToTci(current) == mode.toLower()) {
+        if (ok) { *ok = true; }
+        return current;
+    }
+    return tciToSmartSDR(mode, ok);
 }
 
 // ── Helpers ────────────────────────────────────────────────────────────────
@@ -544,7 +557,11 @@ QString TciProtocol::generateInitBurst()
         burst += QStringLiteral("drive:%1,%2;").arg(txTrxIndex).arg(tx.rfPower());
         burst += QStringLiteral("tune_drive:%1,%2;").arg(txTrxIndex).arg(tx.tunePower());
         burst += QStringLiteral("mic_level:%1;").arg(tx.micLevel());
-        burst += QStringLiteral("trx:%1,%2;").arg(txTrxIndex).arg(isTx ? "true" : "false");
+        // Mid-over, the number that over was announced with: its end names that one.
+        const int onAirTrx = isTx && m_onAirTrxQuery ? m_onAirTrxQuery() : -1;
+        burst += QStringLiteral("trx:%1,%2;")
+                     .arg(onAirTrx >= 0 ? onAirTrx : txTrxIndex)
+                     .arg(isTx ? "true" : "false");
         burst += QStringLiteral("tune:%1,%2;").arg(txTrxIndex).arg(tx.isTuning() ? "true" : "false");
 
         // Master AF volume — whole-radio (no trx prefix), same saved value
@@ -828,7 +845,7 @@ QString TciProtocol::cmdModulation(const QStringList& args, bool isSet)
 
     if (args.size() < 2) return {};
     bool modOk = false;
-    QString sdrMode = tciToSmartSDR(args[1], &modOk);
+    const QString sdrMode = tciToSmartSDR(args[1], s->mode(), &modOk);
     if (!modOk) {
         // Unrecognised modulation name. The server already advertises the
         // accepted set in modulations_list at connect time, so anything
@@ -840,13 +857,6 @@ QString TciProtocol::cmdModulation(const QStringList& args, bool isSet)
         // instead, matching the "ignore silently" posture the parser
         // already takes for unrecognised commands.
         return {};
-    }
-    // A FreeDV slice (RAD2 included) reports as digu/digl; the same name coming back must
-    // not switch the slice out of FreeDV, as in rigctld and SmartSDR CAT.
-    const QString mode = s->mode();
-    if ((mode.startsWith(QLatin1String("FDV")) || mode == QLatin1String("RAD2"))
-        && smartsdrToTci(mode) == args[1].toLower()) {
-        sdrMode = mode;
     }
     QMetaObject::invokeMethod(s, [s, sdrMode]() {
         s->setMode(sdrMode);
@@ -867,7 +877,8 @@ QString TciProtocol::cmdTrx(const QStringList& args, bool isSet)
         return {};
 
     if (!isSet) {
-        const bool tx = m_model && m_model->isRadioTransmitting();
+        const bool tx = m_onAirTrxQuery ? m_onAirTrxQuery() == trx
+                                        : m_model && m_model->isRadioTransmitting();
         return QStringLiteral("trx:%1,%2;").arg(trx).arg(tx ? "true" : "false");
     }
 

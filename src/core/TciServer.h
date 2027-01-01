@@ -454,6 +454,15 @@ private:
     // The receiver a client is actually operating: its declared audio_start
     // receiver when it has one, else the trx it put on the wire (#4547).
     int effectiveTrx(TciClient* client, int requestedTrx) const;
+    // The trx number that is on the air, -1 in receive. It is the number
+    // broadcastActualTxState() names, so a client told `true` for a number is
+    // also told when that number's over ends (#8234). A `trx` line that answers
+    // a client therefore compares with the number the client sent, without
+    // effectiveTrx(), which decides only what a key-up keys.
+    int onAirTrx() const;
+    // The number a new over is announced with: the one its TCI PTT holder
+    // sent, or else the TX slice's.
+    int txStateTrx() const;
     // With a requester, slices that OTHER clients operate as their receiver
     // (declared audio_start receiver, the same signal effectiveTrx() reads)
     // are flagged so resolveVfoB() never adopts one as the requester's VFO B
@@ -961,6 +970,8 @@ private:
     OverflowMode      m_overflowMode{OverflowMode::Clip};
     float             m_rxChannelGain[8]{1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f};
     bool m_lastRadioTx { false };
+    // The trx last broadcast as transmitting, -1 once its end was broadcast.
+    int m_announcedTrx { -1 };
     bool m_lastTuneSent { false };   // tune state as last broadcast (#3327)
     QPointer<TciClient> m_tuneClient;  // the TCI client whose request started the tune
     int m_tuneClientTrx { 0 };

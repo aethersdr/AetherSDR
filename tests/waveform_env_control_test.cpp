@@ -2,6 +2,7 @@
 // Flex capability and wire text, `env=` / `waveform restarted` decode, the
 // RadioModel apply sequence and the Environment editor. Recording command sinks
 // and injected status only: no sockets, radio or TX.
+#include "FlexStatusTestSupport.h"
 #include "TestSettingsProfile.h"
 #include "RadioSetupControlFixture.h"
 #include "AutomationSensitiveLineEdit.h"
@@ -67,7 +68,7 @@ QString b64(const QByteArray& json) { return QString::fromLatin1(json.toBase64()
 
 void status(RadioModel& radio, const QString& object, const Kvs& kvs)
 {
-    radio.handleStatusForTest(object, kvs);
+    FlexStatusTestPeer::status(radio, object, kvs);
 }
 
 void requestValidation()

@@ -234,7 +234,7 @@ StageTabBar::StageTabBar(const QString& objectPrefix, QWidget* parent)
 QString StageTabBar::sheet() const
 {
     const QString chrome =
-        ModemChrome::styleSheet(ModemChrome::Scale::Dialog, ModemChrome::Look::Canon);
+        ModemChrome::styleSheet(ModemChrome::Scale::Dialog, ModemChrome::Look::Canon, this);
     if (m_rowHeight == 0 || m_rowHeight == kRowHeight) {
         return chrome;
     }

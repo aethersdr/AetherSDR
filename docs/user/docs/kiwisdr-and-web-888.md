@@ -74,7 +74,7 @@ Public receivers have a limited number of channels. When every channel is busy, 
 
 ### Flex / Kiwi display toggle
 
-A small **Flex** / **Kiwi** button at the bottom-left of a panadapter with a KiwiSDR slice chooses where the spectrum and waterfall come from. It changes only the display; audio and meters are unchanged. While the Kiwi display is shown, transmit is inhibited on that panadapter: "Transmit is disabled because this panadapter is displaying a KiwiSDR receiver."
+A small **Flex** / **Kiwi** button at the bottom-left of a panadapter with a KiwiSDR slice chooses where the spectrum and waterfall come from. It changes only the display; audio and meters are unchanged. While the Kiwi display is shown, transmit is inhibited on that panadapter: "Transmit is disabled because this panadapter is displaying a KiwiSDR receiver." This applies to every slice on the panadapter, including one that has no KiwiSDR assigned. To transmit there, switch the panadapter back to **Flex**.
 
 The 3D stacked-trace spectrum works on KiwiSDR sources too.
 

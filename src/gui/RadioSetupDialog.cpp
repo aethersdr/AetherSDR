@@ -137,6 +137,7 @@
 #include <functional>
 #include <memory>
 #include <optional>
+#include <tuple>
 #include <utility>
 #include "core/ThemeManager.h"
 #include "RadioSetupDialogCommon.h"
@@ -3136,20 +3137,49 @@ QWidget* RadioSetupDialog::buildTxTab()
         auto* rcaLbl = new QLabel("RCA:");
         applyLabelStyle(rcaLbl);
         grid->addWidget(rcaLbl, 0, 0);
-        auto* rcaCmb = new QComboBox;
+        auto* rcaCmb = new GuardedComboBox;  // scroll-wrapped page; a change writes a TX interlock
         rcaCmb->addItems({"Active Low", "Active High"});
-        rcaCmb->setCurrentIndex(tx.rcaTxReqPolarity());
+        rcaCmb->setAccessibleName(tr("RCA TX REQ polarity"));
         AetherSDR::applyComboStyle(rcaCmb);
         grid->addWidget(rcaCmb, 0, 1);
 
         auto* accLbl = new QLabel("Accessory:");
         applyLabelStyle(accLbl);
         grid->addWidget(accLbl, 0, 2);
-        auto* accCmb = new QComboBox;
+        auto* accCmb = new GuardedComboBox;  // scroll-wrapped page; a change writes a TX interlock
         accCmb->addItems({"Active Low", "Active High"});
-        accCmb->setCurrentIndex(tx.accTxReqPolarity());
+        accCmb->setAccessibleName(tr("Accessory TX REQ polarity"));
         AetherSDR::applyComboStyle(accCmb);
         grid->addWidget(accCmb, 0, 3);
+
+        // The combos show the model's value. A choice is only a request: the
+        // model moves when the radio reports or accepts it, else they revert.
+        const auto syncPolarity = [this, rcaCmb, accCmb]() {
+            const auto control = m_model->backendCapabilities().radioSetupControl;
+            const std::array combos{
+                std::tuple{rcaCmb, SetupField::RcaTxReqPolarity, m_model->transmitModel().rcaTxReqPolarity()},
+                std::tuple{accCmb, SetupField::AccTxReqPolarity, m_model->transmitModel().accTxReqPolarity()}};
+            for (const auto& [combo, field, polarity] : combos) {
+                const bool available = control && control->supports(field);
+                combo->setCurrentIndex(polarity);
+                combo->setEnabled(available);
+                const QString why = available ? QString()
+                    : tr("Unavailable: this radio does not accept TX REQ polarity from here.");
+                combo->setToolTip(why);
+                combo->setAccessibleDescription(why);
+            }
+        };
+        syncPolarity();
+        for (const auto& [combo, field] : {std::pair{rcaCmb, SetupField::RcaTxReqPolarity},
+                                           std::pair{accCmb, SetupField::AccTxReqPolarity}}) {
+            connect(combo, &QComboBox::activated, this, [this, combo, field, syncPolarity](int index) {
+                m_model->requestRadioSetup({field, index == 1}, combo,
+                    [syncPolarity](const RadioSetupReply&) { syncPolarity(); });
+            });
+        }
+        connect(&tx, &TransmitModel::txReqPolarityChanged, group, syncPolarity);
+        connect(m_model, &RadioModel::connectionStateChanged, group, syncPolarity);
+        connect(m_model, &RadioModel::backendRebuilt, group, syncPolarity);
 
         // PTT Mic Override (SmartSDR v4.3, SMART-9340): from 4.3 a hardware
         // PTT transmits the selected TX source, DAX and remote audio included;
@@ -6283,6 +6313,48 @@ QWidget* RadioSetupDialog::buildAudioTab()
         connectionBox->addWidget(sleepCheck);
     }
 
+    // ── Automatic Network Modulation Input Routing (#7658) ──────────────
+    // Per-radio opt-out stored under the connected radio's RadioSettingsScope.
+    // Dimmed with a stated reason when the connected radio does not declare
+    // networkModulationRouting (never hidden; theme-style-guide §Three-state).
+    {
+        auto* autoModCheck = new QCheckBox(
+            "Automatically select network modulation input (LAN/WLAN)");
+        autoModCheck->setObjectName(QStringLiteral("audioAutoNetworkModInput"));
+        autoModCheck->setAccessibleName(autoModCheck->text());
+        auto applyAutoModState = [this, autoModCheck] {
+            const auto routing = m_model->backendCapabilities().networkModulationRouting;
+            const bool available = m_model->isConnected() && routing.has_value();
+            const QString help = available
+                ? QStringLiteral(
+                    "When connected to this radio while idle, automatically select %1 for "
+                    "DATA OFF MOD (when PC Audio is on) and DATA MOD / active DATA1-3 MOD, "
+                    "and restore original inputs on orderly disconnect. Uncheck to keep "
+                    "physical inputs (MIC/USB/ACC) unchanged for this radio.")
+                      .arg(routing->networkSourceLabel)
+                : QStringLiteral(
+                    "Unavailable: automatic LAN/WLAN modulation input routing applies only "
+                    "when connected to a supported networked Icom radio.");
+            QSignalBlocker blocker(autoModCheck);
+            autoModCheck->setEnabled(available);
+            autoModCheck->setChecked(available ? m_model->autoSelectNetworkModulation() : true);
+            autoModCheck->setToolTip(help);
+            autoModCheck->setAccessibleDescription(help);
+        };
+        applyAutoModState();
+        connect(autoModCheck, &QCheckBox::toggled, this, [this, autoModCheck](bool on) {
+            if (!m_model->setAutoSelectNetworkModulation(on)) {
+                QSignalBlocker blocker(autoModCheck);
+                autoModCheck->setChecked(m_model->autoSelectNetworkModulation());
+            }
+        });
+        connect(m_model, &RadioModel::connectionStateChanged, autoModCheck, applyAutoModState);
+        connect(m_model, &RadioModel::capabilitiesChanged, autoModCheck, applyAutoModState);
+        connect(m_model, &RadioModel::networkModulationRoutingChanged, autoModCheck,
+                applyAutoModState);
+        connectionBox->addWidget(autoModCheck);
+    }
+
     // ── PC Audio Devices ────────────────────────────────────────────────
     auto* pcGroup = new QGroupBox("PC Audio Devices");
     auto* pcLayout = new QVBoxLayout(pcGroup);
@@ -6839,17 +6911,19 @@ QWidget* RadioSetupDialog::buildClientXvtrTab()
         "This radio keeps no transverter list, so AetherSDR does the conversion. "
         "Tune into a transverter's RF range (or press its band button) and the radio "
         "goes to the IF; the display, spots, TCI and logging show RF. Leave TX LO "
-        "empty when transmit uses the same LO as receive. Transverter bands are "
-        "receive-only: MOX and TUNE are refused while one is active."));
+        "empty when transmit uses the same LO as receive. Max Power is the most RF "
+        "power, in percent of the radio's setting, the transverter input takes: "
+        "the radio is held to it while the transverter is active. A transverter "
+        "with no Max Power is receive-only."));
     intro->setWordWrap(true);
     setTone(intro, Tone::Hint);
     vbox->addWidget(intro);
 
-    enum Col { Name, IfLow, IfHigh, RxLo, TxLo, RfRange, Enabled, ColCount };
+    enum Col { Name, IfLow, IfHigh, RxLo, TxLo, MaxPower, RfRange, Enabled, ColCount };
     auto* table = new QTableWidget(0, ColCount);
     table->setHorizontalHeaderLabels({tr("Name"), tr("IF low (MHz)"), tr("IF high (MHz)"),
-                                      tr("RX LO (MHz)"), tr("TX LO (MHz)"), tr("RF range"),
-                                      tr("Enabled")});
+                                      tr("RX LO (MHz)"), tr("TX LO (MHz)"), tr("Max Power (%)"),
+                                      tr("RF range"), tr("Enabled")});
     table->horizontalHeader()->setSectionResizeMode(QHeaderView::ResizeToContents);
     table->verticalHeader()->setVisible(false);
     vbox->addWidget(table, 1);
@@ -6870,6 +6944,7 @@ QWidget* RadioSetupDialog::buildClientXvtrTab()
         t.ifHighMhz = text(IfHigh).toDouble();
         t.rxLoMhz = text(RxLo).toDouble();
         t.txLoMhz = text(TxLo).toDouble();
+        t.maxPowerPercent = ClientTransverter::maxPowerFromInt(text(MaxPower).toInt());
         t.enabled = checked(Enabled);
         return t;
     };
@@ -6878,7 +6953,9 @@ QWidget* RadioSetupDialog::buildClientXvtrTab()
         QString range = tr("invalid");
         if (t.isUsable() || (!t.enabled && t.ifHighMhz > t.ifLowMhz && t.rxLoMhz > 0.0)) {
             range = QStringLiteral("%1-%2").arg(t.rfLowMhz(), 0, 'f', 3).arg(t.rfHighMhz(), 0, 'f', 3);
-            if (t.txLoMhz > 0.0 && t.txLoMhz != t.rxLoMhz) {
+            if (!t.canTransmit()) {
+                range += tr(" (receive-only)");
+            } else if (t.txLoMhz > 0.0 && t.txLoMhz != t.rxLoMhz) {
                 range += tr(" (TX %1-%2)").arg(t.ifLowMhz + t.txLoMhz, 0, 'f', 3)
                                           .arg(t.ifHighMhz + t.txLoMhz, 0, 'f', 3);
             }
@@ -6897,6 +6974,8 @@ QWidget* RadioSetupDialog::buildClientXvtrTab()
         table->setItem(r, IfHigh, new QTableWidgetItem(mhz(t.ifHighMhz)));
         table->setItem(r, RxLo, new QTableWidgetItem(mhz(t.rxLoMhz)));
         table->setItem(r, TxLo, new QTableWidgetItem(mhz(t.txLoMhz)));
+        table->setItem(r, MaxPower, new QTableWidgetItem(
+            t.maxPowerPercent > 0 ? QString::number(t.maxPowerPercent) : QString()));
         table->setItem(r, Enabled, checkItem(t.enabled));
         refreshRange(r);
     };

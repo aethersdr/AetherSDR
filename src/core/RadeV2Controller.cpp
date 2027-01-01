@@ -246,7 +246,7 @@ void RadeV2Controller::leaveForeignRad2()
     for (SliceModel* slice : slices) {
         if (slice->mode().compare(QLatin1String(kRad2), Qt::CaseInsensitive) != 0) { continue; }
         const bool claimed = claim && claim->sliceId == slice->sliceId()
-            && !claim->previousMode.isEmpty();
+            && claim->instance == slice->digitalVoiceInstance() && !claim->previousMode.isEmpty();
         slice->setMode(claimed ? claim->previousMode
                                : DigitalVoiceModeRegistry::descriptor(
                                      DigitalVoiceModeId::RadeV2).underlyingMode);
@@ -258,15 +258,19 @@ void RadeV2Controller::leaveWithoutCodec(int sliceId)
 {
     qCWarning(lcRade) << "RAD2 has no codec running; slice" << sliceId << "leaves the mode";
     // From inside the report that put the slice there, so not at once.
-    QMetaObject::invokeMethod(this, [this, sliceId] {
+    const SliceModel* original = m_radio.slice(sliceId);
+    if (!original) { return; }
+    QMetaObject::invokeMethod(this, [this, sliceId, instance = original->digitalVoiceInstance()] {
         if (m_engine && m_sliceId == sliceId) { return; }  // it has one by now
         SliceModel* slice = m_radio.slice(sliceId);
-        if (!slice || slice->mode().compare(QLatin1String(kRad2), Qt::CaseInsensitive) != 0) {
+        if (!slice || slice->digitalVoiceInstance() != instance
+            || slice->mode().compare(QLatin1String(kRad2), Qt::CaseInsensitive) != 0) {
             return;
         }
         const std::optional<DigitalVoiceSliceClaim> claim =
             DigitalVoiceModeRegistry::instance().activeClaim();
-        const bool claimed = claim && claim->sliceId == sliceId && !claim->previousMode.isEmpty();
+        const bool claimed = claim && claim->mode == DigitalVoiceModeId::RadeV2
+            && claim->sliceId == sliceId && claim->instance == instance && !claim->previousMode.isEmpty();
         slice->setMode(claimed ? claim->previousMode
                                : DigitalVoiceModeRegistry::descriptor(
                                      DigitalVoiceModeId::RadeV2).underlyingMode);

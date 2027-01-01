@@ -1,5 +1,6 @@
 #include "models/RadioSession.h"
 
+#include "core/AudioEngine.h"
 #include "core/CatPort.h"
 #ifdef HAVE_WEBSOCKETS
 #include "core/TciServer.h"
@@ -11,6 +12,16 @@ namespace AetherSDR {
 RadioSession::RadioSession(QObject* parent)
     : QObject(parent)
 {
+}
+
+void RadioSession::bindTransmitAudio(AudioEngine& audio)
+{
+    connect(&m_radioModel, &RadioModel::txAudioSessionChanged,
+            &audio, &AudioEngine::setTxAudioSession, Qt::UniqueConnection);
+    connect(&m_radioModel, &RadioModel::daxTxAudioRouteChanged,
+            &audio, &AudioEngine::setDaxTxAudioRoute, Qt::UniqueConnection);
+    connect(&audio, &AudioEngine::modemTxAudioFinished,
+            &m_radioModel, &RadioModel::finishTxAudio, Qt::UniqueConnection);
 }
 
 RadioSession::~RadioSession()

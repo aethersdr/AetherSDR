@@ -1085,9 +1085,8 @@ int main(int argc, char** argv)
     // guard, but the mirror is written before that guard is reached, and
     // healthSnapshot() then prints our number where the radio's belongs.
     //
-    // Break it by restoring the !usesFlexCommandPlane() gate at the end of
-    // setupBackend() and the first check below fails with the mirror reporting
-    // 80 on a radio that has answered nothing.
+    // Replaying the previous mic gain in setupBackend() would make the
+    // mirror report 80 before the new radio has answered.
     {
         // Away and back, because connectToRadio() rebuilds only on a family
         // CHANGE — a same-family reconnect keeps the backend it already has.

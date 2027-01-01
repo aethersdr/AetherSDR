@@ -6,6 +6,7 @@
 // directly and its RX report emitted by hand.
 // Run: ./build/transmit_dax_hold_test
 
+#include "FlexStatusTestSupport.h"
 #include "core/backends/ModelControlRequest.h"
 #include "core/backends/TransmitDelta.h"
 #include "models/RadioModel.h"
@@ -223,11 +224,11 @@ int main(int argc, char** argv)
         TransmitModel& tx = radio.transmitModel();
         tx.setDax(false);
         radio.acquireTransmitDax(Holder::Tci);
-        radio.handleStatusForTest("interlock", {{"state", "TRANSMITTING"}});
+        FlexStatusTestPeer::status(radio, "interlock", {{"state", "TRANSMITTING"}});
         radio.releaseTransmitDax(Holder::Tci);
         tx.setDax(true);                         // DIGU during the unkey tail
         DaxWrites writes(tx);
-        radio.handleStatusForTest("interlock", {{"state", "READY"}});
+        FlexStatusTestPeer::status(radio, "interlock", {{"state", "READY"}});
         report("outside_turn_on_while_restore_pending_is_left_alone",
                tx.daxOn() && writes.count == 0, state(tx, writes));
     }
@@ -367,13 +368,13 @@ int main(int argc, char** argv)
         TransmitModel& tx = radio.transmitModel();
         tx.setDax(false);
         radio.acquireTransmitDax(Holder::Tci);
-        radio.handleStatusForTest("interlock", {{"state", "TRANSMITTING"}});
+        FlexStatusTestPeer::status(radio, "interlock", {{"state", "TRANSMITTING"}});
         radio.releaseTransmitDax(Holder::Tci);
         DaxWrites writes(tx);
-        radio.handleStatusForTest("interlock", {{"state", "UNKEY_REQUESTED"}});
+        FlexStatusTestPeer::status(radio, "interlock", {{"state", "UNKEY_REQUESTED"}});
         report("unkey_requested_must_not_restore_before_ready",
                tx.daxOn() && writes.count == 0, state(tx, writes));
-        radio.handleStatusForTest("interlock", {{"state", "READY"}});
+        FlexStatusTestPeer::status(radio, "interlock", {{"state", "READY"}});
         report("ready_finishes_pending_restore", !tx.daxOn(), state(tx, writes));
     }
     {
@@ -381,11 +382,11 @@ int main(int argc, char** argv)
         TransmitModel& tx = radio.transmitModel();
         tx.setDax(false);
         radio.acquireTransmitDax(Holder::Tci);
-        radio.handleStatusForTest("interlock", {{"state", "PTT_REQUESTED"}});
+        FlexStatusTestPeer::status(radio, "interlock", {{"state", "PTT_REQUESTED"}});
         DaxWrites writes(tx);
         radio.releaseTransmitDax(Holder::Tci);
         const bool heldThroughRequest = tx.daxOn() && writes.count == 0;
-        radio.handleStatusForTest("interlock", {{"state", "READY"}});
+        FlexStatusTestPeer::status(radio, "interlock", {{"state", "READY"}});
         report("release_during_ptt_requested_waits_for_ready",
                heldThroughRequest && !tx.daxOn(), state(tx, writes));
     }
@@ -395,12 +396,12 @@ int main(int argc, char** argv)
         TransmitModel& tx = radio.transmitModel();
         tx.setDax(false);
         radio.acquireTransmitDax(Holder::Tci);
-        radio.handleStatusForTest("interlock", {{"state", "TRANSMITTING"}});
+        FlexStatusTestPeer::status(radio, "interlock", {{"state", "TRANSMITTING"}});
         radio.releaseTransmitDax(Holder::Tci);
         DaxWrites writes(tx);
-        radio.handleStatusForTest("interlock", {{"state", "TX_FAULT"}});
+        FlexStatusTestPeer::status(radio, "interlock", {{"state", "TX_FAULT"}});
         const bool heldThroughFault = tx.daxOn() && writes.count == 0;
-        radio.handleStatusForTest("interlock", {{"state", "READY"}});
+        FlexStatusTestPeer::status(radio, "interlock", {{"state", "READY"}});
         report("tx_fault_waits_for_ready", heldThroughFault && !tx.daxOn(),
                state(tx, writes));
     }
@@ -421,7 +422,7 @@ int main(int argc, char** argv)
         TransmitModel& tx = radio.transmitModel();
         tx.setDax(false);
         radio.acquireTransmitDax(Holder::VoiceKeyer);
-        radio.handleStatusForTest("interlock", {{"state", "TRANSMITTING"}});
+        FlexStatusTestPeer::status(radio, "interlock", {{"state", "TRANSMITTING"}});
         radio.releaseTransmitDax(Holder::VoiceKeyer);
         radio.rebuildBackendForTest("sim");
         radio.rebuildBackendForTest("flex");
@@ -432,7 +433,7 @@ int main(int argc, char** argv)
         DaxWrites writes(tx);
         radio.acquireTransmitDax(Holder::Tci);
         radio.releaseTransmitDax(Holder::Tci);
-        radio.handleStatusForTest("interlock", {{"state", "READY"}});
+        FlexStatusTestPeer::status(radio, "interlock", {{"state", "READY"}});
         report("new_backend_on_baseline_survives_old_pending_restore",
                tx.daxOn() && writes.count == 0, state(tx, writes));
     }
@@ -476,7 +477,7 @@ int main(int argc, char** argv)
         RadioModel radio;
         TransmitModel& tx = radio.transmitModel();
         tx.setDax(true);
-        radio.handleStatusForTest("interlock", {{"state", "TRANSMITTING"}});
+        FlexStatusTestPeer::status(radio, "interlock", {{"state", "TRANSMITTING"}});
         radio.rebuildBackendForTest("sim");
         radio.rebuildBackendForTest("flex");
         report("backend_replacement_retires_observed_dax", !tx.daxOn());
@@ -495,11 +496,11 @@ int main(int argc, char** argv)
         RadioModel radio;
         TransmitModel& tx = radio.transmitModel();
         radio.acquireTransmitDax(Holder::VoiceKeyer);
-        radio.handleStatusForTest("interlock", {{"state", "TRANSMITTING"}});
+        FlexStatusTestPeer::status(radio, "interlock", {{"state", "TRANSMITTING"}});
         radio.releaseTransmitDax(Holder::VoiceKeyer);
         DaxWrites writes(tx);
         radio.rebuildBackendForTest("sim");
-        radio.handleStatusForTest("interlock", {{"state", "READY"}});
+        FlexStatusTestPeer::status(radio, "interlock", {{"state", "READY"}});
         radio.releaseTransmitDax(Holder::VoiceKeyer);
         report("backend_retirement_never_restores_onto_replacement", writes.count == 0,
                state(tx, writes));
@@ -510,7 +511,7 @@ int main(int argc, char** argv)
         RadioModel radio;
         TransmitModel& tx = radio.transmitModel();
         radio.acquireTransmitDax(Holder::Tci);
-        radio.handleStatusForTest("interlock", {{"state", "TRANSMITTING"}});
+        FlexStatusTestPeer::status(radio, "interlock", {{"state", "TRANSMITTING"}});
         radio.releaseTransmitDax(Holder::Tci);
         DaxWrites writes(tx);
         Access::disconnect(radio);

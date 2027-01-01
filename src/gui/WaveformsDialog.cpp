@@ -2341,16 +2341,12 @@ void WaveformsDialog::onDStarStartStopClicked()
         return;
     }
 
-    if (!saveDStarConfiguration()) {
-        return;
-    }
-
-    DigitalVoiceWaveformProcess& process = DigitalVoiceWaveformProcess::instance();
-    if (process.isActive()) {
-        process.stop();
+    if (m_radioModel->dstarModel().serviceActive()) {
+        m_radioModel->stopDigitalVoice();
     } else {
-        if (!process.startForRadio(m_radioModel->radioAddress(), m_radioModel->callsign())
-                && process.lastError().contains(QStringLiteral("MYCALL"))) {
+        if (!saveDStarConfiguration()) { return; }
+        QString reason;
+        if (!m_radioModel->startDigitalVoice(&reason) && reason.contains(QStringLiteral("MYCALL"))) {
             m_dstarAdvancedBtn->setChecked(true);
             m_dstarMyCallEdit->setFocus();
             m_dstarMyCallEdit->selectAll();
@@ -2488,12 +2484,16 @@ void WaveformsDialog::refreshDStarStatus()
 void WaveformsDialog::updateDStarControls()
 {
     const DigitalVoiceWaveformProcess& process = DigitalVoiceWaveformProcess::instance();
-    const bool active = process.isActive();
+    const bool active = m_radioModel->dstarModel().serviceActive();
     const bool stopping = process.state() == DigitalVoiceWaveformProcess::State::Stopping;
     m_dstarStartStopBtn->setText(active ? tr("Stop") : tr("Start"));
     m_dstarStartStopBtn->setEnabled(kLocalDigitalVoiceWaveformAvailable
                                     && !stopping
-                                    && (active || m_radioModel->isConnected()));
+                                    && (active || m_radioModel->canStartDigitalVoice()));
+    const QString startBlocked = m_dstarStartStopBtn->isEnabled() ? QString()
+        : tr("D-STAR requires an available local helper and a directly connected waveform radio.");
+    m_dstarStartStopBtn->setToolTip(startBlocked);
+    m_dstarStartStopBtn->setAccessibleDescription(startBlocked);
     m_dstarExecutableEdit->setEnabled(true);
     m_dstarExecutableEdit->setReadOnly(active || stopping);
     m_dstarBrowseBtn->setEnabled(!active && !stopping);

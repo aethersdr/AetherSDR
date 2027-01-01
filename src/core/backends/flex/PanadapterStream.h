@@ -64,6 +64,7 @@ class PanadapterStream : public QObject, public DaxReceive {
     friend class FlexReceiveDataTestAccess;
     friend class TxOperationIntegrationTestAccess;
     friend class FlexCwControlsTestAccess;
+    friend class FlexTxAudioTestAccess;
     friend class VitaDscpStreamTestAccess;
     friend class WanUdpKeepaliveTestAccess;
     friend class WanUdpKeepaliveSocketTestAccess;
@@ -126,12 +127,9 @@ public:
     void unregisterWfStream(quint32 streamId);
     void clearRegisteredStreams();
     void retireDisplaySession();
-    // The stream's next packet starts a new instance: no sequence error
-    // against the previous instance's last count, and the log line's counts
-    // and window start over. The unregister*() calls and clearRegisteredStreams()
-    // do this; RadioModel calls it for every stream the radio reports removed,
-    // which covers streams with no registration here (remote_audio_rx). Takes
-    // m_statsMutex.
+    // Start the next packet with fresh sequence, reorder and loss-log state.
+    // FlexBackend also resets unregistered IDs on radio-reported removal.
+    // Safe on the backend owner thread under m_statsMutex.
     void restartStreamSequence(quint32 streamId);
 
     // Layer A radio-side orphan detector (#3856): processDatagram() records any
@@ -147,9 +145,10 @@ public:
     QMetaObject::Connection subscribePcm(QObject* context, PcmSink sink) override;
     QMetaObject::Connection bindPcmQueue(QObject* context, PcmSink enqueue) override;
     QMetaObject::Connection subscribeIq(QObject* context, IqSink sink) override;
-    void bindControl(QObject* context, std::function<void(int, quint64)> create,
-                     std::function<void(quint32, int, quint64)> remove,
-                     std::function<void(int, quint32)> retired) override;
+    [[nodiscard]] ControlConnections bindControl(
+        QObject* context, std::function<void(int, quint64)> create,
+        std::function<void(quint32, int, quint64)> remove,
+        std::function<void(int, quint32)> retired) override;
     bool currentDaxRemoval(quint32 id, quint64 session) const override;
     bool currentDaxCommand(int channel, quint64 ticket) const override;
     quint64 pcmBlocks() const override { return m_pcmBlocks.load(); }

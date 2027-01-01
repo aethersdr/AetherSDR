@@ -1,3 +1,4 @@
+#include "FlexStatusTestSupport.h"
 #include "TestSettingsProfile.h"
 #include "PanControlTestFixture.h"
 #include "core/backends/flex/FlexStatusIngress.h"
@@ -18,7 +19,7 @@ public:
     static quint64 sessionGeneration(const RadioModel& radio) { return radio.m_sessionGeneration; }
     static void closeDisplays(RadioModel& radio) { radio.retireObservationSession(); }
     static void reopenDisplays(RadioModel& radio, quint64 epoch) { radio.openObservationSession(epoch); }
-    static quint64 beginSession(RadioModel& radio) { return radio.beginStatusSession(); }
+    static quint64 beginSession(RadioModel& radio) { return FlexStatusTestPeer::beginSession(radio); }
     static void endSession(RadioModel& radio)
     { QMetaObject::invokeMethod(&radio, "onDisconnected", Qt::DirectConnection); }
     static int deferred(const RadioModel& radio) { return radio.m_pendingDisplayObservations.size(); }

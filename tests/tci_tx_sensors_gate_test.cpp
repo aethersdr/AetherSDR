@@ -164,6 +164,16 @@ int main(int argc, char** argv)
     knowsWhatVoxKeyed();
     ownershipDoesNotOutliveTheSession();
 
+    RadioModel switched;
+    T::holder(switched, 0x40000001u);
+    T::radioKey(switched, true);
+    check(switched.rebuildBackendForTest(QStringLiteral("sim")), "replace without a disconnect signal");
+    check(switched.txOwnedByUs() && switched.txClientHandle() == 0 && !T::keyed(switched),
+          "the retired owner's state does not cross a backend switch");
+    setTune(switched, true);
+    check(T::keyed(switched), "the replacement's tune can publish sensors");
+    setTune(switched, false);
+
     if (g_failures) {
         std::printf("%d check(s) FAILED\n", g_failures);
         return 1;

@@ -29,6 +29,8 @@ The other controls on the tab:
 - **Clear** forgets both runs, the two-tone result and the live figures, and ends a recording.
 - **Power** shows your output as a bar, with the watts and the peak of the last two seconds beside it. See [Output power](#output-power).
 
+For a first look with moving pictures, see [AetherTX: Linearity](./aethertx-linearity.md).
+
 ## Requirements
 
 - A FlexRadio with DAX IQ, and a panadapter on an antenna port that hears your transmitter.
@@ -97,7 +99,7 @@ Open the tab and talk. The figures appear after about 1.5 seconds of speech, and
 
 A line above the picture says why when nothing can be measured. The picture shows the band around your carrier, with the two bright walls of your transmit filter and the band beyond each of them: a little over three times the width of your filter, and at least 10 kHz. 0 kHz is your carrier. In LSB your signal lies to the left of it. What stands outside the walls is what your neighbors on the band hear of you.
 
-- **Mint**, between the walls, is your signal. The bracket on top of it spans the width that holds 99 % of your power.
+- **Light blue** (mint in AetherSDR 2026), between the walls, is your signal. The bracket on top of it spans the width that holds 99 % of your power.
 - **White** (dark in the light theme), outside the walls, is what spills over. The number above each side is the strongest spill there, compared with your signal, and a small ring marks where it was read. The numbers and rings describe the last three seconds, so they stand still while the picture moves.
 - The dotted lines marked **IMD3**, **IMD5** and **IMD7** show how far each order of distortion can reach: one, two and three filter widths from your filter. With speech the orders lie on top of each other, so only the two-tone test can give each one a number. FM and CW have no such marks.
 - The blue lines are the **ARRL limits** for the two-tone test: −36 dB as far as IMD3, −42 dB as far as IMD5 and −48 dB as far as IMD7. Where your spill is over them, its line turns **red**. The 150 Hz next to the filter, and other stations, don't count.
@@ -197,7 +199,7 @@ While it transmits, a large red **Stop** button lies across the top of the tab a
 
 ### Read the result
 
-In the picture the two tall mint bars are the tones. The white bars beside them are the distortion products, each at its own frequency, with its level on top. The cyan mark on each is the limit for that product. The dashed line is the noise. The line above the picture gives the verdict, and **Report** has the rest:
+In the picture the two tall light blue bars are the tones. The white bars beside them are the distortion products, each at its own frequency, with its level on top. The blue mark on each (cyan in AetherSDR 2026) is the limit for that product. The dashed line is the noise. The line above the picture gives the verdict, and **Report** has the rest:
 
 - **IMD3**, **IMD5** and **IMD7** are the distortion products, compared with **one tone**. Compared with **PEP** (peak envelope power) they are 6 dB lower. Check which one a published figure uses before you compare.
 - A product below the noise floor has a **<** before it: it is weaker than that, by an unknown amount.

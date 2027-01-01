@@ -1,3 +1,4 @@
+#include "FlexStatusTestSupport.h"
 #include "FlexCommandTestSupport.h"
 #include "FlexWanSessionTestSupport.h"
 #include "FlexSliceStatusTestSupport.h"
@@ -148,6 +149,13 @@ public:
         client.socket = &socket;
         client.txProducer = radio.registerTxProducer(&socket);
         server.m_clients.append(std::move(client));
+    }
+    // A client connected the way a real one is, its TciProtocol queries included.
+    static void connectTciClient(TciServer& server, TciClient& socket) { server.addClient(&socket); }
+    // What a client's audio_start:<receiver> declares.
+    static void declareTciReceiver(TciServer& server, TciClient& socket, int receiver)
+    {
+        server.clientStateFor(&socket)->audioReceiver = receiver;
     }
     // A client whose text goes the production route: onTextMessage -> TciProtocol.
     static void addTciTextClient(TciServer& server, TciClient& socket, RadioModel& radio)
@@ -816,7 +824,7 @@ void interlockSourceReconciliation()
             const auto feed = [&](const QString& state, const QString& owner, bool includeSource = true) {
                 const QString body = QStringLiteral("tx_client_handle=%1 state=%2%3 tx_allowed=1")
                     .arg(owner, state, includeSource ? QStringLiteral(" source=") + sample.source : QString());
-                f.radio.handleStatusForTest(QStringLiteral("interlock"), CommandParser::parseKVs(body));
+                FlexStatusTestPeer::status(f.radio, QStringLiteral("interlock"), CommandParser::parseKVs(body));
             };
             const QString ours = QStringLiteral("0x12345678");
             feed(QStringLiteral("PTT_REQUESTED"), ours);
@@ -832,12 +840,12 @@ void interlockSourceReconciliation()
             check(meterEdges.size() == (expected ? 1u : 0u)
                       && audioEdges.size() == (expected ? 1u : 0u),
                   "repeated TX status publishes at most one meter/audio start edge");
-            f.radio.handleStatusForTest(QStringLiteral("interlock"), {
+            FlexStatusTestPeer::status(f.radio, QStringLiteral("interlock"), {
                 {QStringLiteral("state"), QStringLiteral("TRANSMITTING")},
                 {QStringLiteral("source"), QStringLiteral("VOX")}});
             check(f.radio.transmitModel().isTransmitting() == voxEnabled && audioGate == voxEnabled,
                   "releasing hardware PTT to bare VOX retains only the existing VOX enable gate");
-            f.radio.handleStatusForTest(QStringLiteral("interlock"), {
+            FlexStatusTestPeer::status(f.radio, QStringLiteral("interlock"), {
                 {QStringLiteral("state"), QStringLiteral("TRANSMITTING")},
                 {QStringLiteral("source"), QString()}});
             check(f.radio.transmitModel().isTransmitting() == voxEnabled && audioGate == voxEnabled,
@@ -874,12 +882,12 @@ void interlockSourceReconciliation()
         {QStringLiteral("state"), QStringLiteral("TRANSMITTING")},
         {QStringLiteral("source"), QStringLiteral("SW")}};
     f.radio.setTransmit(true);
-    f.radio.handleStatusForTest(QStringLiteral("interlock"), softwareTx);
+    FlexStatusTestPeer::status(f.radio, QStringLiteral("interlock"), softwareTx);
     check(f.radio.transmitModel().isTransmitting() && audioGate
               && f.commands == QStringList{QStringLiteral("mox:on")},
           "explicit operator MOX still reconciles software TX without a duplicate key command");
     f.radio.setTransmit(false);
-    f.radio.handleStatusForTest(QStringLiteral("interlock"), softwareTx);
+    FlexStatusTestPeer::status(f.radio, QStringLiteral("interlock"), softwareTx);
     check(!f.radio.transmitModel().isTransmitting() && !audioGate
               && f.commands == QStringList({QStringLiteral("mox:on"), QStringLiteral("mox:off")}),
           "stale SW transmitting after explicit unkey cannot reopen local audio or restart TX");
@@ -1333,7 +1341,7 @@ void sweepStopEvidence()
     {
         Fixture f;
         const auto interlock = [&](const QString& state) {
-            f.radio.handleStatusForTest(QStringLiteral("interlock"), {{QStringLiteral("state"), state}});
+            FlexStatusTestPeer::status(f.radio, QStringLiteral("interlock"), {{QStringLiteral("state"), state}});
         };
         interlock(QStringLiteral("READY"));
         f.radio.transmitModel().startTune();
@@ -1375,13 +1383,6 @@ void primaryRoutes()
 {
     Fixture f;
     TransmitModel& tx = f.radio.transmitModel();
-    QStringList rawKeying;
-    QObject::connect(&tx, &TransmitModel::commandReady, &f.radio, [&](const QString& command) {
-        if (command.startsWith("xmit ") || command.startsWith("transmit tune ")
-            || command == "atu start" || command == "atu bypass") {
-            rawKeying << command;
-        }
-    });
     tx.setMox(true);
     const TxCoordinator::Operation first = f.radio.transmitOperation();
     check(first.permitsDispatch(std::numeric_limits<qint64>::max()) && first.permitsCleanup(),
@@ -1401,7 +1402,8 @@ void primaryRoutes()
     check(f.commands == QStringList({"mox:on", "mox:off", "tune:on", "tune:off",
           "tune:on", "tune:off", "atu:on", "atu:off", "cw:on", "cw:off", "mox:on", "mox:off"}),
           "every primary intent dispatches once through its typed backend verb");
-    check(rawKeying.isEmpty(), "no duplicate keying escapes via raw model command text");
+    check(tx.metaObject()->indexOfSignal("commandReady(QString)") == -1,
+          "keying has no parallel raw model signal");
 }
 
 void refusedStartsAndUnconditionalStops()
@@ -3340,7 +3342,7 @@ void voiceTailYieldsToEveryStop()
         Access::transmitDelta(f.radio, delta);
     });
     stops("a radio interlock", [](TailFixture& f) {
-        f.radio.handleStatusForTest(QStringLiteral("interlock"), CommandParser::parseKVs(
+        FlexStatusTestPeer::status(f.radio, QStringLiteral("interlock"), CommandParser::parseKVs(
             QStringLiteral("state=NOT_READY reason=CLIENT_TX_INHIBIT tx_allowed=0")));
     });
     stops("a transmit inhibit", [](TailFixture& f) {
@@ -3628,7 +3630,7 @@ void voiceTailMeetsAnotherKeyDown()
         TxOperationIntegrationTestAccess::injectTcp(f.radio, connection, wire);
         TxOperationIntegrationTestAccess::setClientIdentity(connection, 0x12345678);
         const auto interlock = [&f](const char* owner) {
-            f.radio.handleStatusForTest(QStringLiteral("interlock"), CommandParser::parseKVs(
+            FlexStatusTestPeer::status(f.radio, QStringLiteral("interlock"), CommandParser::parseKVs(
                 QStringLiteral("tx_client_handle=%1 state=TRANSMITTING source=SW tx_allowed=1")
                     .arg(QLatin1String(owner))));
         };
@@ -4676,7 +4678,7 @@ struct DaxTciFixture {
     { TxOperationIntegrationTestAccess::nativeTciText(server, client, message); }
     void interlock(const QString& state)
     {
-        f.radio.handleStatusForTest(QStringLiteral("interlock"), {
+        FlexStatusTestPeer::status(f.radio, QStringLiteral("interlock"), {
             {QStringLiteral("state"), state},
             {QStringLiteral("tx_client_handle"), QStringLiteral("0x12345678")}});
     }
@@ -5461,7 +5463,7 @@ void tciCwMessageReplacesThroughInterlockGap()
     TciCwFixture f;
     f.send(QStringLiteral("cw_macros:0,CQ TEST LONG;"));
     const auto status = [&](const QString& fields) {
-        f.radio.handleStatusForTest(QStringLiteral("interlock"), CommandParser::parseKVs(fields));
+        FlexStatusTestPeer::status(f.radio, QStringLiteral("interlock"), CommandParser::parseKVs(fields));
     };
     status(QStringLiteral("tx_client_handle=0x12345678 state=TRANSMITTING source=SW tx_allowed=1"));
     status(QStringLiteral("tx_client_handle=0x12345678 state=UNKEY_REQUESTED source= tx_allowed=1"));
@@ -6534,10 +6536,14 @@ void tciOtherReceiverAfterTheReleaseRefusesBoth()
 void tciKeyUpWhileOperatorMoxIsKeyedIsNotCarriedOut()
 {
     using A = TxOperationIntegrationTestAccess;
-    for (const bool overOnAnotherReceiver : {false, true}) {
-        const QString label = overOnAnotherReceiver
-            ? QStringLiteral("keyed elsewhere, over on receiver 1: ")
-            : QStringLiteral("keyed elsewhere, over on receiver 0: ");
+    // The client's audio_start receiver (-1: none) decides what its key-up
+    // keys, not which number it is told is on the air: the over ends under the
+    // number it was announced with, so `true` for another would never clear.
+    const QList<std::pair<bool, int>> cases {{false, -1}, {true, -1}, {false, 1}, {true, 1}};
+    for (const auto& [overOnAnotherReceiver, declaredReceiver] : cases) {
+        const QString label = QStringLiteral("keyed elsewhere, over on receiver %1, audio_start %2: ")
+                                  .arg(overOnAnotherReceiver ? 1 : 0)
+                                  .arg(declaredReceiver);
         const QString answer = overOnAnotherReceiver ? QStringLiteral("trx:0,false;")
                                                      : QStringLiteral("trx:0,true;");
         Fixture f;
@@ -6565,7 +6571,8 @@ void tciKeyUpWhileOperatorMoxIsKeyedIsNotCarriedOut()
             return message.size();
         };
         TciServer server(&f.radio);
-        A::addTciClient(server, socket, f.radio);
+        A::connectTciClient(server, socket);
+        A::declareTciReceiver(server, socket, declaredReceiver);
         const auto drain = [] {
             for (int i = 0; i != 6; ++i) {
                 QCoreApplication::sendPostedEvents(nullptr, QEvent::MetaCall);
@@ -6589,14 +6596,58 @@ void tciKeyUpWhileOperatorMoxIsKeyedIsNotCarriedOut()
         check(!A::hasDeferredTciRequest(server),
               qPrintable(label + QStringLiteral("the key-up is not kept for later")));
 
+        // #8234: a read, and a release of PTT the client doesn't hold, answered
+        // whether the radio was transmitting, whichever receiver they named.
+        const QString otherAnswer = overOnAnotherReceiver ? QStringLiteral("trx:1,true;")
+                                                          : QStringLiteral("trx:1,false;");
+        for (const auto& [request, expected] :
+             {std::pair{QStringLiteral("trx:0;"), answer}, {QStringLiteral("trx:0,false;"), answer},
+              {QStringLiteral("trx:1;"), otherAnswer}, {QStringLiteral("trx:1,false;"), otherAnswer}}) {
+            replies.clear();
+            A::tciText(socket, request);
+            check(replies == QStringList{expected},
+                  qPrintable(label + request + QStringLiteral(" is answered with ") + expected));
+        }
+        check(f.commands.isEmpty(),
+              qPrintable(label + QStringLiteral("none of them sends anything to the radio")));
+
+        replies.clear();
         tx.setMox(false);
         drain();
         A::radioKeyedEdge(f.radio, false);
         drain();
+        check(replies.filter(QStringLiteral("trx:"))
+                  == QStringList{QStringLiteral("trx:%1,false;").arg(overOnAnotherReceiver ? 1 : 0)},
+              qPrintable(label + QStringLiteral("the end of the over names the receiver answered with true")));
         AetherTest::pumpFor(1500);
         drain();
         check(f.commands.count(QStringLiteral("mox:on")) == 0,
               qPrintable(label + QStringLiteral("the key-up is not replayed when the operator's over ends")));
+
+        if (!overOnAnotherReceiver || declaredReceiver != 1) {
+            continue;
+        }
+        // A client that declared receiver 1 keys it through trx:0 and leaves
+        // mid-over. Everyone was told trx:0 is on the air, so that must end.
+        QPointer<TciClient> leaving = new TciClient; // onClientDisconnected deleteLater()s it
+        A::connectTciClient(server, *leaving);
+        A::declareTciReceiver(server, *leaving, 1);
+        replies.clear();
+        A::tciRequest(server, *leaving, true);
+        AetherTest::pumpFor(100);
+        A::radioKeyedEdge(f.radio, true);
+        drain();
+        check(A::tciPttOwner(server) == leaving && replies.contains(QStringLiteral("trx:0,true;")),
+              qPrintable(label + QStringLiteral("fixture: the leaving client is keyed as trx 0")));
+        replies.clear();
+        emit leaving->disconnected();
+        drain();
+        A::tciText(socket, QStringLiteral("trx:0;"));
+        A::radioKeyedEdge(f.radio, false);
+        drain();
+        check(replies.filter(QStringLiteral("trx:"))
+                  == QStringList({QStringLiteral("trx:0,true;"), QStringLiteral("trx:0,false;")}),
+              qPrintable(label + QStringLiteral("trx 0 reads true until the over ends, and its end names trx 0")));
     }
 }
 

@@ -1,8 +1,7 @@
 #pragma once
+#include "FlexStatusTestSupport.h"
 #include "FlexCommandTestSupport.h"
-#include "FlexSetupStatusTestSupport.h"
 
-#include "core/backends/flex/CommandParser.h"
 #include "core/backends/flex/FlexBackend.h"
 #include "models/RadioModel.h"
 
@@ -17,7 +16,7 @@ public:
     { radio.applyRadioChanges(observation); }
     static void band(RadioModel& radio, int id)
     {
-        radio.handleStatusForTest(QStringLiteral("transmit band %1").arg(id),
+        FlexStatusTestPeer::status(radio, QStringLiteral("transmit band %1").arg(id),
             {{QStringLiteral("band_name"), QStringLiteral("20m")},
              {QStringLiteral("rfpower"), QStringLiteral("37")}});
     }
@@ -29,10 +28,10 @@ public:
              {QStringLiteral("if_freq"), QStringLiteral("28")}});
     }
     static void status(RadioModel& radio, const QString& object, const QMap<QString, QString>& kvs)
-    { radio.handleStatusForTest(object, kvs); }
+    { FlexStatusTestPeer::status(radio, object, kvs); }
     // A raw radio line through the real parser and the status ingress.
     static void line(RadioModel& radio, const QString& raw)
-    { radio.deliverLineForTest(CommandParser::parseLine(raw)); }
+    { FlexStatusTestPeer::line(radio, raw); }
     // Lets session requests (subscriptions) reach the backend's session sink.
     static void openSession(RadioModel& radio) { radio.m_sessionCommands = SessionCommandGuard::create(); }
     static void disconnected(RadioModel& radio) { radio.onDisconnected(); }

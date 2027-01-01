@@ -205,6 +205,10 @@ public:
     int     interlockTimeout() const { return m_interlockTimeout; }
     int     accTxReqPolarity() const { return m_accTxReqPolarity; }
     int     rcaTxReqPolarity() const { return m_rcaTxReqPolarity; }
+    // Counts radio reports of either polarity (and session ends).
+    quint64 txReqPolarityRevision() const { return m_txReqPolarityRevision; }
+    // A polarity write the radio accepted; not a radio report.
+    void acceptTxReqPolarity(bool accessory, bool activeHigh);
     // Hardware PTT (RCA/ACC/mic jack) forces the analog mic even while DAX or
     // remote audio is the TX source. Radio-wide; firmware v4.3+ only, so
     // havePttMicOverride() says whether this radio has reported it (#6442).
@@ -456,6 +460,8 @@ public:
     void atuClearMemories();
     void loadProfile(const QString& name);
     void setApdEnabled(bool on);
+    void setConfirmPredistortion(bool confirmed) { m_confirmPredistortion = confirmed; }
+    bool confirmsPredistortion() const { return m_confirmPredistortion; }
     void setApdSamplerPort(const QString& txAnt, const QString& port);
     void resetApdEqualizer();
 
@@ -560,6 +566,7 @@ public:
 
 signals:
     void txOffDelayMicMuteChanged(bool muted);
+    void txReqPolarityChanged();
     void stateChanged();
     // The answer to requestVoxEnable(): which request, what it asked for, and
     // whether the radio applied it. current is false when a VOX change was
@@ -573,7 +580,7 @@ signals:
     // Keying and tune as INTENT rather than as a Flex command string.
     //
     // All backends receive these through RadioModel's coordinator and typed
-    // seam. Keying is never duplicated through commandReady.
+    // seam.
     void moxCommandIssued(bool on);
     // Immediate teardown/cancellation, distinct from a normal tail request.
     void pttReleaseCancelled();
@@ -671,9 +678,6 @@ signals:
     // Emitted when the radio reports the TX slice mode (e.g. "FDVU", "FDVL", "USB").
     // Value is empty string until the first transmit status is received.
     void txSliceModeChanged(const QString& mode);
-    // Retained for source compatibility and no-raw-command regression probes;
-    // model setters no longer emit wire text.
-    void commandReady(const QString& cmd);
     void controlRequested(const AetherSDR::TransmitControlRequest& request);
     void pttBlocked(const QString& message);
     // VOX on was refused by the VOX admission; nothing was sent.
@@ -758,6 +762,7 @@ private:
 
     // APD state
     bool m_apdEnabled{false};
+    bool m_confirmPredistortion{false};
     bool m_apdConfigurable{false};
     bool m_apdEqActive{false};
     std::optional<ApdLifecycleState> m_apdLifecycle;
@@ -850,6 +855,7 @@ private:
     int     m_interlockTimeout{0};
     int     m_accTxReqPolarity{0};
     int     m_rcaTxReqPolarity{0};
+    quint64 m_txReqPolarityRevision{0};
     bool    m_pttMicOverride{false};      // v4.3 firmware default
     bool    m_havePttMicOverride{false};
     int     m_maxPowerLevel{100};

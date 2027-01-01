@@ -98,6 +98,23 @@ class TxProducerTest(unittest.TestCase):
         row, = generate({"src/example.cpp": "model.transmitModel().requestVoxEnable(on);"})["producers"]
         self.assertEqual(row["calls"], ["requestVoxEnable"])
 
+    def test_model_member_pointers_keep_indirect_calls_in_the_manifest(self):
+        row, = generate({"src/example.cpp": '''
+            suspend(on, &TransmitModel::setVoxEnable, &Saved::vox);
+            restore(saved.vox, &AetherSDR::TransmitModel::setVoxEnable);
+            dispatch(&RadioModel :: requestProducerPttOff);
+        '''})["producers"]
+        self.assertEqual(row["calls"], ["requestProducerPttOff", "setVoxEnable"])
+
+    def test_unrelated_member_pointers_and_method_definitions_are_quiet(self):
+        rows = generate({"src/example.cpp": '''
+            // &TransmitModel::setVoxEnable
+            const char* doc = "&RadioModel::requestProducerPttOn";
+            void TransmitModel::setVoxEnable(bool enabled) {}
+            dispatch(&Other::setVoxEnable, &TransmitModel::setVoxEnableDelay);
+        '''})["producers"]
+        self.assertEqual(rows, [])
+
     def test_comments_literals_and_forwarded_inputs_are_quiet(self):
         rows = generate({"src/example.cpp": '''
             // model.registerTxProducer(this);

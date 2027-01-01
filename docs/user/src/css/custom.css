@@ -108,3 +108,26 @@
   --ifm-alert-foreground-color: #0b1622;
   --ifm-alert-border-color: #0a6aa8;
 }
+
+/* The Pause / Play button that clientModules/movingPictures.js adds. */
+.moving-picture-button {
+  display: block;
+  margin-top: 0.25rem;
+  padding: 0.15rem 0.75rem;
+  font: inherit;
+  font-size: 0.85rem;
+  color: var(--ifm-color-content);
+  background: transparent;
+  border: 1px solid var(--ifm-color-emphasis-500);
+  border-radius: 6px;
+  cursor: pointer;
+}
+
+.moving-picture-button:hover {
+  border-color: var(--ifm-color-primary);
+}
+
+.moving-picture-button:focus-visible {
+  outline: 2px solid var(--ifm-color-primary);
+  outline-offset: 2px;
+}

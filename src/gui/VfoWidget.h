@@ -9,6 +9,7 @@
 #include <QSet>
 #include <QTimer>
 #include <QElapsedTimer>
+#include <QPixmap>
 
 #include <algorithm>
 #include <cmath>
@@ -114,7 +115,8 @@ public:
 
     static bool defaultFlagOnLeftForMode(const QString& mode)
     {
-        const bool lowerSideband = (mode == "LSB" || mode == "DIGL" || mode == "CWL");
+        const bool lowerSideband = (mode == "LSB" || mode == "DIGL" || mode == "CWL"
+                                     || mode == "RTTY");
         return !lowerSideband;
     }
 
@@ -501,6 +503,20 @@ private:
     int            m_lastRequestedMeterFill{-1};
     bool           m_lastRequestedMeterRelative{false};
     float          m_signalMeterFraction{0.0f};
+
+    // The glass flag (VfoFlagGlass.h): what only the size, the theme, the slice
+    // or its side changes is drawn once, below and above the moving light.
+    void applyGlass();
+    // Styles a control of the flag, flat or as glass, and again when that changes.
+    void skin(QWidget* control, const QString& sheet);
+    void applyGlassMeter();
+    void paintGlassGround(QPainter& p);
+    bool usesChromePrism() const;
+    bool    m_glass{false};
+    int     m_glassLight{0};
+    quint64 m_obsidianCacheKey{0};
+    QPixmap m_glassBelow;
+    QPixmap m_glassAbove;
     float          m_targetSignalMeterFraction{0.0f};
     bool           m_collapsed{false};
     bool           m_collapseToggled{false};  // guard: absorb release after toggle
@@ -700,17 +716,22 @@ public:
     int  markerWidth() const { return m_markerWidth; }
     bool filterEdgesHidden() const { return m_filterEdgesHidden; }
     static int defaultMarkerWidth();
+    static VfoDisplayDefaults::FrequencySize defaultFrequencySize();
     static bool defaultFilterEdgesHidden();
     static void setDefaultMarkerWidth(int widthPx);
     static void setDefaultFilterEdgesHidden(bool hide);
     void setMarkerWidth(int widthPx, bool persist = true);
     void setFilterEdgesHidden(bool hide, bool persist = true);
     void setFrequencySize(VfoDisplayDefaults::FrequencySize size);
+    void setFlagStyle(VfoDisplayDefaults::FlagStyle style);
+    VfoDisplayDefaults::FlagStyle flagStyle() const { return m_flagStyle; }
 private:
     void applyFrequencySize();
     void updateFrequencyGeometry();
     VfoDisplayDefaults::FrequencySize m_frequencySize{
         VfoDisplayDefaults::FrequencySize::Small};
+    VfoDisplayDefaults::FlagStyle m_flagStyle{
+        VfoDisplayDefaults::FlagStyle::ClearObsidian};
     int m_freqStackBaseWidth{0};
     int m_freqMhzDigits{2};
     int m_expandedWidth{WIDGET_W};
@@ -817,11 +838,9 @@ private:
     void configureRepeaterReverseControl();
     void configureFmToneControls();
     void releaseTransmitFrequencyCheck();
-    // The ONE owner of the radio-side DSP buttons' visibility: ANDs each
-    // button's cached mode eligibility with m_hasRadioSideDsp. Both mode
-    // recompute sites and setHasRadioSideDsp() route through here, so no
-    // caller drives these setVisible() directly and none can race another.
+    // Combine mode eligibility with the radio's DSP capabilities.
     void applyRadioSideDspVisibility();
+    void refreshRttyToneLabels();
     // RTTY Mark/Shift (shown only in RTTY mode)
     QWidget* m_rttyContainer{nullptr};
     // DIG offset (shown only in DIGL/DIGU mode)
@@ -897,16 +916,10 @@ private:
     // which already defaults true), so a permissive default would show NB in
     // the pre-report window on radios that will never claim either.
     bool         m_hasHostNoiseBlanker{false};
-    // Mode eligibility per radio-side DSP button, cached by the two sites that
-    // compute it (modeChanged handler, syncFromSlice) so
-    // applyRadioSideDspVisibility() can AND it with the capability. Their rules
-    // differ (only modeChanged hides ANF/ANFL/ANFT for FreeDV), so don't re-derive.
+    // Mode eligibility for the non-FM receive controls.
     bool         m_nrModeOk{true};
     bool         m_nbModeOk{true};
-    bool         m_anfModeOk{true};
     bool         m_nrlModeOk{true};
-    bool         m_anflModeOk{true};
-    bool         m_anftModeOk{true};
     bool         m_mnModeOk{true};
     // RIT/XIT tab
     QList<QWidget*> m_ritControls;

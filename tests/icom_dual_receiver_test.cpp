@@ -1,6 +1,9 @@
 // Official IC-7610 A7380-7EX-4 pp.13-15 and IC-7760 A7788-8EX-2 pp.23-26.
 // Inject decoded frames into the production backend. No sockets or radio peer.
+#include "core/backends/SliceDelta.h"
+#include "core/backends/icom/CivCodec.h"
 #include "core/backends/icom/IcomCivBackend.h"
+#include "core/backends/icom/IcomModels.h"
 #include "core/backends/icom/IcomSession.h"
 #include "core/backends/icom/IcomStream.h"
 #include "core/backends/icom/IcomProtocol.h"
@@ -11,6 +14,8 @@
 #include "TestSettingsProfile.h"
 #include "TxTestAuthority.h"
 #include <QCoreApplication>
+#include <QEvent>
+#include <QObject>
 #include <QStringList>
 #include <QThread>
 #include <QTimer>
@@ -1298,11 +1303,82 @@ void testRefusedAtuStartIsNotAMatch(std::uint8_t model)
           "another producer can key once the cycle has ended");
 }
 
+void testModeFilterReports(std::uint8_t model)
+{
+    using Access = IcomCivBackendTestAccess;
+    using Report = SliceDelta::ModeFilterReport;
+    IcomCivBackend backend;
+    Access::prepare(backend, model);
+    const IcomModelProfile& profile = profileFor(backend.model());
+    const bool dual = profile.dualReceiver.has_value();
+    std::vector<SliceDelta> reports;
+    SliceModel slice(0);
+    QObject::connect(&backend, &IRadioBackend::sliceChanged, &slice,
+        [&](int id, const SliceDelta& delta) {
+            if (id == 0 && (delta.mode || delta.filterLow || delta.filterHigh)) {
+                reports.push_back(delta);
+                slice.applyChanges(delta);
+            }
+        });
+    const auto expect = [&](Report kind, quint64 modes, quint64 widths, const char* message) {
+        const auto counts = slice.receiveReportCounts();
+        check(reports.size() == 1 && reports.front().modeFilterReport == kind
+                  && (!dual || reports.front().mode.has_value())
+                  && reports.front().filterLow && reports.front().filterHigh
+                  && counts.mode == modes && counts.filterLow == widths && counts.filterHigh == widths,
+              message);
+        reports.clear();
+    };
+
+    Access::inject(backend, {0x26, 0, 1, 0, 1});
+    expect(Report::ModeOnly, 1, 0, "26 reports USB, but its preset edges are not an IF width reply");
+    if (!dual) {
+        for (const std::uint8_t data : {0x02, 0x03}) {
+            Access::inject(backend, {0x26, 0, 1, data, 1});
+            check(reports.empty() && slice.hardwareDataMode() == 0 && slice.receiveReportCounts().mode == 1,
+                  "a binary DATA profile rejects D2 and D3 without confirming a mode");
+        }
+        backend.requestSliceFilter(0, {600, 2400, SliceFilterRequest::Origin::Operator});
+        expect(Report::Snapshot, 1, 0, "a local filter preview or refusal cannot confirm a width");
+        backend.setSliceMode(0, QStringLiteral("UNSUPPORTED"));
+        QCoreApplication::sendPostedEvents(&backend, QEvent::MetaCall);
+        expect(Report::Snapshot, 1, 0, "a rejected mode restores the display without confirming a mode");
+        if (profile.selectedBandDualwatch) { return; }
+        Access::clearCommands(backend);
+    }
+
+    // A dual receiver accepts these registers only in response to an addressed read.
+    const auto reply = [&](std::vector<std::uint8_t> body) {
+        if (dual) {
+            const auto read = buildFrameSub(0x50, 0x29, 0, std::array<std::uint8_t, 2>{body[0], body[1]});
+            Access::inFlightReadKey(backend, read);
+            body.insert(body.begin(), {0x29, 0});
+        }
+        Access::inject(backend, body);
+    };
+    reply({0x1a, 0x03, 0x22});
+    expect(Report::WidthOnly, 1, 1, "the 1800 Hz IF reply confirms both edges without confirming the mode");
+    reply({0x1a, 0x03, 0x22});
+    expect(Report::WidthOnly, 1, 2, "an unchanged IF width is still a fresh width report");
+    reply({0x14, 0x07, 0x01, 0x30});
+    expect(Report::Snapshot, 1, 2, "a PBT change republishes edges without a new mode or IF width");
+    Access::inject(backend, {0x26, 0, 1, 0, 1});
+    expect(Report::ModeOnly, 2, 2, "an unchanged mode reply does not refresh its cached width");
+    if (dual) {
+        Access::inject(backend, {0x25, 0, 0x00, 0x00, 0x10, 0x14, 0x00});
+        expect(Report::Snapshot, 2, 2, "a frequency reply carries cached mode and edges only");
+    }
+}
+
 int main(int argc, char** argv)
 {
     QCoreApplication app(argc, argv);
     TestSettingsProfile settings(QStringLiteral("icom-dual-receiver"));
     if (!settings.isValid()) { return 1; }
+    for (std::uint8_t model : {0xa4, 0xba, 0x98, 0xb2, 0x8e}) {
+        testModeFilterReports(model);
+    }
+    QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
     for (std::uint8_t model : {0x98, 0xb2, 0x8e}) {
         testMainScopeAndOffsets(model);
         testAntennas(model);

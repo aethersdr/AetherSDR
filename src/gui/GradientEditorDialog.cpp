@@ -597,11 +597,13 @@ void GradientEditorDialog::onResetToDefaultClicked()
         ThemeManager::instance().factoryGradient(m_tokenName);
     if (factory.stops.isEmpty()) return;  // shouldn't happen (button disabled)
 
+    const QString baseTheme = ThemeManager::instance().activeThemeBase();
     const auto reply = QMessageBox::question(this,
         QStringLiteral("Reset to default"),
         QStringLiteral("Replace the current stops with the canonical "
-                       "value from the bundled Default Dark theme?\n\n"
-                       "Any edits made in this dialog will be discarded."),
+                       "value from the bundled %1 theme?\n\n"
+                       "Any edits made in this dialog will be discarded.")
+            .arg(baseTheme),
         QMessageBox::Yes | QMessageBox::No, QMessageBox::No);
     if (reply != QMessageBox::Yes) return;
 

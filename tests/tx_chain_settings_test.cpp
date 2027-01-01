@@ -669,7 +669,7 @@ void TxChainSettingsTest::aetherVoiceSettingsRoundTrip()
         QCOMPARE(changed.count(), 2);
         engine.setClientClarityTxMode(AudioEngine::VoiceMode::Dx);
         QCOMPARE(changed.count(), 3);
-        QCOMPARE(engine.clientClarityTxPercent(), 33);
+        QCOMPARE(engine.clientClarityTxPercent(), 60);
         engine.setClientClarityTxMode(AudioEngine::VoiceMode::RagChew);
         QCOMPARE(engine.clientClarityTxPercent(), 20);
         engine.setClientClarityTxPercent(140);
@@ -680,7 +680,7 @@ void TxChainSettingsTest::aetherVoiceSettingsRoundTrip()
     const QJsonObject stored = QJsonDocument::fromJson(
         s.value(kClarityKey, "").toString().toUtf8()).object();
     QCOMPARE(stored, (QJsonObject{{"enabled", true}, {"mode", "ragchew"},
-                                  {"amounts", QJsonObject{{"contest", 0.4}, {"dx", 0.33},
+                                  {"amounts", QJsonObject{{"contest", 0.4}, {"dx", 0.6},
                                                           {"ragchew", 0.15}}}}));
     s.save();
     s.load();

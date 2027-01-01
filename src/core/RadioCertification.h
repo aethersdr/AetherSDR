@@ -136,12 +136,24 @@ private:
 
     // ---- control-plane stages (no DSP, no meters) ----
     void stageModeMap();
+    void stagePassbandTuning(const Options& o);
+    void stageSquelchModeConsistency(const Options& o);
+    void stageModeContractAudit();
     void stageTuning(const Options& o);
     QString interruption() const;
     void setDiagnosticPower(int percent);
     SliceModel* diagnosticSlice() const;
     bool setDiagnosticFrequency(double mhz);
     bool setDiagnosticMode(const QString& mode);
+    bool waitForProbe(const QPointer<SliceModel>& slice,
+                      const std::function<bool()>& reported);
+    enum class ModeProbe { Select, Rewrite, MeasurePassband, MeasureSquelch };
+    struct ModeConfirmation {
+        bool mode = false;
+        bool passband = false;
+    };
+    ModeConfirmation probeMode(const QString& mode, ModeProbe probe = ModeProbe::Select);
+    bool probeFilter(int low, int high);
     void restoreDiagnosticSlice();
 
     // ---- meter stages, LAST ----
@@ -290,10 +302,16 @@ private:
     TxController::Input m_keyInput;
     KeyObserver m_onKey;
     int m_keyRefusals = 0;   // keys the radio refused; reported, never ignored
+    int m_modeSettleMs = 250; // overridden to a short budget in socket-free tests
     QJsonArray m_stages;
 
     struct SliceRunState;
     SliceRunState* m_sliceRun = nullptr;
+    // True once anything keyed the transmitter during the tune stages.
+    bool keyedDuringReceiveStage() const;
+    static constexpr int kOperatorOverWaitMs = 10000;
+    static constexpr int kOverEndedMs = 1000;
+    bool digitalVoiceHeldElsewhere(const QString& mode) const;
 
     // ---- keyed-RF evidence, accumulated across every stage that keys ----
     //

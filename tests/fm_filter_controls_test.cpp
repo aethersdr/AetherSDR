@@ -413,6 +413,31 @@ private slots:
         QTest::newRow("line-modes-not-exclusive") << 2;
     }
 
+    void vfoAutoNotchesAgreeAfterModeChangeAndFullRefresh()
+    {
+        SliceModel slice(0);
+        VfoWidget vfo;
+        vfo.setSlice(&slice);
+        const auto checkNotches = [&](bool shown) {
+            for (const char* name : {"dspANFBtn", "dspANFLBtn", "dspANFTBtn"}) {
+                auto* notch = vfo.findChild<QPushButton*>(QString::fromLatin1(name));
+                QVERIFY2(notch && notch->isHidden() != shown, qPrintable(slice.mode() + " " + name));
+            }
+        };
+        for (const char* mode : {"DAM", "DRM", "DSTR", "FDVU", "RTTY", "RTTYR", "CW", "FM", "NFM", "DFM"}) {
+            setMode(slice, QString::fromLatin1(mode));
+            checkNotches(false);
+            vfo.syncFromSlice();
+            checkNotches(false);
+        }
+        for (const char* mode : {"USB", "LSB", "DSB", "AM", "SAM", "AME"}) {
+            setMode(slice, QString::fromLatin1(mode));
+            checkNotches(true);
+            vfo.syncFromSlice();
+            checkNotches(true);
+        }
+    }
+
     void vfoApfFollowsTheControlActionRule()
     {
         // The VFO's APF button and level slider use the APF control actions'
@@ -803,6 +828,49 @@ private slots:
         auto* attachedFill = attached.findChild<QComboBox*>(QStringLiteral("dspNB2FillCombo"));
         QVERIFY(attachedFill && attachedFill->parentWidget());
         QVERIFY(attachedFill->parentWidget()->isHidden());
+    }
+
+    void lateRttyPassbandRefreshesToneControlsWithoutAFilterWrite()
+    {
+        RadioModel model;
+        auto backend = std::make_unique<FilterBackend>();
+        FilterBackend* source = backend.get();
+        model.setBackendForTest(std::move(backend), QStringLiteral("test"));
+        SliceDelta delta;
+        delta.mode = QStringLiteral("RTTY");
+        delta.rttyMark = 1775;
+        delta.rttyShift = 425;
+        emit source->sliceChanged(0, delta);
+        SliceModel* slice = model.slice(0);
+        QVERIFY(slice);
+        VfoWidget vfo;
+        vfo.setRadioModel(&model);
+        vfo.setSlice(slice);
+        QLabel* mark = nullptr;
+        QLabel* shift = nullptr;
+        for (QLabel* label : vfo.findChildren<QLabel*>()) {
+            if (label->text() == QStringLiteral("1775")) { mark = label; }
+            if (label->text() == QStringLiteral("425")) { shift = label; }
+        }
+        QVERIFY(mark && shift && mark->isEnabled() && shift->isEnabled());
+        QSignalSpy changes(slice, &SliceModel::rttyPassbandChanged);
+        QSignalSpy writes(slice, &SliceModel::filterCommandIssued);
+        QSignalSpy filterReports(slice, &SliceModel::filterChanged);
+        source->caps.rxFilterControl.rttyCarrierLowCutHz = 150;
+        emit model.capabilitiesChanged(true, source->caps);
+        emit model.capabilitiesChanged(true, source->caps);
+        QCOMPARE(changes.size(), 1);
+        QVERIFY(!mark->isEnabled() && !shift->isEnabled());
+        QCOMPARE(mark->text(), QStringLiteral("—"));
+        QCOMPARE(shift->text(), QStringLiteral("—"));
+
+        source->caps.rxFilterControl.rttyCarrierLowCutHz.reset();
+        emit model.capabilitiesChanged(true, source->caps);
+        QCOMPARE(changes.size(), 2);
+        QVERIFY(mark->isEnabled() && shift->isEnabled());
+        QCOMPARE(mark->text(), QStringLiteral("1775"));
+        QCOMPARE(shift->text(), QStringLiteral("425"));
+        QVERIFY(writes.isEmpty() && filterReports.isEmpty());
     }
 
     void rttyFloorFollowsShiftInBothWidgets()

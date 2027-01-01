@@ -18,6 +18,21 @@ Every slice has a VFO widget (the "flag") floating on the spectrum next to its f
 - **Double-click** to type a frequency directly. Accepts `14.225` (MHz), `14225` (kHz), `14225000` (Hz) or `14.225.000` (dotted). Until you start editing, the box follows the slice if something else retunes it.
 - On XVTR bands: `1446` = 144.6 MHz (the decimal goes after the third digit).
 - Click the slice letter badge to **collapse** the flag to a compact label; click the collapsed label to expand it again. Right-click → Add Spot works in both forms.
+- **View → VFO Font Size** sets the default frequency size (Small, Medium or Large). On **AetherSDR 2027**, the frequency starts at Medium unless you pick another size.
+
+### Flag style (AetherSDR 2027)
+
+On the **AetherSDR 2027** theme, **View → VFO Flag Style** switches every VFO flag live between five glass finishes (on **AetherSDR 2026** and **Default Light**, the menu is dimmed because those themes draw the classic flat flag):
+
+| Style | Look |
+|-------|------|
+| **Chrome Prism** | Lit glass in a brushed chrome rim with a recessed frequency well (showing faint unlit segments), signal-reactive bottom glow, glass signal tube, faceted badges, and matching SmartMTR. Turns red while transmitting. |
+| **Clear Obsidian** *(default)* | Smoked translucent obsidian glass with a 1 px top bevel, sapphire rim, and quiet bottom glow so live spectrum traces show softly behind the flag. |
+| **Frosted Obsidian** | Denser satin obsidian with a static frosted sheen matching the applet headers for higher contrast over busy bands. |
+| **Anchored Edge Glass** | Translucent obsidian with a luminous rail and soft inward glow along the edge touching the VFO tuning line (flips sides with the flag and shifts warm red while transmitting). |
+| **Adaptive Frost** | Clear Obsidian while compact, stepping to Frosted Obsidian whenever a tab or meter selector is open. |
+
+<img src="/img/vfo/flag-styles.png" width="940" alt="The same VFO flag at 14.225.000 in each style. Chrome Prism has a bright chrome rim, a dark recessed frequency well with glowing digits and a cyan edge. Clear Obsidian is see-through dark glass. Frosted Obsidian is denser and grainy. Anchored Edge Glass has a bright rail down its right edge. Adaptive Frost looks like Clear Obsidian, and like Frosted Obsidian with its DSP tab open." />
 
 ### Tuning indicator (CW and RTTY)
 
@@ -47,7 +62,7 @@ In both modes:
 
 ### Meter
 
-Below the frequency is the signal meter. **Click it** to choose between the classic **S-Meter** bar and **SmartMTR**, which adds min/max extremes markers, numeric values and a transmit meter (Mic Level, SWR, Power or Compression). The choice applies to every flag. Full details are on [Meters](./meters.md).
+Below the frequency is the signal meter. **Click it** to choose between the classic **S-Meter** bar and **SmartMTR**, which adds min/max extremes markers, numeric values and a transmit meter (Mic Level, SWR, Power or Compression). New installs start with SmartMTR; upgrading keeps the meter you had. The choice applies to every flag. Full details are on [Meters](./meters.md).
 
 <img src="/img/screens/vfo-meter-selector.png" width="316" alt="VFO flag with the meter selector open below the tab row: S-Meter (selected) and SmartMTR buttons, a Show extremes checkbox, Extremes speed Medium, Show values None, TX meter None and a Show meter type checkbox." />
 

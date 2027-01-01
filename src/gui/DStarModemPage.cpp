@@ -779,7 +779,11 @@ void DStarModemPage::refreshService()
     m_startStopButton->setAccessibleName(
         active ? tr("Stop D-STAR service") : tr("Start D-STAR service"));
     m_startStopButton->setEnabled(!stopping
-        && (active || (m_radio->isConnected() && model.helperAvailable())));
+        && (active || m_radio->canStartDigitalVoice()));
+    const QString startBlocked = m_startStopButton->isEnabled() ? QString()
+        : tr("D-STAR requires an available local helper and a directly connected waveform radio.");
+    m_startStopButton->setToolTip(startBlocked);
+    m_startStopButton->setAccessibleDescription(startBlocked);
 
     const bool lockServiceFields = active || stopping;
     // The picker can include one empty placeholder before the serial ports.
@@ -1120,8 +1124,9 @@ void DStarModemPage::startStopService()
         setError(tr("Connect a ThumbDV and select it before starting D-STAR."));
         return;
     }
-    if (!model.start(m_radio->radioAddress(), m_radio->callsign())) {
-        setError(model.serviceLastError());
+    QString reason;
+    if (!m_radio->startDigitalVoice(&reason)) {
+        setError(reason);
     }
     refreshService();
 }

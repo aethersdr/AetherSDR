@@ -18,6 +18,7 @@
 #include <QJsonArray>
 #include <QJsonObject>
 #include <QJsonValue>
+#include <QList>
 #include <QEventLoop>
 #include <QObject>
 #include <QSignalSpy>
@@ -33,6 +34,28 @@ namespace AetherSDR::hl2 {
 // Runs the link-up push without a radio: connectRadio() here never links.
 struct Hl2DspReadbackTestAccess {
     static void pushInitialState(Hl2Backend& backend) { backend.pushInitialState(); }
+};
+
+// A busy probe that records where it would ask, and opens nothing.
+class PortRecordingProbe : public ReconnectBusyProbe {
+public:
+    using ReconnectBusyProbe::ReconnectBusyProbe;
+    QList<quint16> ports;
+    void start(const QHostAddress&, quint16 port, const QByteArray&, Parse, Done done) override
+    {
+        ports.append(port);
+        armForTest(std::move(done));
+    }
+};
+
+struct Hl2ReconnectPortTestAccess {
+    static PortRecordingProbe* installRecordingProbe(Hl2Backend& backend)
+    {
+        delete backend.m_busyProbe;
+        auto* probe = new PortRecordingProbe(&backend);
+        backend.m_busyProbe = probe;
+        return probe;
+    }
 };
 
 }  // namespace AetherSDR::hl2
@@ -1207,6 +1230,24 @@ int main(int argc, char** argv)
         backend.disconnectRadio();
         backend.busyProbeForTest()->answerForTest(false);
         check(errors.count() == 1, "a disconnect during the probe cancels the reconnect");
+    }
+
+    // ---- the reconnect busy probe asks the port the radio was reached on ----
+    // A relay listens elsewhere; asking 1024 gets no answer, and silence never
+    // proceeds, so every automatic reconnect would wait forever.
+    {
+        hl2::Hl2Backend backend;
+        hl2::PortRecordingProbe* probe = hl2::Hl2ReconnectPortTestAccess::installRecordingProbe(backend);
+        RadioConnectRequest retry;
+        retry.host = QStringLiteral("192.0.2.30");   // TEST-NET-1; the probe opens nothing
+        retry.automaticReconnect = true;
+        retry.port = 1030;
+        backend.connectRadio(retry);
+        retry.port = 0;
+        backend.connectRadio(retry);
+        check(probe->ports == QList<quint16>({1030, 1024}),
+              "the busy probe asks the relay's port, and 1024 when the request names none");
+        backend.disconnectRadio();
     }
 
     return g_failures == 0 ? 0 : 1;

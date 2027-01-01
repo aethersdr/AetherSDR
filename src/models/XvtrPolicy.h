@@ -5,6 +5,8 @@
 #include <QString>
 #include <QVector>
 
+#include <optional>
+
 namespace AetherSDR::XvtrPolicy {
 
 struct Transverter {
@@ -69,12 +71,14 @@ struct MaxPowerRange {
 // The Flex `display pan band=` key for a band-plan label or a transverter name.
 // A native band wins, then a transverter with that exact name, then a valid
 // transverter whose RF frequency lies in that band-plan entry (BandDefs.h), so
-// a transverter the operator named "144" answers for "2m".
+// a transverter the operator named "144" answers for "2m". Pass targetMhz only
+// for a frequency the operator chose; it picks between two in one entry.
 BandStackKeyResult resolveBandStackKey(const QString& bandName,
                                        const QVector<Transverter>& xvtrs,
-                                       ModelCapabilities caps = {});
+                                       ModelCapabilities caps = {},
+                                       std::optional<double> targetMhz = std::nullopt);
 
-BandTuneAdmissibility evaluateBandTune(bool usesFlexCommandPlane,
+BandTuneAdmissibility evaluateBandTune(bool hasRadioBandStack,
                                        const QString& bandName,
                                        double targetMhz,
                                        double tuningMinHz,

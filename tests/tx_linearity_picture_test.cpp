@@ -499,7 +499,7 @@ void TxLinearityPictureTest::stopOutranksEverything()
     };
     ThemeManager& themes = ThemeManager::instance();
     const QString before = themes.activeTheme();
-    for (const char* theme : {"Default Light", "Default Dark"}) {
+    for (const char* theme : {"Default Light", "AetherSDR 2026"}) {
         themes.setActiveTheme(QString::fromLatin1(theme));
         QCOMPARE(themes.activeTheme(), QString::fromLatin1(theme));
         const QImage shot = stop->grab().toImage();

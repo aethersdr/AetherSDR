@@ -31,6 +31,8 @@ Palette paletteFor(const QWidget* widget)
     c.muted = token("color.canon.muted");
     c.line = token("color.canon.line");
     c.lineHi = token("color.canon.lineHi");
+    const QString glint = ThemeManager::instance().value(widget, QStringLiteral("color.canon.glass.glint"));
+    c.glint = glint.isEmpty() ? QColor() : QColor(glint);
     return c;
 }
 
@@ -87,6 +89,24 @@ void drawLightBar(QPainter& p, const QPointF& foot, const QPointF& top, const QC
     light.setColorAt(0.0, withAlpha(color, 0.30 * strength));
     light.setColorAt(1.0, withAlpha(color, strength));
     p.fillRect(bar(width), light);
+}
+
+void drawGlassLip(QPainter& p, const Palette& c, const QRectF& rect, double radius)
+{
+    if (!c.glint.isValid()) {
+        return;
+    }
+    p.save();
+    p.setRenderHint(QPainter::Antialiasing);
+    QLinearGradient lip(rect.topLeft(), rect.bottomLeft());
+    const bool light = c.ground.lightnessF() > 0.5f;
+    lip.setColorAt(0.0, light ? withAlpha(c.lineHi, 0.55) : withAlpha(c.ground, 0.9));
+    lip.setColorAt(0.5, withAlpha(c.accent, 0.18));
+    lip.setColorAt(1.0, withAlpha(c.glint, light ? 1.0 : 0.42));
+    p.setPen(QPen(QBrush(lip), 1.0));
+    p.setBrush(Qt::NoBrush);
+    p.drawRoundedRect(rect.adjusted(0.5, 0.5, -0.5, -0.5), radius, radius);
+    p.restore();
 }
 
 void drawTrace(QPainter& p, const QPolygonF& line, const QColor& color, double width)

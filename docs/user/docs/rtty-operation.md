@@ -3,36 +3,46 @@ title: "RTTY Operation"
 slug: "/rtty-operation"
 description: "RTTY (Radio Teletype) is a digital mode that encodes text as two alternating audio tones — a Mark tone and a Space tone."
 status: "Supported"
-applies_to: ["FlexRadio", "Hermes-Lite 2"]
+applies_to: ["FlexRadio", "Hermes-Lite 2", "Networked Icom (IC-705 and IC-7300MK2 supported, other models experimental)"]
 ---
 
 :::info[Status]
 
-**Status:** Supported · **Applies to:** FlexRadio, Hermes-Lite 2
+**Status:** Supported · **Applies to:** FlexRadio, Hermes-Lite 2, Networked Icom (IC-705 and IC-7300MK2 supported, other models experimental)
 
 :::
 
-RTTY (Radio Teletype) is a digital mode that encodes text as two alternating audio tones — a **Mark** tone and a **Space** tone. AetherSDR supports RTTY with the radio's **RTTY** mode, a **built-in RTTY decoder** that shows received text below the waterfall, [transmitting from the keyboard](#transmitting-from-the-pane) on a FlexRadio, and the usual DAX and CAT path for external RTTY software. On the [Hermes-Lite 2](./hermes-lite-2.md), **RTTY** mode receives with the same Mark and Shift geometry and opens the decoder; it does not transmit there.
+RTTY (Radio Teletype) encodes text as two alternating tones, **Mark** and **Space**. What you see in AetherSDR depends on the radio.
 
-Squelch switches itself off when a slice enters RTTY, because it would break the decode, and AetherSDR's client-side noise reduction is voice-only and stays off in RTTY.
+- **FlexRadio** shows the two tone lines and decodes text below the waterfall. You can [transmit from the keyboard](#transmitting-from-the-pane) or use [external software](#using-external-rtty-software).
+- **[Hermes-Lite 2](./hermes-lite-2.md)** uses the same tone lines and decoder. Its **RTTY** mode is receive-only.
+- **[Networked Icom](./networked-icom.md#pc-audio-and-data-modes)** uses the radio's native **RTTY** and **RTTYR** modes. The panadapter shows the carrier and the built-in RTTY decoder stays off.
+
+On FlexRadio and Hermes-Lite 2, squelch is off in RTTY so it does not interrupt decoding. AetherSDR's client-side noise reduction is voice-only and stays off in RTTY.
 
 ## Setup
 
+### Native RTTY on a networked Icom
+
+Choose **RTTY** for a receive filter below the carrier or **RTTYR** for a filter above it. Both select native frequency-shift keying (FSK) with the radio's DATA flag off.
+
+Set Mark and Shift on the radio. The radio does not report these tone settings to AetherSDR, so **Mark** and **Shift** on the VFO's **DSP** tab are dimmed. The panadapter shows the carrier without **M** and **S** lines. The two-tone tuning indicator and decoder pane are unavailable in both modes.
+
 ### Mark frequency
 
-The radio's default Mark tone is **RTTY Mark Default** in **Settings → Radio Setup... → Phone & CW** (**Digital** group). The default is **2125 Hz**, which is the worldwide amateur RTTY standard. Other common values are listed under [Mark frequencies](#mark-frequencies).
+On FlexRadio, set **RTTY Mark Default** in **Settings → Radio Setup... → Phone & CW** (**Digital** group). The default is **2125 Hz**, the amateur RTTY standard. Other common values are listed under [Mark frequencies](#mark-frequencies).
 
 The radio stores a global default (`rtty_mark_default`) that applies to all new RTTY sessions. AetherSDR reads this from the radio on connect.
 
-The mark belongs to the slice (the radio's `rtty_mark`). The decoder's **Mark** and **Mark** on the VFO's **DSP** tab show and set the same value.
+On FlexRadio and Hermes-Lite 2, the decoder's **Mark** and **Mark** on the VFO's **DSP** tab show and set the same value for the selected slice.
 
 ### Shift
 
 The shift is the frequency difference between the Mark and Space tones. The standard amateur RTTY shift is **170 Hz**. Other shifts exist (for example 850 Hz for military/commercial) but are uncommon on the amateur bands.
 
-The shift belongs to the slice (the radio's `rtty_shift`). The decoder's **Shift** and **Shift** on the VFO's **DSP** tab show and set the same value, and the panadapter's lower tone line sits that far below the upper one.
+On FlexRadio and Hermes-Lite 2, the decoder's **Shift** and **Shift** on the VFO's **DSP** tab show and set the same value for the selected slice. The panadapter's lower tone line sits that far below the upper one.
 
-Changing the shift leaves the receive filter as it is, so a filter narrower than the shift does not pass both tones. For a wide shift, choose a filter width wider than the shift, for example **1K** for an 850 Hz shift; AetherSDR centers it between the mark and space tones.
+On FlexRadio, changing the shift leaves the receive filter as it is. Choose a filter wider than the shift, for example **1K** for an 850 Hz shift. AetherSDR centers it between the tones. On Hermes-Lite 2 the default filter follows the shift, and a custom filter widens if the tones no longer fit.
 
 ## Using RTTY
 
@@ -40,7 +50,7 @@ Changing the shift leaves the receive filter as it is, so a filter narrower than
 
 RTTY transmits binary data by switching between two audio frequencies, Mark and Space (see [Mark and Space tones](#mark-and-space-tones)). The difference between them is the **Shift** — by default 170 Hz, the standard amateur RTTY shift.
 
-When you switch to RTTY mode, AetherSDR displays two dashed vertical lines on the panadapter labeled **M** (Mark) and **S** (Space). These lines show exactly where the two RTTY tones sit in the audio passband, and they move with your VFO frequency.
+In **RTTY** mode on FlexRadio and Hermes-Lite 2, two dashed vertical lines on the panadapter show **M** (Mark) and **S** (Space). They move with your VFO frequency.
 
 When you tune to an RTTY signal, position the two dashed lines on the signal's two tones: the line at the dial on the higher-frequency tone, the other on the lower-frequency tone. When both tones fall on the lines, the signal is properly tuned and can be decoded.
 
@@ -66,13 +76,15 @@ Panadapter view (RTTY mode):
   ←── 170 Hz shift ───→
 ```
 
-The M/S lines appear only in **RTTY** mode. A DIGL slice shows the normal carrier marker, not RTTY cues.
+**DIGU**, **DIGL** and [native Icom RTTY and RTTYR](#native-rtty-on-a-networked-icom) show the carrier marker without the tone lines.
 
 ### Built-in RTTY decoder
 
-When the selected slice is in **RTTY**, a decoder pane opens below the waterfall and shows the decoded text (Baudot/ITA2, with LTRS/FIGS shift tracking). Its controls are listed under [Decoder controls](#decoder-controls).
+On FlexRadio and Hermes-Lite 2, select a slice in **RTTY** with **RTTY Decode** enabled. The pane below the waterfall shows decoded text (Baudot/ITA2, with LTRS/FIGS shift tracking). Its controls are listed under [Decoder controls](#decoder-controls). Enabling **RTTY Decode** does not open the pane in native Icom **RTTY** or **RTTYR**.
 
-The stats bar updates about twice a second. Its level bar and **LOCKED** / **UNLOCK** follow how cleanly recent characters were received: a full bar and LOCKED on a clean copy, an empty bar and UNLOCK when nothing is being decoded, a steady carrier included. LOCKED means the decoder is receiving clean characters, not that the text is right. If the text is garbage, press **REV**. The dB figure compares the two tones over the same characters, so it depends on the shift as well as the signal: with the AetherSDR decoder a clean copy reads about 6 dB at 170 Hz and 45.45 baud, about 3 dB at 85 Hz and about 9 dB at 850 Hz, and with the fldigi decoder about 14 dB at each of them. Each letter is colored by how cleanly it was received: green, yellow, orange, then red. Green means clean and red means doubtful, not wrong: on a strong signal many red letters are still right. A clean letter can also be wrong, for example after a missed shift between letters and figures. On a signal too weak to read, the colors tell you nothing. Baud, REV and Sens are remembered. Mark and Shift are not: they are the slice's mark and shift, which the radio holds, and a new slice starts at a 170 Hz shift. When you select an RTTY slice on another panadapter, its decoder uses your latest **Baud**, **REV** and **Sens** settings.
+The stats bar updates about twice a second. Its level bar and **LOCKED** / **UNLOCK** follow how cleanly recent characters were received: a full bar and LOCKED on a clean copy, an empty bar and UNLOCK when nothing is being decoded, a steady carrier included. LOCKED means the decoder is receiving clean characters, not that the text is right. If the text is garbage, press **REV**. The dB figure compares the two tones over the same characters, so it depends on the shift as well as the signal: with the AetherSDR decoder a clean copy reads about 6 dB at 170 Hz and 45.45 baud, about 3 dB at 85 Hz and about 9 dB at 850 Hz, and with the fldigi decoder about 14 dB at each of them. Each letter is colored by how cleanly it was received: green, yellow, orange, then red. Green means clean and red means doubtful, not wrong: on a strong signal many red letters are still right. A clean letter can also be wrong, for example after a missed shift between letters and figures. On a signal too weak to read, the colors tell you nothing.
+
+When you select an RTTY slice on another panadapter, its decoder uses your latest **Baud**, **REV** and **Sens** settings. On FlexRadio, the radio holds **Mark** and **Shift** (`rtty_mark` and `rtty_shift`) for each slice. A new slice starts at a 170 Hz shift. Hermes-Lite 2 keeps both settings per receiver across restarts.
 
 <img src="/img/screens/rtty-decoder-pane.png" width="1226" alt="The bottom of a zoomed panadapter in RTTY mode. Under the waterfall, the decoder pane's control row reads RTTY, (selected slice), Mark: 2125, Shift: 170, Baud: 45.45, a REV button, a Sens slider, a green tuning bar with a lock status, and CPY ALL, CLR and close buttons, above an empty text area." />
 
@@ -126,7 +138,7 @@ Like the [CW Decoder](./cw-decoder.md), the RTTY decoder follows the **selected 
 
 #### Closing and reopening the pane
 
-Closing the pane with **✕** turns the decoder off, and it stays closed on later RTTY slices. To bring it back, open **Settings → Radio Setup... → Phone & CW** and set **RTTY Decode** (in the **Digital** group) to **Enabled**.
+Closing the pane with **✕** turns the decoder off, and it stays closed on later RTTY slices. To bring it back on FlexRadio or Hermes-Lite 2, open **Settings → Radio Setup... → Phone & CW** and set **RTTY Decode** (in the **Digital** group) to **Enabled**.
 
 ### Transmitting from the pane
 
@@ -155,11 +167,11 @@ A program connected over TCI, the voice keyer on this computer, AetherModem and 
 
 ### Using external RTTY software
 
-Many operators use external RTTY software (MMTTY, fldigi and so on) connected through AetherSDR's DAX virtual audio and CAT control:
+On radios with DAX, you can connect external RTTY software such as MMTTY or fldigi through AetherSDR's DAX virtual audio and CAT control. [Networked Icom](./networked-icom.md#ft8-wspr-and-other-digital-modes) does not offer DAX.
 
 1. **Enable DAX** — Assign a DAX channel (for example DAX 1) to the slice and make sure DAX is running in the **DAX** applet. This routes the slice's receive audio to a virtual audio device your RTTY software can open.
 2. **Set up CAT** — In the **CAT** applet, enable a port (rigctld, TS-2000 or Flex dialect, or a virtual serial port on Linux/macOS). Your RTTY software uses it to key the radio and read the frequency.
-3. **Select RTTY mode** — Switch the slice to RTTY mode. The radio applies the correct filter bandwidth and enables its RTTY demodulator.
+3. **Select RTTY mode** — Switch the slice to **RTTY** to receive. On Hermes-Lite 2 this mode is receive-only. To send RTTY on that radio, use AFSK as described below.
 4. **Use DIGU/DIGL for AFSK** — If your RTTY software generates audio-frequency shift keying (AFSK) rather than expecting the radio to do FSK, use DIGU or DIGL mode instead of RTTY. The Mark/Space lines and the built-in decoder do not appear in DIGU/DIGL, since the demodulation is handled by your software.
 
 See [DAX Virtual Audio](./dax-virtual-audio.md) and [CAT Control](./cat-control.md) for setup details.
@@ -173,7 +185,7 @@ See [DAX Virtual Audio](./dax-virtual-audio.md) and [CAT Control](./cat-control.
 | **Mark** (M) | Binary 1 — the "key down" tone | 2125 Hz |
 | **Space** (S) | Binary 0 — the "key up" tone | 2125 + 170 = 2295 Hz |
 
-These are the tones in the slice's audio. RTTY mode receives lower sideband, so the lower tone on the air is the higher one in the audio. With **REV** on, mark and space change places.
+These are the tones in the slice's audio on FlexRadio and Hermes-Lite 2. **RTTY** receives lower sideband, so the lower tone on the air is the higher one in the audio. With **REV** on, mark and space change places.
 
 ### Decoder controls
 
@@ -277,17 +289,15 @@ With **Squelch** off, AFC also follows noise and can drift away from Mark betwee
 
 The Mark frequency may not match the station you're receiving. Most amateur stations use 2125 Hz Mark / 170 Hz Shift.
 
-1. If the lines don't align with the signal's two tones, check **RTTY Mark Default** in **Settings → Radio Setup... → Phone & CW**.
+1. Check **Mark** and **Shift** on the VFO's **DSP** tab. On FlexRadio, also check **RTTY Mark Default** in **Settings → Radio Setup... → Phone & CW**.
 
 ### I don't see the M/S lines
 
-The Mark and Space lines only appear in **RTTY** mode. They do not appear in DIGU, DIGL, or other modes.
-
-1. Make sure the slice mode selector shows RTTY.
+On FlexRadio and Hermes-Lite 2, check that the slice mode selector shows **RTTY**. **DIGU** and **DIGL** show a carrier marker. On a networked Icom, the carrier marker is expected in both **RTTY** and **RTTYR**. Set Mark and Shift on the radio.
 
 ### The decoder pane doesn't appear
 
-The pane opens only for a selected slice in RTTY mode, and closing it with **✕** turns the decoder off.
+The pane is unavailable in [native Icom RTTY and RTTYR](#native-rtty-on-a-networked-icom). On FlexRadio and Hermes-Lite 2, check the selected slice and the decoder setting.
 
 1. Select the slice and set it to RTTY.
 2. If you closed the pane earlier, set **RTTY Decode** to **Enabled** in **Settings → Radio Setup... → Phone & CW**.
@@ -301,7 +311,7 @@ The decoder is printing noise while it has no lock.
 
 ### Audio sounds like two alternating tones but no decode
 
-The tones are not on the M and S lines, or the decoder settings don't match the signal.
+On a networked Icom, hearing the tones without a decoder pane is expected in **RTTY** and **RTTYR**. On FlexRadio and Hermes-Lite 2, check the tone positions and decoder settings.
 
 The built-in decoder stays idle while **Mark** is 0 Hz. It resumes automatically when **Mark** is above 0 Hz.
 
@@ -310,7 +320,7 @@ The **fldigi** decoder also stays idle while **Mark**, or **Mark** plus **Shift*
 1. Tune until both blocks of the [tuning indicator](./vfo-widget.md#tuning-indicator-cw-and-rtty) on the VFO flag are green: the tones are on the lines.
 2. Look for **LOCKED** in the decoder pane: the decoder is reading characters. If it shows **UNLOCK**, check that **Shift** and **Baud** match the signal.
 3. Read the text. If it is garbage, press **REV**: the station may be sending mark and space the other way round. With **DeepRTTY** the wrong REV shows as little or no text and **UNLOCK**, so try **REV** there too.
-4. If you use external software, verify the DAX channel is routing audio correctly.
+4. If you use external software with DAX, verify that the DAX channel is routing audio correctly.
 
 ## See also
 
@@ -319,3 +329,4 @@ The **fldigi** decoder also stays idle while **Mark**, or **Mark** plus **Shift*
 - [CAT Control](./cat-control.md)
 - [WSJT-X Integration](./wsjt-x-integration.md)
 - [Hermes-Lite 2](./hermes-lite-2.md)
+- [Networked Icom](./networked-icom.md#pc-audio-and-data-modes)

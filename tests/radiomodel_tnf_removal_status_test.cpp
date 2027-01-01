@@ -8,6 +8,7 @@
 // This pins that the router routes both removal forms to removeTnf() and still
 // upserts a genuine "tnf <id> <fields>" line.
 
+#include "FlexStatusTestSupport.h"
 #include "models/RadioModel.h"
 #include "models/TnfModel.h"
 
@@ -34,30 +35,30 @@ int main(int argc, char** argv)
     };
 
     // A normal TNF status creates the entry.
-    model.handleStatusForTest(QStringLiteral("tnf 1"), tnf1);
+    FlexStatusTestPeer::status(model, QStringLiteral("tnf 1"), tnf1);
     check(model.tnfModel().tnf(1) != nullptr, "a 'tnf 1 <fields>' status creates the entry");
 
     // kv form: "tnf 1 removed=1" — object is still "tnf 1", removed lands in kvs.
-    model.handleStatusForTest(QStringLiteral("tnf 1"), {{"removed", "1"}});
+    FlexStatusTestPeer::status(model, QStringLiteral("tnf 1"), {{"removed", "1"}});
     check(model.tnfModel().tnf(1) == nullptr,
           "'tnf 1 removed=1' removes the entry rather than re-creating it");
     check(model.tnfModel().tnfs().isEmpty(), "no stray entries left after kv-form removal");
 
     // Bare form: the whole string lands in `object` as "tnf 1 removed".
-    model.handleStatusForTest(QStringLiteral("tnf 1"), tnf1);
+    FlexStatusTestPeer::status(model, QStringLiteral("tnf 1"), tnf1);
     check(model.tnfModel().tnf(1) != nullptr, "re-created for the bare-form check");
-    model.handleStatusForTest(QStringLiteral("tnf 1 removed"), {});
+    FlexStatusTestPeer::status(model, QStringLiteral("tnf 1 removed"), {});
     check(model.tnfModel().tnf(1) == nullptr,
           "'tnf 1 removed' (bare token) removes the entry");
 
     // A removal for an id that was already dropped optimistically is a no-op,
     // not a crash or a resurrected zero-value entry.
-    model.handleStatusForTest(QStringLiteral("tnf 7 removed"), {});
+    FlexStatusTestPeer::status(model, QStringLiteral("tnf 7 removed"), {});
     check(model.tnfModel().tnf(7) == nullptr, "removal of an unknown id is a harmless no-op");
 
     // A genuine status still upserts — the removal branch must not have eaten
     // the normal path.
-    model.handleStatusForTest(QStringLiteral("tnf 2"), tnf1);
+    FlexStatusTestPeer::status(model, QStringLiteral("tnf 2"), tnf1);
     check(model.tnfModel().tnf(2) != nullptr, "a normal 'tnf 2 <fields>' status still creates an entry");
 
     TnfModel confirmed;

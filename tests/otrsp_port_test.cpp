@@ -1,3 +1,4 @@
+#include "FlexSliceStatusTestSupport.h"
 #include "TestSettingsProfile.h"
 #include "core/CatPort.h"
 #include "core/backends/flex/FlexBackend.h"
@@ -159,6 +160,7 @@ private slots:
         });
         radio.setBackendForTest(std::move(owned), QStringLiteral("otrsp-port-test"));
         for (int id : {3, 6}) {
+            createOwnedFlexSlice(radio, id);
             SliceDelta delta;
             delta.inUse = true;
             delta.frequency = 14.2;

@@ -165,6 +165,7 @@ class AetherLabWidget;
 class AutomationServer;
 class ShortcutTooltips;
 class CanonWindow;
+class CanonStatusBar;
 class ConnectionPanel;
 class Ctr2ProxyModel;
 class FirmwareInstallDialog;
@@ -750,7 +751,6 @@ private:
     void announceAntennaChoiceRefused(bool tx);
     // Constructor wiring blocks extracted per #3351 Phase 2 — each runs once
     // from the constructor, in original order, defined in its subject TU.
-    void wireModemAudioCompletion(); // MainWindow_Wiring.cpp
     void wireMeters();              // MainWindow_Wiring.cpp
     void wireSatellitePosition();   // MainWindow_Wiring.cpp
     void openPowerGeniusSetup();    // MainWindow_Wiring.cpp
@@ -767,22 +767,13 @@ private:
     // announcement would otherwise rebuild the strip.
     void scheduleRadioTabRefresh();      // MainWindow_Session.cpp
     void refreshRadioTabs();             // MainWindow_Session.cpp
-    // Re-establish the connections bound to the backend's PanadapterStream after
-    // RadioModel swapped backends for a different radio family.
-    void rewirePanStreamAfterBackendSwap();   // MainWindow_Session.cpp
-    // PanadapterStream-bound connect groups, each shared by its buildUI-time
-    // site and the post-backend-swap rebind so the two can never drift (#4448).
-    // Every stream-bound sink lives in one of these; a new one added here is
-    // automatically re-bound after a Flex->HL2->Flex swap.
     void wireRxDemodAudioSinks();             // MainWindow_Session.cpp
     bool m_relaySpeakerPlayback{true};
     // Who is asking; see RxPlaybackMuteOwners.h. A plain bool would let
     // whichever producer finished first unmute under the others.
     RxPlaybackMuteOwners m_rxPlaybackMuters;
     void setRxPlaybackMute(const QString& owner, bool mute);   // MainWindow.cpp
-    void wirePanStreamTxSink();               // MainWindow_Session.cpp
     void wireTxAudioAuthority();              // MainWindow_Session.cpp
-    void wirePanStreamTciSinks();             // MainWindow_Session.cpp
     void wirePooDooTiles();         // MainWindow_DspApplets.cpp
     void wireDspApplets();          // MainWindow_DspApplets.cpp
     using TxAudioPathBlock = AetherSDR::TxAudioPathBlock;
@@ -821,6 +812,8 @@ private:
     // Push the 8-band graphic EQ onto the shared ClientEq. transmit selects the
     // TX or RX instance.
     void applyGraphicEqToClientEq(bool transmit);
+    void saveHostGraphicEq();
+    void syncGraphicEqOwnership(const RadioCapabilities& caps);
     void wireExternalControllers(); // MainWindow_Controllers.cpp
     void setupCtr2Proxy();          // MainWindow_Controllers.cpp
     void showCtr2Window();          // MainWindow_Controllers.cpp
@@ -1897,6 +1890,7 @@ private:
 
     // GUI — main area
     TitleBar*         m_titleBar{nullptr};
+    CanonStatusBar*   m_canonStatusBar{nullptr};
     ::QSizeGrip*      m_sizeGrip{nullptr};
     QSplitter*        m_splitter{nullptr};
     PanadapterStack*  m_panStack{nullptr};
@@ -2496,18 +2490,15 @@ private:
     // host-modulating connect re-pushes it (procOnConnect). A connect to a
     // radio that runs PROC itself clears it.
     bool m_procMovedWhileAway{false};
-    // True once a Flex-shaped voice control has written into the shared
-    // ClientEq/ClientComp in this process, so they hold OUR layout. Gates the
-    // connect-time re-push and the family-swap unwind
-    // (core/HostVoiceChainPolicy.h), so neither touches an untouched strip.
-    bool m_hostVoiceChainOwned{false};
-    // True while a graphic EQ restored from settings waits for its first
-    // host-modulating connect. It licenses the re-push only; a Flex connect
-    // clears it, because the radio then writes the model.
-    bool m_restoredGraphicEqPending{false};
-    // True from a Flex connect until the saved graphic EQ is loaded back into
-    // the model on a host-modulating connect; nothing is saved meanwhile.
-    bool m_graphicEqFromRadio{false};
+    // Only the effect an applet has written may be bypassed on a backend swap.
+    bool m_hostCompressorOwned{false};
+    struct GraphicEqBinding {
+        bool owned{false};
+        bool pending{false};
+        bool fromRadio{false};
+    };
+    GraphicEqBinding m_txGraphicEq;
+    GraphicEqBinding m_rxGraphicEq;
     // Set while that reload runs, so it writes nothing into ClientEq itself.
     bool m_graphicEqReloading{false};
     bool m_minimalMode{false};            // true when spectrum is hidden (#208)

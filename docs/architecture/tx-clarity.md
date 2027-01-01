@@ -27,7 +27,7 @@ in AetherTX.
   `contest` (also when absent), `dx` or `ragchew`, an amount from 0 to 1 for each
   mode in `amounts` (a lone `amount` from before the modes is Contest's), and
   the same object as `clarity` in an AetherTX profile. The
-  amounts start at 0.75, 0.33 and 0.20.
+  amounts start at 0.75, 0.60 and 0.20.
 - Weights: `resources/clarity/tx-clarity.bin`, loaded once by `AudioEngine`'s
   constructor, never on the audio thread. Replacing that one file, in the format
   below, changes the network. If it is missing or damaged the stage stays out of
@@ -85,7 +85,7 @@ and speech level from 300 to 2700 Hz against the peak:
 | 100 Hz | 0.01, 0.02 dB; -8.29 dB | 0.04, 0.09 dB; -8.20 dB | 0.16, 0.28 dB; -8.26 dB |
 | 200 Hz | 0.05, 0.08 dB; -8.33 dB | 0.47, 0.77 dB; -8.63 dB | 0.69, 1.05 dB; -8.79 dB |
 
-Words were not scored for the two lower modes. The network itself holds the low
+Words were not scored for the two lower modes on these 16 voices. The network itself holds the low
 bands down as the amount rises: at 75 %, 150 to 215 Hz is about 14 dB weaker
 against speech than at 0 % in Rag Chew (the eight deepest of the voices).
 
@@ -216,7 +216,7 @@ down is back to its usual output level within 4 s.
 The gains follow the level, so the stage lifts what is left when nobody speaks.
 With a voice at -22 dBFS and steady noise at
 -60 dBFS, 7 s into a pause the noise comes out at -28 dBFS in Contest (75 %),
--48 in DX (33 %) and -54 in Rag Chew (20 %). With RN2 ahead of the stage it is
+-35 in DX (60 %) and -54 in Rag Chew (20 %). With RN2 ahead of the stage it is
 below -85 dBFS in all three, and the voice level is the same. The stage has no gate
 of its own.
 

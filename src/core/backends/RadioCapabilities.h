@@ -5,6 +5,7 @@
 #include "SpotRequest.h"
 #include "FileTransferRequest.h"
 #include "WaveformRequest.h"
+#include "DigitalVoiceControl.h"
 #include "PanControlRequest.h"
 #include "SlicePresetRequest.h"
 #include "CwTextRequest.h"
@@ -367,6 +368,9 @@ struct RxFilterControl {
     int minimumWidthHz = 0;
     int maximumWidthHz = 0;
     int widthStepHz = 0;
+    // Set for carrier-relative FSK filters. An absent value keeps the
+    // mark-relative convention, with the space tone one shift below mark.
+    std::optional<int> rttyCarrierLowCutHz = std::nullopt;
 
     bool operator==(const RxFilterControl&) const = default;
 };
@@ -785,6 +789,7 @@ struct RadioCapabilities {
     bool hasRemoteOnControl = false; // client can configure wake-on-network
     std::optional<FileTransferControl> fileTransferControl;
     std::optional<WaveformControl> waveformControl;
+    std::optional<DigitalVoiceControl> digitalVoiceControl;
     bool canUpgradeFirmware = false; // client can upload radio firmware
     bool hasSmartLink = false;       // client has the SmartLink/WAN service and pin store
     bool hasLicenseInfo = false;     // radio exposes SmartSDR entitlement details
@@ -870,6 +875,17 @@ struct RadioCapabilities {
         QString label{QStringLiteral("PROC")};
     };
     std::optional<SpeechProcessorControl> speechProcessorControl;
+
+    // Radio-native transmitter predistortion declared by capability (Icom DPD).
+    // Absent preserves the existing dynamic Flex APD status path (apdConfigurable).
+    struct PredistortionControl {
+        QString label{QStringLiteral("APD")};
+        QString accessibleName{QStringLiteral("APD pre-distortion")};
+        QString description{QStringLiteral("Toggle adaptive pre-distortion")};
+        bool hasDiagnostics = true;
+        bool confirmedReadback = false;
+    };
+    std::optional<PredistortionControl> predistortionControl;
 
     // The radio can temporarily monitor the transmit frequency while the
     // operator holds a control. This is Icom's XFC (CI-V 1C 02), not a
@@ -1019,6 +1035,13 @@ struct RadioCapabilities {
     // radio has no line out, so `mixer lineout` text reaches nothing (#4665).
     struct LineoutControl {};
     std::optional<LineoutControl> lineoutControl;
+    // Automatic session selection and disconnect restore of the radio's
+    // network modulation inputs (LAN/WLAN), with a per-radio opt-out (#7658).
+    struct NetworkModulationRoutingControl {
+        QString networkSourceLabel;
+        bool operator==(const NetworkModulationRoutingControl&) const = default;
+    };
+    std::optional<NetworkModulationRoutingControl> networkModulationRouting;
 
 
     // TX audio reaches this backend through IRadioBackend::submitTxAudio rather than
@@ -1109,6 +1132,18 @@ struct RadioCapabilities {
     QList<int> daxIqSampleRates;
     std::optional<AudioStreamControl> audioStreamControl;
     std::optional<GraphicEqControl> radioGraphicEqControl;
+    bool ownsGraphicEq(GraphicEqRequest::Path path) const
+    {
+        return radioGraphicEqControl && radioGraphicEqControl->paths.contains(path);
+    }
+
+    // Station controls that remain in the digital audio path during a WSPR
+    // frame. Merely providing a voice control does not imply it needs bypass.
+    struct WsprProcessingControl {
+        enum class Field { Processor, Expander, Vox, TxEq };
+        QSet<Field> bypass;
+    };
+    std::optional<WsprProcessingControl> wsprProcessingControl;
 
     // Audio DSP runs inside the radio via command-plane verbs (Flex: NR/NB/ANF/NRL/
     // ANFL/ANFT, APD, wideband NB, 8-band hardware EQ `eq RXsc`/`eq TXsc`). False for

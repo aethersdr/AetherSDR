@@ -45,8 +45,10 @@ void expectCues(const char* mode, bool expected)
 
 int main()
 {
-    // The only mode that draws them.
     expectCues("RTTY", true);
+    report("carrier-relative FSK keeps the carrier marker",
+           !drawsRttyToneCues(QStringLiteral("RTTY"), false)
+               && !drawsRttyToneCues(QStringLiteral("RTTYR"), false));
 
     // The regression this test exists for. DIGL is a general LSB *data* mode,
     // not an FSK mode; it must keep its carrier marker and gain no tone cues.

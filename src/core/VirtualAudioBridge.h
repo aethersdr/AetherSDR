@@ -105,6 +105,14 @@ private:
     float m_gain{0.5f};  // -6 dB default — GUI-only
     std::atomic<float> m_channelGain[NUM_CHANNELS]{0.5f, 0.5f, 0.5f, 0.5f, 0.5f, 0.5f, 0.5f, 0.5f};
     float m_txGain{0.5f};
+    // Pre-fader level for the applet meter: RMS over every sample of ten
+    // blocks, so the bar neither jitters nor misses a short CW element (#8346).
+    struct RxMeter {
+        double sumSquares{0.0};
+        int samples{0};
+        int blocks{0};
+    };
+    RxMeter m_rxMeter[NUM_CHANNELS];
 
     // RX channels (radio → apps)
     int  m_shmFds[NUM_CHANNELS]{-1, -1, -1, -1, -1, -1, -1, -1};

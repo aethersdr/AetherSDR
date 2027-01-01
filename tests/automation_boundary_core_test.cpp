@@ -21,6 +21,7 @@
 #include <QLocalSocket>
 #include <QTimer>
 #include <QJsonArray>
+#include <QJsonValue>
 #include <QJsonDocument>
 #include <QJsonObject>
 
@@ -228,8 +229,10 @@ void interlockProbe()
                   && !samples.at(2).toObject().value(QStringLiteral("transmitting")).toBool()
                   && !samples.at(4).toObject().value(QStringLiteral("txAudioGate")).toBool(),
               "isolated bridge probe runs production hardware reconciliation and release", reply);
-        check(reply.value(QStringLiteral("commands")).toArray().isEmpty()
-                  && reply.value(QStringLiteral("keyingIntents")).toArray().isEmpty(),
+        const QJsonValue commands = reply.value(QStringLiteral("commands"));
+        const QJsonValue intents = reply.value(QStringLiteral("keyingIntents"));
+        check(commands.isArray() && commands.toArray().isEmpty()
+                  && intents.isArray() && intents.toArray().isEmpty(),
               "probe observes no command or keying intent", reply);
     }
     for (const QByteArray& invalid : {QByteArray("interlock"), QByteArray("interlock fixture"),

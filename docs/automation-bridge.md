@@ -954,11 +954,12 @@ chunks dispatched to Receive Presentation Sync analysis, while
 that were captured for automation but skipped because no KiwiSDR audio source
 was active.
 
-`opusTxPacing` reports the live remote-audio TX pacing queue:
-`queueDepth`, lifetime `maxQueueDepth`, `packetsSent`, `catchUpPackets`, and
-`droppedPackets`. A late audio-thread timer increments `catchUpPackets` when the
-pacer repays missed 10 ms deadlines; `droppedPackets` must remain zero during a
-healthy TX-mic run.
+`opusTxPacing` reports the active writer’s `queueDepth`. The peak
+`maxQueueDepth` and totals for `packetsSent`, `catchUpPackets` and
+`droppedPackets` span the audio engine’s lifetime, including retired writers.
+A late audio-thread timer increments `catchUpPackets` when the pacer repays
+missed 10 ms deadlines. In a healthy TX-mic run, `droppedPackets` stays at
+its starting value.
 
 The TX input endpoint also exposes in-memory capture-health evidence for TCI
 handoffs: `buffer_bytes_available`, `buffer_capacity_bytes`,
@@ -1152,9 +1153,12 @@ QRhi software drivers (WARP, llvmpipe, etc.). QPainter builds
 (`AETHER_GPU_SPECTRUM=OFF`) and legacy native-pan windows start disabled.
 After a `repaintScheduling` call, windows that join later (for example a pan
 floated afterwards) start in the requested state instead, for the rest of the
-process. Disabling delivers any pending final update immediately.
+process. Disabling delivers any pending final update immediately, or for a
+minimized or hidden window once it is shown again.
 
-`get repaintstats [reset]` reports one entry per participating window:
+`get repaintstats [reset]` reports one entry per window, including those without
+a pan. These are never paced (`enabled` is false), only held while minimized or
+hidden. Each entry has
 `enabled`, `frameIntervalMs`, `requests`, `deferredRequests`,
 `updateDeliveries`, `updateDeliveriesPerSec`, `pending`, and `sinceSeconds`.
 These count QWidget update-request deliveries, not screen presentations,
@@ -1236,7 +1240,7 @@ cost a few integer adds per frame.
 | `wfUploadBytesPerSec` | waterfall texture upload volume |
 | `nativeWaterfall*` / `kiwiWaterfall*` | source-specific ingest rate and GUI-thread cost; `HiddenUpdates` identifies background Flex/Kiwi work |
 | `waterfallVisibleRows*` / `waterfallHistoryRows*` | viewport and retained compact-intensity-history write rates/cost (history is written only for the visible source) |
-| `dssLiveRows*` / `dssHistoryRows*` | 96-row live surface work, counted only in 3D mode; the 3D view keeps no history, so `dssHistoryRows*` stay 0. `dssHiddenLiveRowsPerSec` exposes the hidden-Flex live-ring warming (#4081) — hidden sources retain no deep history |
+| `dssLiveRows*` / `dssHistoryRows*` | live surface work (96 rows, up to 384 with 3D History), counted only in 3D mode; the 3D view keeps no history, so `dssHistoryRows*` stay 0. `dssHiddenLiveRowsPerSec` exposes the hidden-Flex live-ring warming (#4081) — hidden sources retain no deep history |
 | `waterfallAllocatedBytes` / `dssAllocatedBytes` | current plus cached Flex/Kiwi/profile storage; waterfall history is counted by actually allocated lazy chunks, not logical capacity |
 | `paintsPerSec` / `paintMsPerSec` | software-QPainter path — always 0 in a GPU build, where `SpectrumWidget::paintEvent()` is not compiled at all (see README ▸ GPU Spectrum Rendering); non-zero only in a build configured `-DAETHER_GPU_SPECTRUM=OFF` |
 | `renderScheduler` | shared panadapter repaint scheduler counters; `coalescedRequests` and `avgWidgetsPerFlush` show cross-pan request coalescing |
@@ -1395,6 +1399,61 @@ accepting the verb there would certify two-tone RF that was never on the air.
 The refusal comes before the TX gate — it is about what the evidence would
 claim, so it applies even when `AETHER_AUTOMATION_ALLOW_TX=1`. Ordinary TUNE
 remains available in supported modes.
+
+### `radiocert tune`: mode map, passband tuning, squelch consistency, and protocol contracts
+
+`radiocert tune [freqMhz]` exercises the receive controls on slice 0 without keying.
+Other slices are read-only snapshots. If the initial hardware DATA level cannot
+be restored by a mode request (for example D2 or D3), `tune` and `all` skip the
+radio changes and still run the local mode contract audit.
+They do the same when the transmitter is already keyed. If it is keyed while the
+tune stages run, the run ends there with an `INCONCLUSIVE` concern, and `all`
+marks `rx`, `tx` and `meters` skipped. The starting filter, mode and frequency
+return once the radio has received for one second. If that does not happen within
+10 seconds, the `restore` stage is skipped and names the values to set by hand.
+
+Only one slice at a time can use digital voice (`DSTR`, `RAD2`). While another
+slice holds it, `mode-map` marks those modes `skipped` and does not select them.
+
+- `mode-map` probes advertised modes first, followed by common cross-radio
+  modes and aliases. If the first advertised mode is already active, the
+  sweep tries another advertised mode first when available. If an alias
+  leaves the receiver on the next mode, it tries a different advertised
+  baseline before measuring. A silent same-mode write on an optimistic
+  receiver is inconclusive and the sweep continues. When the radio
+  supplies a mode list, silence on a mode outside that list leaves its row
+  inconclusive without adding a concern. The sweep checks reported passbands
+  and restoration, and compares hardware DATA for
+  USB/DIGU, LSB/DIGL, FM/DFM and AM/DAM. The rewrite
+  uses `IRadioBackend::setSliceMode()` directly because the desktop setter
+  can ignore a repeat request. A missing echo leaves the rewrite inconclusive.
+  A backend report alone cannot establish how the radio demodulates a signal.
+  Read each result from `measured.modes` in the `mode-map` stage. For example,
+  migrate `measured.USB` to `measured.modes.USB`. FDVL passbands use signed
+  lower-sideband offsets even when the receiver reports positive audio offsets.
+  Narrow AM filters are valid when they straddle the carrier.
+- `passband-tuning` checks sideband centres, carrier-straddling filters and
+  whether DIGU kept the exact CW edges. A mode-only reply leaves the
+  passband inconclusive. Both edges must arrive with or after the mode.
+  The width probe skips mutable filter presets because the reported edges
+  cannot recover a saved IF width and independent tuning offsets. On a
+  supported continuous filter it requests narrow and wide settings, then
+  compares the restored edges with the confirmed starting pair. Inspect
+  `measured.widthTuning` for `skippedReason`, `requestedRestore`,
+  `readbackRestore` and `restored`. Missing confirmation is inconclusive.
+- `squelch-mode-consistency` audits the advertised modes and checks whether
+  a voice → data/CW → voice change activates squelch. It skips this round trip
+  when automatic squelch is active or the selected voice mode already has
+  squelch on. Each voice sample needs a fresh on/off report with or after the
+  corresponding mode report. A missing sample is inconclusive. Each `policyByMode`
+  row records whether the effective restriction matches DIGU (`matchesDigu`). AM and FM
+  data modes can differ from DIGU without raising a policy concern.
+- `mode-contract-audit` checks filter polarity, memory storage and the rigctl,
+  SmartCAT and TCI mode names. `rigctlEcho` and `tciEcho` show the modes the
+  normal receive commands would select if a client sent the reported names
+  back. The audit uses the receiver's mode list and filter reference to flag
+  lossy conversions without sending any command.
+- `tuning` and `control-plane`: verify VFO frequency tracking across bands and initial dial setup.
 
 ### `radiocert tx`: the rf stimulus and the SWR gate
 
@@ -1751,10 +1810,10 @@ comparing screenshots.
    "wfAutoBlackRadioSide":false,"effectiveWfAutoBlackRadioSide":false,
    "wfColorGain":50,"wfLineDuration":100,
    "wfScrollbackEnabled":true,"wfScrollbackMinutes":20,
-   "backgroundImage":":/bg-default.jpg","backgroundOpacity":80,
+   "backgroundImage":":/bg-2027.jpg","backgroundOpacity":80,
    "backgroundFillColor":"#0a0a14",
    "freqGridSpacing":0,"freqScaleFontPt":8,"wfColorScheme":0,
-   "spectrumRenderMode":0,"dssFloorDepth":6,"dssGain":70,"dssRowSpan":100,
+   "spectrumRenderMode":0,"dssFloorDepth":6,"dssGain":70,"dssRowSpan":100,"dssTilt":58,"dssHistory":100,
    "kiwiWaterfallActive":false}]}
 ```
 
@@ -1771,7 +1830,8 @@ Field notes:
   intent when checking what a preference action copied, the effective value when
   checking what renders.
 - `backgroundImage` is `""` when the background is off entirely (the "Off"
-  button), `:/bg-default.jpg` for the bundled logo, otherwise a file path.
+  button), `:/bg-2027.jpg` for the default, `:/bg-silk-wave.jpg` for Silk Wave,
+  otherwise a file path.
 - `dssFloorDepth` and `noiseFloorPosition` are stored per display source;
   `kiwiWaterfallActive` says which one these resolved from, so a Flex-vs-Kiwi
   mismatch reads as a labelled difference rather than a mystery failure.
@@ -3370,8 +3430,9 @@ probe finds a radio, the panel emits its normal `connectRequested` signal and
 
 The optional radio type selects which wire protocol to probe, matching the
 dialog's **Radio type** dropdown: `flex` opens the TCP/4992 command plane, `hl2`
-sends a directed HPSDR Protocol 1 discovery datagram to UDP/1024, `anan` does
-the same with Protocol 2, and `icom` uses the CI-V backend. `rtl` connects to an
+sends a directed HPSDR Protocol 1 discovery datagram to the UDP port saved with
+that address, or UDP/1024 when none is saved, `anan` sends a directed Protocol 2
+discovery datagram to UDP/1024, and `icom` uses the CI-V backend. `rtl` connects to an
 `rtl_tcp` server at the port and sample rate last used with that address, or port
 1234 at 1 MS/s; it is refused by a build without the RTL-SDR backend. They are disjoint — a Hermes-Lite 2 never answers the
 Flex probe and vice versa — so an address is only reached with the right type.

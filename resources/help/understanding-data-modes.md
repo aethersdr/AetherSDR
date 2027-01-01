@@ -184,18 +184,32 @@ AetherSDR's CAT interface implements the Hamlib rigctld command set, including:
 - **VFO:** VFO selection and split operation
 - **CW:** CW keying via the `b` (send Morse) command
 
-Mode mapping between AetherSDR and Hamlib:
+The rigctld commands `m` (get mode) and `x` (get split transmit mode)
+report these Hamlib mode names.
 
 | AetherSDR mode | Hamlib mode |
 |---|---|
 | USB | USB |
 | LSB | LSB |
-| DIGU | PKTUSB |
-| DIGL | PKTLSB |
+| DIGU, FDV, FDVU, RAD2 | PKTUSB |
+| DIGL, FDVL | PKTLSB |
 | CW | CW |
+| CWL | CWR |
 | AM | AM |
-| FM | FM |
+| SAM | AMS |
+| DAM | PKTAM |
+| FM, NFM, DFM, FDM | FM |
+| WFM, WBFM | WFM |
 | RTTY | RTTY |
+| RTTYR | RTTYR |
+
+When several modes share a Hamlib name, writing that name back keeps
+the slice's current mode. For example, if the slice is in **DFM** or
+**NFM**, `M FM` keeps that mode. To switch to **FM**, use the mode selector.
+
+Use `PKTAM` for AM data (**DAM**) and `PKTFM` for FM data (**DFM**).
+A receiver without that mode returns `RPRT -8`. If the receiver lacks reverse RTTY (`RTTYR`) or wide FM
+(`WFM`), those requests select **RTTY** or **FM**, respectively.
 
 ---
 

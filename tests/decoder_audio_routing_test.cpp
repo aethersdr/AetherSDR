@@ -582,6 +582,25 @@ int main(int argc, char** argv)
     emit radio.connectionStateChanged(false);
     QCoreApplication::sendPostedEvents(nullptr, QEvent::MetaCall);
     check(delivered == 4, "disconnect withdraws pending receiver delivery");
+    // CONSTRUCTED: a reconnect without a second setSlice() call. The old
+    // session's stream ends with it; the new one starts its own.
+    const auto reconnect = [&] {
+        replacement.invalidate();
+        source->connectRadio({});
+        radio.stageSessionModelsForReconnectForTest();
+        emit radio.connectionStateChanged(true);
+        check(addSlice(radio, *source, 7) == b, "a reconnect brings the same slice object back");
+        replacement.start(PcmPurpose::Slice, 7);
+        emit source->sliceAudioFrameReady(7, *replacement.produce({0.6f, 0.6f}));
+        QCoreApplication::sendPostedEvents(nullptr, QEvent::MetaCall);
+    };
+    reconnect();
+    check(delivered == 5, "the reclaimed slice feeds the decoder without being selected again");
+    source->disconnectRadio();
+    emit radio.connectionStateChanged(false);
+    route.setSlice(b);
+    reconnect();
+    check(delivered == 6, "a slice selected again while disconnected feeds the decoder after the reconnect");
 
     nestedRebind(app);
     deletionDuringNotifications(app, QStringLiteral("delete-on-rebind"));

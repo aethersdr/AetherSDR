@@ -287,6 +287,57 @@ void CanonWindow::paintEvent(QPaintEvent*)
     QPainter(this).drawPixmap(0, 0, m_ground);
 }
 
+namespace {
+
+// Clear Obsidian, as the glass VFO flag has it (VfoFlagGlass.cpp): smoked
+// glass, a quiet light rising from the foot, a catchlight along the top edge
+// and a sapphire rim. For a theme scope that defines color.canon.glass.*.
+void paintGlassGround(QPainter& p, const QWidget* scope, const QPainterPath& outline, const QRectF& r)
+{
+    const auto token = [scope](const char* name) {
+        return ThemeManager::instance().color(scope, QStringLiteral("color.canon.glass.") + QLatin1String(name));
+    };
+    const auto faded = [](QColor c, double share) {
+        c.setAlphaF(static_cast<float>(c.alphaF() * share));
+        return c;
+    };
+    QLinearGradient body(r.topLeft(), r.bottomLeft());
+    body.setColorAt(0.0, token("top"));
+    body.setColorAt(0.30, token("mid"));
+    body.setColorAt(1.0, token("bottom"));
+    p.fillRect(r, body);
+
+    const QColor light = token("light");
+    const auto bloom = [&](const QPointF& at, double rx, double ry) {
+        QRadialGradient g(QPointF(0.0, 0.0), 1.0);
+        g.setColorAt(0.0, light);
+        g.setColorAt(0.35, faded(light, 0.45));
+        g.setColorAt(0.7, faded(light, 0.10));
+        g.setColorAt(1.0, faded(light, 0.0));
+        p.save();
+        p.translate(at);
+        p.scale(rx, ry);
+        p.setPen(Qt::NoPen);
+        p.setBrush(g);
+        p.drawEllipse(QPointF(0.0, 0.0), 1.0, 1.0);
+        p.restore();
+    };
+    bloom({r.center().x(), r.bottom()}, r.width() * 0.58, std::min(150.0, r.height() * 0.45));
+
+    const QColor glint = token("glint");
+    QLinearGradient catchlight(r.topLeft(), r.topRight());
+    catchlight.setColorAt(0.0, faded(glint, 0.0));
+    catchlight.setColorAt(0.5, glint);
+    catchlight.setColorAt(1.0, faded(glint, 0.0));
+    p.setClipping(false);
+    p.setPen(QPen(token("rim"), 1.0));
+    p.setBrush(Qt::NoBrush);
+    p.drawPath(outline);
+    p.fillRect(QRectF(r.left() + 10.0, r.top() + 0.5, r.width() - 20.0, 1.0), catchlight);
+}
+
+} // namespace
+
 void paintCanonGround(QPainter& p, const QWidget* scope, const QSize& size, qreal radius)
 {
     auto& tm = ThemeManager::instance();
@@ -311,6 +362,11 @@ void paintCanonGround(QPainter& p, const QWidget* scope, const QSize& size, qrea
     const QRectF r = shape.boundingRect();
     p.setClipPath(shape);
 
+    if (!tm.value(scope, QStringLiteral("color.canon.glass.top")).isEmpty()) {
+        paintGlassGround(p, scope, outline, r);
+        p.restore();
+        return;
+    }
     p.fillRect(r, tm.color(scope, QStringLiteral("color.canon.ground")));
 
     auto bloom = [&](const QPointF& centre, qreal reach, const QString& token) {

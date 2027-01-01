@@ -2,6 +2,7 @@
 #include "core/AppSettings.h"
 #include "core/MemoryFieldValues.h"
 #include "core/backends/MemoryRequest.h"
+#include "models/ModeVocabulary.h"
 #include "models/RadioModel.h"
 
 #include <QCryptographicHash>
@@ -23,15 +24,15 @@ namespace AetherSDR {
 namespace {
 // A bridge create has no source slice. Use the normal receive passbands
 // for the stored mode and let callers override either edge independently.
-std::pair<int, int> memoryPassband(const QString& mode)
+std::pair<int, int> memoryPassband(const QString& mode, std::optional<int> rttyCarrierLowCutHz)
 {
     if (mode == "FM" || mode == "NFM" || mode == "FMN" || mode == "DFM") { return {-8000, 8000}; }
     if (mode == "WFM" || mode == "WBFM") { return {-40000, 40000}; }
     if (mode == "CW" || mode == "CWU" || mode == "CWL" || mode == "CWR") { return {-250, 250}; }
-    if (mode == "AM" || mode == "SAM" || mode == "AME") { return {-4000, 4000}; }
+    if (mode == "AM" || mode == "SAM" || mode == "AME" || mode == "DAM") { return {-4000, 4000}; }
     if (mode == "DSB") { return {-3000, 3000}; }
     if (mode == "DRM") { return {-5000, 5000}; }
-    if (mode == "RTTY") { return {-285, 115}; }
+    if (isRttyMode(mode)) { return rttyPassbandEdges(mode, 400, 170, rttyCarrierLowCutHz); }
     if (mode == "DIGU" || mode == "NT") { return {150, 3000}; }
     if (mode == "DIGL") { return {-3000, -150}; }
     if (mode == "RAD2") { return {800, 2200}; }
@@ -358,7 +359,8 @@ void MemoryAutomation::execute(const QString& action, const QJsonObject& params,
         }
     }
     if (create) {
-        const auto [low, high] = memoryPassband(MemoryFields::modeToWire(*patch.mode));
+        const auto [low, high] = memoryPassband(MemoryFields::modeToWire(*patch.mode),
+            m_model.backendCapabilities().filterControlForSlice(0).rttyCarrierLowCutHz);
         patch.rxFilterLow = patch.rxFilterLow.value_or(low);
         patch.rxFilterHigh = patch.rxFilterHigh.value_or(high);
     }

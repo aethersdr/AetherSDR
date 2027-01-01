@@ -80,7 +80,9 @@ struct MemoryPatch {
             entry.mode = MemoryFields::modeToWire(*mode);
             if (entry.nativeFilter > 0) {
                 const bool data = entry.mode == QLatin1String("DIGU")
-                    || entry.mode == QLatin1String("DIGL") || entry.mode == QLatin1String("DFM");
+                    || entry.mode == QLatin1String("DIGL")
+                    || entry.mode == QLatin1String("DFM")
+                    || entry.mode == QLatin1String("DAM");
                 entry.dataMode = data ? std::max(1, entry.dataMode) : 0;
             }
         }
