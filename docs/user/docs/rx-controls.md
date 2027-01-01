@@ -177,6 +177,9 @@ button again to request manual mode without changing
 the current threshold. AetherSDR does not save or reapply the radio's automatic
 or manual selection on reconnect.
 
+AetherRX has an AGC page too. It can find the right AGC-T for you, or level the
+audio on your computer instead: see [AGC in AetherRX](./aetherrx-agc.md).
+
 **AGC-T calibration:** right-click the AGC-T slider, or use
 **Tools → Calibrate AGC-T...**, to calibrate the threshold against the
 measured noise floor on the active slice. It does not transmit.

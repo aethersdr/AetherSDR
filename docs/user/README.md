@@ -136,6 +136,10 @@ ask the maintainer for a new one, or replace it with a still from
 about 0.5 MB to the history. `src/clientModules/movingPictures.js` puts a
 **Pause** button under every moving picture.
 
+`static/img/aetherrx/` holds pictures of AetherRX that `capture_screenshots.py`
+can't take, because they need signals that show something: the real page, fed
+with example signals. The caption says so.
+
 `tools/docs/embed_screenshots.py` puts each shot on its `page` under its
 `anchor_heading` (`intro` is the end of the introduction) as an `<img>` sized
 to its logical width, so the HiDPI PNG stays sharp, with its alt text and
