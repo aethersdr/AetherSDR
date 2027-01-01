@@ -31,7 +31,7 @@ struct DecoderAudioModel::Impl {
     DecoderAudioModel* owner;
     QPointer<RadioModel> radio;
     QPointer<SliceModel> selected;
-    QPointer<SliceModel> slice; // the bound one: selected, or null while disconnected
+    QPointer<SliceModel> slice; // the bound one: selected, or null while the radio does not hold it
     Consumer consumer;
     bool enabled = false;
     RouteStatus routeStatus = RouteStatus::Inactive;
@@ -327,8 +327,8 @@ DecoderAudioModel::DecoderAudioModel(RadioModel& radio, Consumer consumer, QObje
     // Its reported values, the DAX channel included, are all applied by then.
     connect(&radio, &RadioModel::slotOccupancyChanged, this, [this](int id) {
         SliceModel* const slice = m_impl->selected;
-        if (slice && slice->sliceId() == id && m_impl->radio && m_impl->radio->slice(id) == slice) {
-            bindSlice(slice);
+        if (slice && slice->sliceId() == id) {
+            setSlice(slice);
         }
     });
     connect(&radio, &RadioModel::backendRebuilt, this, [this] { setSlice(nullptr); });
@@ -349,9 +349,12 @@ DecoderAudioModel::~DecoderAudioModel()
 void DecoderAudioModel::setSlice(SliceModel* slice)
 {
     m_impl->selected = slice;
-    // Only remembered while disconnected: a slice bound then would count as
-    // already bound when it comes back, and its route would never be set up.
-    bindSlice(m_impl->radio && m_impl->radio->isConnected() ? slice : nullptr);
+    // Only remembered until the radio reports the slice: one bound while
+    // disconnected, or before a reconnect gives it its slot back, would count
+    // as already bound then, and its route would never be set up.
+    const bool live = slice && m_impl->radio && m_impl->radio->isConnected()
+        && m_impl->radio->slice(slice->sliceId()) == slice;
+    bindSlice(live ? slice : nullptr);
 }
 
 void DecoderAudioModel::bindSlice(SliceModel* slice)
