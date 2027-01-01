@@ -620,6 +620,20 @@ target_include_directories(control_spectrum_frame_tap_test PRIVATE src)
 target_link_libraries(control_spectrum_frame_tap_test PRIVATE Qt6::Core)
 add_test(NAME control_spectrum_frame_tap_test COMMAND control_spectrum_frame_tap_test)
 
+# Separate native processes exercise shared-memory publication. No network or radio.
+add_executable(control_local_display_test
+    tests/control_local_display_test.cpp
+    src/core/control/LocalDisplay.cpp
+    src/core/control/DisplayMapping.cpp
+)
+target_include_directories(control_local_display_test PRIVATE src)
+target_link_libraries(control_local_display_test PRIVATE Qt6::Core)
+if(WIN32)
+    target_link_libraries(control_local_display_test PRIVATE advapi32)
+endif()
+add_test(NAME control_local_display_test COMMAND control_local_display_test)
+set_tests_properties(control_local_display_test PROPERTIES SKIP_RETURN_CODE 77)
+
 # Socket-free session authorization and revocation; only the real protocol
 # service/store/session are compiled. No sockets, radio models, or settings.
 add_executable(control_authorization_test
