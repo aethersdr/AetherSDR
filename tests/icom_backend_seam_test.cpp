@@ -1509,6 +1509,100 @@ void testPassbandDecomposition()
           "a width sent with a mode is placed for the new mode");
 }
 
+// A USB/LSB switch mirrors the desktop passband and sends it as
+// Origin::ModeNormalization. The radio keeps its own FIL width and Twin PBT
+// for each mode, so that repair must never reach it as an operator edit (#8383).
+void testModeNormalizationLeavesRadioFilterMemory()
+{
+    const auto touchesFilterMemory = [](const std::vector<CivFrame>& sent) {
+        return !writes(sent, cmd::kSetting, settingSub::kFilterWidth).empty()
+            || !writes(sent, cmd::kLevel, level::kPbtInner).empty()
+            || !writes(sent, cmd::kLevel, level::kPbtOuter).empty()
+            || !writes(sent, cmd::kVfoMode, std::nullopt).empty()
+            || !writes(sent, cmd::kSetMode, std::nullopt).empty();
+    };
+
+    struct Switch {
+        CivMode from;
+        int lowHz;
+        int highHz;
+        const char* what;
+    };
+    // Centred and offset passbands, both directions.
+    const Switch switches[] = {
+        {CivMode::Usb, -2700, -300, "USB to LSB with a centred passband"},
+        {CivMode::Usb, -2400, -400, "USB to LSB with an offset passband"},
+        {CivMode::Lsb, 300, 2700, "LSB to USB with a centred passband"},
+        {CivMode::Lsb, 400, 2400, "LSB to USB with an offset passband"},
+    };
+    for (const Switch& s : switches) {
+        IcomCivBackend backend;
+        Access::prepare(backend, "IC-705");
+        Access::setMode(backend, s.from);
+        QSignalSpy slice(&backend, &IRadioBackend::sliceChanged);
+        Access::forget(backend);
+        backend.requestSliceFilter(0, {s.lowHz, s.highHz,
+                                       SliceFilterRequest::Origin::ModeNormalization});
+        check(!touchesFilterMemory(Access::issued(backend)),
+              (std::string("mode normalization sends no width, PBT or slot write: ") + s.what).c_str());
+        check(slice.isEmpty(),
+              (std::string("mode normalization publishes no passband of its own: ") + s.what).c_str());
+    }
+
+    // The display still follows the radio: a confirmed mode change reads the
+    // width and both PBTs back and publishes the new mode's edges. The IC-905
+    // confirms through 04, the IC-705 through 26.
+    for (const char* model : {"IC-705", "IC-905"}) {
+        IcomCivBackend backend;
+        Access::prepare(backend, model);
+        Access::setMode(backend, CivMode::Usb);
+        Access::forget(backend);
+        QSignalSpy slice(&backend, &IRadioBackend::sliceChanged);
+        const auto lsb = static_cast<std::uint8_t>(CivMode::Lsb);
+        Access::deliver(backend, profileFor(*modelForName(model)).supports(IcomFeature::VfoMode)
+            ? frame(cmd::kVfoMode, vfoMode::kSelected, {lsb, 0x00, 0x01})
+            : frame(cmd::kReadMode, std::nullopt, {lsb, 0x01}));
+        const auto sent = Access::issued(backend);
+        const auto reads = [&](std::uint8_t command, std::uint8_t sub) {
+            return any(sent, [&](const CivFrame& f) {
+                return f.cmd == command && f.hasSub && f.sub == sub && f.data.empty();
+            });
+        };
+        check(reads(cmd::kSetting, settingSub::kFilterWidth),
+              "a confirmed mode change reads the IF width back");
+        check(reads(cmd::kLevel, level::kPbtInner) && reads(cmd::kLevel, level::kPbtOuter),
+              "a confirmed mode change reads both Twin PBTs back");
+        check(!touchesFilterMemory(sent),
+              "a confirmed mode change writes nothing to the radio's filter memory");
+        bool lowerSideband = false;
+        for (const QList<QVariant>& args : slice) {
+            const SliceDelta d = qvariant_cast<SliceDelta>(args.at(1));
+            if (d.filterLow && d.filterHigh) {
+                lowerSideband = *d.filterLow < 0 && *d.filterHigh <= 0;
+            }
+        }
+        check(lowerSideband, "the published passband follows the confirmed sideband");
+    }
+
+    // An operator edit sent right after a mode change is still written.
+    {
+        IcomCivBackend backend;
+        Access::prepare(backend, "IC-705");
+        Access::setMode(backend, CivMode::Usb);
+        Access::forget(backend);
+        backend.setSliceMode(0, QStringLiteral("LSB"));
+        Access::forgetSent(backend);
+        backend.requestSliceFilter(0, {-2600, -600, SliceFilterRequest::Origin::Operator});
+        const auto sent = Access::issued(backend);
+        const auto inner = writes(sent, cmd::kLevel, level::kPbtInner);
+        const auto outer = writes(sent, cmd::kLevel, level::kPbtOuter);
+        check(writes(sent, cmd::kSetting, settingSub::kFilterWidth).size() == 1
+                  && inner.size() == 1 && outer.size() == 1
+                  && inner.front().data == outer.front().data,
+              "an operator edit right after a mode change still writes the width and both PBTs");
+    }
+}
+
 // Pan intents: zoom never retunes, a drag does, the dead zone does not,
 // and zoom-out steps to the next span.
 void testPanIntents()
@@ -4850,6 +4944,7 @@ int main(int argc, char** argv)
     testPcAudioRestoresUsb();
     testCompoundModeWrite();
     testPassbandDecomposition();
+    testModeNormalizationLeavesRadioFilterMemory();
     testPanIntents();
     testScrollFPanIntents();
     testScrollFFollowsTheDial();
