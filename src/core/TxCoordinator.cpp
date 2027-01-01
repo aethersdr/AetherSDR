@@ -391,9 +391,14 @@ bool TxCoordinator::Context::permitsDispatch(qint64 now) const
         return false;
     }
     const std::shared_ptr<Identity> identity = m_producer.m_state->coordinator.lock();
-    return identity && identity->session.load(std::memory_order_acquire) == m_session
-        && (m_continuous ? !identity->independentOperation.load(std::memory_order_acquire)
-                         : m_operation.permitsDispatch(now));
+    if (!identity || identity->session.load(std::memory_order_acquire) != m_session) {
+        return false;
+    }
+    if (m_scope == Scope::Operation) {
+        return m_operation.permitsDispatch(now);
+    }
+    return (m_scope == Scope::ContinuousMicrophone || m_mediaPermit)
+        && !identity->independentOperation.load(std::memory_order_acquire);
 }
 
 TxCoordinator::Dispatch TxCoordinator::Context::beginDispatch(qint64 now) const
@@ -405,7 +410,8 @@ TxCoordinator::Dispatch TxCoordinator::Context::beginDispatch(qint64 now) const
     if (!identity) {
         return {};
     }
-    std::atomic<quint64>& dispatches = m_continuous
+    const bool continuous = m_scope == Scope::ContinuousMicrophone;
+    std::atomic<quint64>& dispatches = continuous
         ? identity->continuousDispatches : identity->dispatches;
     quint64 count = dispatches.load(std::memory_order_acquire);
     do {
@@ -414,7 +420,7 @@ TxCoordinator::Dispatch TxCoordinator::Context::beginDispatch(qint64 now) const
         }
     } while (!dispatches.compare_exchange_weak(
         count, count + 1, std::memory_order_acquire, std::memory_order_relaxed));
-    Dispatch dispatch(identity, m_continuous);
+    Dispatch dispatch(identity, continuous);
     if (!permitsDispatch(now)) {
         return {};
     }
@@ -424,9 +430,8 @@ TxCoordinator::Dispatch TxCoordinator::Context::beginDispatch(qint64 now) const
 bool TxCoordinator::Context::sameContext(const Context& other) const
 {
     return m_producer.sameProducer(other.m_producer) && m_session == other.m_session
-        && m_continuous == other.m_continuous
-        && m_mediaPermit == other.m_mediaPermit
-        && (m_continuous || m_operation.sameAuthority(other.m_operation));
+        && m_scope == other.m_scope && m_mediaPermit == other.m_mediaPermit
+        && (m_scope != Scope::Operation || m_operation.sameAuthority(other.m_operation));
 }
 
 TxCoordinator::Context TxCoordinator::Context::withMediaPermit(std::function<bool()> permit) const
@@ -740,11 +745,37 @@ TxCoordinator::Context TxCoordinator::mediaContext(const Producer& producer, con
     Context context;
     context.m_producer = producer;
     context.m_session = m_identity->session.load(std::memory_order_acquire);
-    context.m_continuous = producer.m_state->continuousMicrophone;
-    if (!context.m_continuous) {
+    if (producer.m_state->continuousMicrophone) {
+        context.m_scope = Context::Scope::ContinuousMicrophone;
+    } else {
         context.m_operation = operation;
     }
     return context;
+}
+
+TxCoordinator::Context TxCoordinator::hardwareDaxContext(
+    HardwareDaxEdge, const Actor& actor, const Producer& producer, std::function<bool()> live) const
+{
+    if (!onThread() || !validActor(actor) || actor.m_state->policy.independent
+        || actor.m_state->policy.maximumOperationMs != 0 || !actor.permitsDispatch(currentTimeMs())
+        || !producer.valid() || producer.m_state->actor != actor.m_state
+        || producer.m_state->continuousMicrophone || !live || !live()
+        || recovering() || m_inStopHandler || m_active.m_state
+        || (m_unconfirmed.m_state && m_unconfirmed.m_state->actor != actor.m_state)) {
+        return {};
+    }
+    Context context;
+    context.m_producer = producer;
+    context.m_session = m_identity->session.load(std::memory_order_acquire);
+    context.m_scope = Context::Scope::HardwareDax;
+    // A local acquisition permanently fences this interval. Hardware audio
+    // uses the normal dispatch counter so an in-flight write blocks handoff.
+    const quint64 generation = m_identity->generation.load(std::memory_order_acquire);
+    return context.withMediaPermit([actor, generation, live = std::move(live)] {
+        const auto owner = actor.m_state->coordinator.lock();
+        return owner && owner->generation.load(std::memory_order_acquire) == generation
+            && actor.permitsDispatch(owner->clock()) && live();
+    });
 }
 
 TxCoordinator::Admission TxCoordinator::acquire(const Actor& actor, qint64 now)
