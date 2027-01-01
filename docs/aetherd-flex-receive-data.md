@@ -132,6 +132,17 @@ displays directly. A backend without diagnostics returns no snapshot.
 
 ## Diagnostics and compatibility
 
+FlexBackend clears the removed stream's sequence history and queued audio
+before relaying its status. A reused ID starts fresh. Other streams keep their
+pending gaps, and the cumulative loss counter survives removal. RadioModel
+retains speaker selection and DAX diagnostics.
+
+The model takes normalized Flex meter batches with their leases and Demo's
+typed meter readings. It disconnects its own DAX create, remove and retirement
+callbacks when replacing a backend. Reconnects keep those bindings and
+invalidate outstanding requests through the DAX session and command tickets.
+PCM and IQ subscribers manage their own connections.
+
 A 250 ms worker snapshot preserves cumulative transport bytes, packets, VITA
 sequence errors and traffic-category counters. Session end and a UDP bind
 retry clear endpoint and timing observations, even when the retry fails.

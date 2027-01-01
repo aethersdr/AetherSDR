@@ -3011,10 +3011,6 @@ void MainWindow::preparePanadapterUiForShutdown()
         m_panStack->setShuttingDown(true);
     }
 
-    if (auto* stream = m_radioModel.panStream()) {
-        QObject::disconnect(stream, nullptr, this, nullptr);
-    }
-
     // Canvas windows first (phase 7): persist their geometry hints, flush
     // the workspace document, evict their widgets back to the stack/panel
     // — which still own them — and delete the windows explicitly (the
