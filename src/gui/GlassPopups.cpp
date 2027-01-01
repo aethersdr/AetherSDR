@@ -18,9 +18,9 @@
 #include <QIcon>
 #include <QLayout>
 #include <QList>
-#include <QPointer>
 #include <QMargins>
 #include <QMessageBox>
+#include <QPointer>
 #include <QProgressDialog>
 #include <QPushButton>
 #include <QTimer>
@@ -32,7 +32,7 @@ namespace {
 QString popupRules(const QWidget* scope)
 {
     return GlassGround::bodyRules(scope) + QStringLiteral(
-        "QFrame { border: none; }"
+        ".QFrame { border: none; }"
         "QLabel { color: {{color.canon.inkSoft}}; }"
         "QLabel#title, QLabel#reconnectTitle, QLabel#wdspSetupTitle, QLabel#radioModel {"
         " color: {{color.canon.ink}}; font-size: 16px; font-weight: 600; }"
@@ -47,9 +47,17 @@ QString popupRules(const QWidget* scope)
         "QPushButton#disconnectButton { background: {{color.canon.keyOnDark}};"
         " color: {{color.canon.danger}}; }"
         "QLineEdit, QAbstractSpinBox, QComboBox { min-height: 24px; padding-left: 6px; }"
+        "QPlainTextEdit, QTextEdit, QAbstractItemView { border: 1px solid {{color.canon.muted}}; }"
         "QAbstractItemView::item { padding: 5px 7px; border: 1px solid transparent; }"
-        "QAbstractItemView::item:selected { background: {{color.canon.keyOnDark}}; border-color: {{color.canon.cyan}};"
-        " color: {{color.canon.ink}}; }"
+        // A translucent tab fill can blend with the desktop's highlight.
+        "QAbstractItemView::item:selected { background: {{color.canon.keyOnDark}};"
+        " color: {{color.canon.ink}}; border-color: {{color.canon.cyan}}; }"
+        // Qt's menu delegate for a combo can draw the fill without the edge.
+        "QComboBox, QComboBox QAbstractItemView { selection-background-color: {{color.canon.cyan}};"
+        " selection-color: {{color.canon.onAccent}}; }"
+        "QComboBox QAbstractItemView::item:selected, QComboBox QListView::item:selected {"
+        " background: {{color.canon.cyan}}; color: {{color.canon.onAccent}};"
+        " border: 1px solid {{color.canon.cyan}}; }"
         "QPushButton#disconnectButton:disabled, QPushButton:disabled { background: transparent;"
         " color: {{color.control.unavailable}}; border-color: {{color.canon.line}}; }"
         "QProgressBar { background: {{color.canon.nested}}; border: 1px solid {{color.canon.line}};"
@@ -145,10 +153,10 @@ private:
         if (glass && !m_glass) {
             m_ownSheet = m_dialog->styleSheet();
         }
-        if (glass) {
-            m_dialog->setStyleSheet(tm.resolveFor(m_dialog, popupRules(m_dialog)));
-        } else if (m_glass && tm.tokensForWidget(m_dialog).isEmpty()) {
-            m_dialog->setStyleSheet(m_ownSheet);
+        // On leaving glass, ThemeManager has already restored tracked sheets.
+        const bool restoreOwnSheet = !glass && m_glass && tm.tokensForWidget(m_dialog).isEmpty();
+        if (glass || restoreOwnSheet) {
+            m_dialog->setStyleSheet(glass ? tm.resolveFor(m_dialog, popupRules(m_dialog)) : m_ownSheet);
         }
         m_glass = glass;
         syncButtonIcons(glass);
