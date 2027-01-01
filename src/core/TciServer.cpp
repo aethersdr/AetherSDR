@@ -3288,8 +3288,7 @@ void TciServer::handleTrxRequest(TciClient* client, const TciProtocol::TrxReques
             }
             // As below for a radio keyed by something else: the reply states
             // whether this receiver is on the air, not whether the key was taken.
-            const bool onAir = m_model->isRadioTransmitting()
-                && m_trxMap.trxForSlice(m_model, m_model->txSlice()) == effectiveTrx(client, request.trx);
+            const bool onAir = onAirTrx() == request.trx;
             retireTrxRequest(client, txRequest);
             if (receiver && requester) {
                 replyText(requester, QStringLiteral("trx:%1,%2;")
@@ -3351,7 +3350,8 @@ void TciServer::handleTrxRequest(TciClient* client, const TciProtocol::TrxReques
             holdKeyUpForRelease(client, request, txRequest, wantsAudio, daxPermit);
             return;
         }
-        const bool transmitting = m_tciPttClient == client;
+        // The timeout republished keyed for one receiver until CI-V confirms RX.
+        const bool transmitting = m_tciPttClient == client && m_announcedTrx == request.trx;
         retireTrxRequest(client, txRequest);
         if (receiver && requester) {
             receiver->replyText(requester, QStringLiteral("trx:%1,%2;")
@@ -3471,7 +3471,9 @@ void TciServer::handleTrxRequest(TciClient* client, const TciProtocol::TrxReques
     }
     if (m_model->isRadioTransmitting()) {
         if (m_tciPttClient == client) {
-            replyText(client, QStringLiteral("trx:%1,true;").arg(request.trx));
+            replyText(client, QStringLiteral("trx:%1,%2;")
+                                  .arg(request.trx)
+                                  .arg(onAirTrx() == request.trx ? "true" : "false"));
         } else {
             // Keyed by something other than this client's TCI PTT: operator
             // MOX, VOX, tune, hardware PTT or another station. TCI does not

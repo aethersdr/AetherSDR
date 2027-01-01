@@ -515,16 +515,23 @@ public:
 
         // Asked during the operator's own over: refused at once with the state of
         // the receiver, not kept until the over ends, and no DAX stream is made.
-        {
+        // audio_start can route a trx:0 key to receiver 1, but only the number
+        // announced on air will get a matching false at the end of the over.
+        for (const int txTrx : {0, 1}) {
             registry.activateMode(DigitalVoiceModeId::RadeV2);
             RadioModel model;
+            QStringList replies;
+            TciClient client;
             TciServer server(&model);
             QString error;
             if (!model.automationApplySliceFixture(0, QStringLiteral("A"), &error)) { return false; }
+            if (txTrx == 1 && !model.automationApplySliceFixture(1, QStringLiteral("B"), &error)) {
+                return false;
+            }
             SliceDelta slice;
             slice.mode = QStringLiteral("RAD2");
             slice.txSlice = true;
-            model.slice(0)->applyChanges(slice);
+            model.slice(txTrx)->applyChanges(slice);
             InterlockStatusDelta keyed;
             keyed.state = QStringLiteral("TRANSMITTING");
             model.applyInterlockStatus(keyed);
@@ -532,8 +539,11 @@ public:
                 std::printf("      fixture: the radio is not on the air\n");
                 return false;
             }
-            TciClient client;
-            QStringList replies;
+            TciServer::ClientState registration;
+            registration.socket = &client;
+            registration.audioReceiver = txTrx;
+            registration.txProducer = model.registerTxProducer(&client);
+            server.m_clients.append(registration);
             client.textSink = [&replies](const QString& message) -> qint64 {
                 replies.append(message.trimmed());
                 return message.size();
@@ -541,10 +551,11 @@ public:
             int notices = 0;
             QObject::connect(&server, &TciServer::clientAudioRefusedForMode, [&notices] { ++notices; });
             server.handleTrxRequest(&client, TciProtocol::TrxRequest{0, true, QStringLiteral("tci")});
-            if (replies != QStringList{QStringLiteral("trx:0,true;")} || notices != 1
+            const QString expected = txTrx == 0 ? QStringLiteral("trx:0,true;") : QStringLiteral("trx:0,false;");
+            if (replies != QStringList{expected} || notices != 1
                 || server.m_pendingTrxRequest || server.m_tciPttClient) {
-                std::printf("      during the operator's over: replies [%s], notices %d, kept %d\n",
-                            qPrintable(replies.join(QLatin1Char(' '))), notices,
+                std::printf("      operator on trx %d: replies [%s], notices %d, kept %d\n",
+                            txTrx, qPrintable(replies.join(QLatin1Char(' '))), notices,
                             int(server.m_pendingTrxRequest.has_value()));
                 ok = false;
             }
@@ -2892,6 +2903,15 @@ public:
                         qPrintable(trxLines().join(QLatin1Char(' '))));
             return false;
         }
+        // While waiting for confirmation, a press on another receiver cannot
+        // inherit the keyed state that was republished for receiver 0.
+        f.send(true);
+        f.server.handleTrxRequest(&f.client, TciProtocol::TrxRequest{1, true, QString()});
+        if (f.replies != QStringList{QStringLiteral("trx:0,true;"), QStringLiteral("trx:1,false;")}) {
+            std::printf("      other receiver after settle timeout: [%s]\n",
+                        qPrintable(f.replies.join(QLatin1Char(' '))));
+            return false;
+        }
         f.model.m_txSessionClosing = true;
         f.model.m_radioTransmitting = false;
         f.server.onRadioTransmittingChanged(false);
@@ -3095,7 +3115,9 @@ public:
     {
         ReleaseFixture f;
         f.send(true);
-        return f.replies == QStringList{QStringLiteral("trx:0,true;")}
+        f.server.handleTrxRequest(&f.client, TciProtocol::TrxRequest{1, true, QString()});
+        return f.replies == QStringList{QStringLiteral("trx:0,true;"), QStringLiteral("trx:1,false;")}
+            && f.server.m_tciPttClient == &f.client
             && !f.server.m_pendingTrxRequest;
     }
 
