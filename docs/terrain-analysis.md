@@ -1,0 +1,160 @@
+# Terrain analysis engine
+
+`src/core/terrain/` computes the elevation pattern of horizontally polarized HF
+antennas over a terrain profile (RFC #8389). The ray models are a C++ port of
+[OpenHFTA](https://github.com/RioDXGroup/openhfta). The full wave and the
+antenna patterns come from
+[LU5DX Terrain Analyzer](https://github.com/LU5DX/lu5dx-terrain-analyzer).
+
+## Models
+
+| `TerrainModel` | Method |
+|---|---|
+| `FullWave` (default) | Marches the whole field over the ground (split-step parabolic equation), with soil losses and the earth's curvature |
+| `LossyGround` | Rays, with full Fresnel reflection at every bounce and edges of finite conductivity (Luebbers, *IEEE Trans. Antennas Propag.* 32(1), 1984) |
+| `Reference` | Rays as OpenHFTA traces them, with perfectly conducting edges (Kouyoumjian and Pathak, 1974) |
+
+`Reference` exists to check the port and should not be offered to operators.
+
+`LossyGround` and `Reference` average each angle with its neighbours, over 1.25
+degrees. `FullWave` does not.
+
+## Why the full wave is the default
+
+Both models were compared with a third method, the method of moments, using the
+solver in LU5DX's repository. The rule was fixed first: the model with the lower
+95th-percentile error becomes the default. The 51 cases are nine test profiles
+and eight real sites cut to 30 m steps, at 7.1 to 21.2 MHz and 10 to 20 m high,
+over perfectly conducting ground. Angles are 2 to 34.5 degrees, within 10 dB of
+the peak, with both sides averaged alike.
+
+| Error | `FullWave` | `LossyGround` |
+|---|---|---|
+| Median | 0.2 dB | 0.4 dB |
+| 95th percentile | 1.2 dB | 3.7 dB |
+| Worst | 4.2 dB | 9.6 dB |
+
+On ground with one or two gentle bends the two are about equal, and the rays are
+sometimes better.
+
+## Validation
+
+"Near the peak" means within 10 dB of the strongest angle. Angles are 0.75 to
+35 degrees unless stated.
+
+| Check | Result |
+|---|---|
+| `FullWave` against LU5DX's JavaScript: 16 cases | Equal to 8 digits |
+| `FullWave`, level ground, against NEC-2 (Sommerfeld ground), dipole at 35 to 100 ft | Within 0.7 dB near the peak |
+| The same, 3-element Yagi, pattern shape only | Within 0.1 dB near the peak |
+| `FullWave`, one conducting wedge, 5 shapes, against the exact series | Median 0.03 to 1.1 dB, worst 7.9 dB near the peak |
+| `LossyGround`, the same wedges | Median 0.1 to 0.3 dB, worst 1.5 dB near the peak |
+| `LossyGround`, level ground, against the exact image solution | Within 0.002 dB |
+| `FullWave`, rolling ground with five bends, against the method of moments, 3 to 33 degrees | Within 0.9 dB; `LossyGround` misses by up to 5.1 dB |
+| `Reference` against OpenHFTA built in double precision: 720 cases, 99,360 angles | 99.9% within 0.21 dB |
+
+The full wave's worst wedge falls 8.5 degrees beyond its edge, and the miss is at
+2.25 degrees.
+
+OpenHFTA's normal single-precision build differs from its double-precision build
+by more than 2.7 dB at 5% of angles. Compare against the double-precision
+build.
+
+Lossy edges have no independent check yet, and the published HFTA examples below
+do not all pass. The feature stays experimental.
+
+## Limits
+
+- One direction at a time, along a two-dimensional slice. No trees, buildings or
+  ground to the sides.
+- Stacked antennas do not affect each other, which overstates the gain of close
+  spacings.
+- Only the forward direction is traced, which matters for a dipole.
+- An antenna's own gain is fixed, and does not follow how a low antenna changes
+  near the ground.
+- The first two angles, 0.25 and 0.5 degrees, are not modelled, and `FullWave` is
+  unreliable up to about 1 degree.
+- `FullWave` is weaker where the ground falls steeply, by about 8 degrees or more.
+- The ray models drop points that differ in height from the last kept point by
+  less than an eighth of a wavelength. This can move the start of a slope, or
+  turn a cliff after level ground into a gentler slope.
+- Profiles reach 50,000 ft at most, with at most 20,000 ft between the lowest and
+  highest point. The longest takes 12 seconds at 54 MHz on a
+  desktop computer; 14,400 ft at 14 MHz takes 0.1 seconds. The ray models
+  take up to about 8 seconds, on a bowl-shaped profile of 1,000 points.
+
+## Terrain from public elevation data
+
+`TerrainElevationSource` makes a profile for a position and a direction: 147
+points, 30 m apart, out to 4,380 m. It reads
+[AWS Terrain Tiles](https://registry.opendata.aws/terrain-tiles/), which cover
+the world and need no account.
+
+**It is off until the operator turns it on**, because a download tells the map
+server roughly where the station is. The source itself enforces this, so no
+caller can forget to check.
+
+- **What the server learns:** the operator's internet address, and that someone
+  there is interested in one map square, 2.4 to 4.9 km across. Every profile from
+  that square asks for the same whole block of 9 to 25 squares, so the requests
+  show neither the exact position nor the direction.
+- **What is kept:** the newest 400 tiles, about 40 MB, in the application's cache
+  folder. Their names show which squares were used. `clearCache()` deletes them.
+  Positions are not stored or logged.
+- **Turning it off** stops every download under way, whoever started it. Tiles already kept still work.
+- **Server errors:** nothing is retried by itself. If the server refuses or
+  has an error, no source sends a request for a minute.
+
+`TerrainElevationSource::attribution()` must be shown wherever a profile is.
+
+Checked against the USGS point service at ten points on two profiles: within
+1.6 m. Known limits:
+
+- Heights are of the ground, or of the treetops and roofs, depending on the
+  region's source.
+- Where the station is at or above sea level, anything lower counts as water at
+  sea level. Dry land below sea level is then up to a few metres too high.
+- Positions beyond 84 degrees north or south are refused.
+
+## Comparison with published HFTA examples
+
+These rules were fixed before any published result was read. The Git history
+cannot show this, because the rules and the results were committed together.
+
+- **Settings:** the example's own terrain, frequency, heights and antenna, with
+  the model under test. Soil is as stated, or average (13, 0.005 S/m) if not stated.
+- **Angles:** every whole degree from 1 to 20, or those the example gives.
+- **Null rule:** an angle is left out if the published curve is more than 10 dB
+  below its own peak there.
+- **Pass:** every remaining angle is within 3 dB, with no level or angle shift
+  applied. Values read off a plot carry their reading error, stated per example.
+- **Examples:** the level-ground curves in the HFTA manual (Fig 4), and the
+  K5ZD, K1EA, NT1Y and JA3USA terrains in N6BV's 2014 Sea-Pac talk, chosen
+  before any was run.
+
+### Result: not passed
+
+Terrain and gain were both read off the published plots, so the terrain carries
+an error of one to two feet at each point. "Spread" is the range of results over
+40 runs with random errors of that size.
+
+| Example (14.2 MHz) | `FullWave` median, worst | Over 3 dB | `LossyGround` median, worst | Over 3 dB |
+|---|---|---|---|---|
+| Level, 70 ft | 0.3, 0.9 dB | None | 0.3, 0.9 dB | None |
+| Level, 100 ft | 0.4, 1.7 dB | None | 0.4, 1.7 dB | None |
+| NT1Y | 0.6, 4.2 dB | 1 and 20 degrees | 0.2, 1.9 dB | None |
+| K1EA, tower moved back | 0.7, 2.0 dB | None | 0.8, 1.8 dB | None |
+| K1EA | 0.4, 3.5 dB | 1 degree | 0.7, 4.1 dB | 8 degrees |
+| K5ZD | 2.2, 3.1 dB | 11 degrees | 2.0, 4.6 dB | 4, 11, 12 and 13 degrees |
+| JA3USA | 1.0, 15.4 dB | 1, 2 and 3 degrees | 0.8, 9.1 dB | 1, 2 and 3 degrees |
+
+`FullWave` passes three of the seven and `LossyGround` four. HFTA is itself a ray
+method, so agreeing with it is not the same as being right.
+
+- **K1EA and K5ZD with `LossyGround`:** the published values lie inside the
+  spread, except K5ZD at 4 degrees, 0.8 dB outside it. These plots cannot settle the question.
+- **JA3USA:** the published values lie outside the spread, so this is
+  unexplained. OpenHFTA's own build gives the same low result on this terrain.
+
+Settling it needs the original `.PRO` files, or results from HFTA on a profile
+whose numbers are known.
