@@ -37,11 +37,11 @@
     "color.obsidian.onAccent": "#04101f",
     "color.obsidian.sparkHot": "#f4faff",
     "color.obsidian.grid": "#0c9db6d2",
-    "color.obsidian.glass.top": "#1a2c49",
-    "color.obsidian.glass.mid": "#0c1930",
+    "color.obsidian.glass.top": "#0e1a2e",
+    "color.obsidian.glass.mid": "#081223",
     "color.obsidian.glass.bottom": "#040914",
     "color.obsidian.glass.light": "#382b88ff",
-    "color.obsidian.glass.glint": "#a0f4faff",
+    "color.obsidian.glass.glint": "#60f4faff",
     "color.obsidian.glass.rim": "#702b88ff",
     "color.obsidian.wave": "#2b88ff",
     "color.obsidian.waveRms": "#8ee4ff",
@@ -346,11 +346,11 @@
               "stops": [
                 {
                   "at": 0.0,
-                  "color": "#fa1a2c49"
+                  "color": "#fa0e1a2e"
                 },
                 {
                   "at": 0.3,
-                  "color": "#fa0c1930"
+                  "color": "#fa081223"
                 },
                 {
                   "at": 1.0,
