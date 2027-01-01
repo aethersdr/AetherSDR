@@ -502,7 +502,8 @@ void DiversityModel::spotChanged()
 
 void DiversityModel::beginSpot()
 {
-    if (!m_on || !m_secondHeld || !m_slice) { return; }
+    // Without the linked slice the next tick lets go.
+    if (!m_on || !m_secondHeld || !m_slice || !m_second) { return; }
     m_stale = false;
     m_feedFromMs = m_clock.elapsed() + kMovingMs;
     // After a test setting the worker still knows what to go back to.

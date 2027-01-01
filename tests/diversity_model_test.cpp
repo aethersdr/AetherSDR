@@ -357,6 +357,26 @@ private slots:
         QVERIFY(again.until(Activity::Measuring, 5));  // and measures all the same
     }
 
+    void theLinkedSliceMayGoFirst_data()
+    {
+        QTest::addColumn<QString>("then");
+        for (const char* then : {"rfgain=16", "rxant=XVTA", "center=7.25"}) { QTest::newRow(then) << QString::fromLatin1(then); }
+    }
+    void theLinkedSliceMayGoFirst()
+    {
+        // A band change takes both slices, and the panadapter moves in between.
+        QFETCH(QString, then);
+        Radio r;
+        r.lend();
+        r.status(QStringLiteral("slice 3"), {{"in_use", "0"}});
+        QVERIFY(!r.radio.slice(3));
+        QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
+        r.status(QStringLiteral("display pan %1").arg(kPan), {{then.section('=', 0, 0), then.section('=', 1)}});
+        r.parent()->setFilterWidth(300, 2400);
+        QTRY_VERIFY(!r.model.isOn());
+        QVERIFY(!r.model.lastNote().isEmpty());
+    }
+
     void unmutingTheMainSliceEndsIt()
     {
         Radio r;
