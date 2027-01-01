@@ -45,6 +45,7 @@
 #include <QApplication>
 #include <QButtonGroup>
 #include <QComboBox>
+#include <QDialog>
 #include <QDoubleSpinBox>
 #include <QFontDatabase>
 #include <QJsonDocument>
@@ -998,6 +999,20 @@ void TxShowcaseUiTest::finalOutputsControlsReachTheLimiter()
         QPushButton* b = o.button(QLatin1String(text));
         QVERIFY(b && b->isCheckable() && b->contextMenuPolicy() == Qt::CustomContextMenu);
         b->setChecked(true);
+        // Right-clicking again raises the same editor; closing it allows a new one.
+        const auto editors = [&] { return o.page.findChildren<QDialog*>().size(); };
+        const auto before = editors();
+        emit b->customContextMenuRequested({});
+        emit b->customContextMenuRequested({});
+        QCOMPARE(editors(), before + 1);
+        for (QDialog* editor : o.page.findChildren<QDialog*>()) {
+            editor->close();
+        }
+        QTRY_COMPARE(editors(), 0);
+        emit b->customContextMenuRequested({});
+        QCOMPARE(editors(), 1);
+        o.page.findChild<QDialog*>()->close();
+        QTRY_COMPARE(editors(), 0);
     }
     QVERIFY(o.audio.clientTxTestTone()->isEnabled());
     QVERIFY(o.audio.clientQuindarTone()->isEnabled());

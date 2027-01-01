@@ -847,7 +847,13 @@ void StripFinalOutputPanel::showToneEditor()
     // Lightweight modal dialog — two sliders, live-updating.  Closed
     // by hitting Escape or clicking outside.  Tone state stays where
     // the user left it; the dialog is purely a setter UI.
+    if (m_toneEditor) {
+        m_toneEditor->showAndActivate();
+        return;
+    }
     CanonWindow* dlg = openEditorWindow(this, tr("Test Tone"));
+    m_toneEditor = dlg;
+    dlg->setObjectName(QStringLiteral("testToneEditor"));
     auto* form = new QFormLayout;
     form->setContentsMargins(0, 0, 0, 0);
     form->setSpacing(10);
@@ -926,7 +932,12 @@ void StripFinalOutputPanel::showQuindarEditor()
     auto* q = m_audio->clientQuindarTone();
     if (!q) return;
 
+    if (m_quindarEditor) {
+        m_quindarEditor->showAndActivate();
+        return;
+    }
     CanonWindow* dlg = openEditorWindow(this, tr("Quindar Tones"));
+    m_quindarEditor = dlg;
     dlg->setObjectName(QStringLiteral("quindarToneEditor"));
     auto* outer = static_cast<QVBoxLayout*>(dlg->bodyWidget()->layout());
 
