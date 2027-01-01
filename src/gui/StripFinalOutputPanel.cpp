@@ -846,6 +846,7 @@ void StripFinalOutputPanel::showToneEditor()
 
     // The modeless editor updates the tone live. Closing it keeps the settings.
     if (m_toneEditor) {
+        m_reloadToneEditor();   // automation can have changed the tone
         m_toneEditor->showAndActivate();
         return;
     }
@@ -870,7 +871,6 @@ void StripFinalOutputPanel::showToneEditor()
         const float n = static_cast<float>(v) / 1000.0f;
         return 50.0f * std::pow(100.0f, n);
     };
-    freqSlider->setValue(freqToSlider(tone->frequencyHz()));
 
     auto* freqLbl = new QLabel(dlg);
     freqLbl->setMinimumWidth(72);
@@ -880,7 +880,6 @@ void StripFinalOutputPanel::showToneEditor()
             ? QString::number(hz / 1000.0f, 'f', 2) + " kHz"
             : QString::number(hz, 'f', 0) + " Hz";
     };
-    freqLbl->setText(fmtFreq(tone->frequencyHz()));
     connect(freqSlider, &QSlider::valueChanged, dlg,
             [this, freqLbl, sliderToFreq, fmtFreq](int v) {
         const float hz = sliderToFreq(v);
@@ -896,11 +895,9 @@ void StripFinalOutputPanel::showToneEditor()
     auto* lvlSlider = new QSlider(Qt::Horizontal, dlg);
     stagelight::styleSlider(lvlSlider);
     lvlSlider->setRange(-60, 0);
-    lvlSlider->setValue(static_cast<int>(std::round(tone->levelDb())));
     auto* lvlLbl = new QLabel(dlg);
     lvlLbl->setMinimumWidth(72);
     lvlLbl->setAlignment(Qt::AlignRight | Qt::AlignVCenter);
-    lvlLbl->setText(QString::number(tone->levelDb(), 'f', 0) + " dBFS");
     connect(lvlSlider, &QSlider::valueChanged, dlg,
             [this, lvlLbl](int v) {
         applyTestToneLevel(static_cast<float>(v));
@@ -910,6 +907,19 @@ void StripFinalOutputPanel::showToneEditor()
     lvlRow->addWidget(lvlSlider, 1);
     lvlRow->addWidget(lvlLbl);
     form->addRow(tr("Level"), lvlRow);
+
+    // Shows the tone as it is, without writing the sliders' rounding back.
+    m_reloadToneEditor = [this, freqSlider, freqLbl, lvlSlider, lvlLbl, freqToSlider, fmtFreq] {
+        const auto* current = m_audio ? m_audio->clientTxTestTone() : nullptr;
+        if (!current) return;
+        const QSignalBlocker freqBlock(freqSlider);
+        const QSignalBlocker levelBlock(lvlSlider);
+        freqSlider->setValue(freqToSlider(current->frequencyHz()));
+        freqLbl->setText(fmtFreq(current->frequencyHz()));
+        lvlSlider->setValue(static_cast<int>(std::round(current->levelDb())));
+        lvlLbl->setText(QString::number(current->levelDb(), 'f', 0) + " dBFS");
+    };
+    m_reloadToneEditor();
 
     dlg->resize(380, dlg->sizeHint().height());
     dlg->show();
