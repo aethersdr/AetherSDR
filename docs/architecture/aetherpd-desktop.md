@@ -34,7 +34,7 @@ cmake --build "$B/base" --target $(cat "$T/candidate-tests.txt")
 QT_QPA_PLATFORM=offscreen ctest --test-dir "$B/base" -j4 --tests-from-file "$PWD/$T/candidate-tests.txt"
 (cd "$C" && python3 "$E/replay-candidate.py")
 python3 "$T/native.py"
-python3 "$T/archive.py" 654937ffc
+python3 "$T/archive.py" b9f6c65e6
 cmake -B "$B/main" -G Ninja -DCMAKE_BUILD_TYPE=Release
 cmake --build "$B/main" --target desktop_pd_test pd_bench_exposure_test
 python3 -B "$T/replay.py" "$B/main" "$E/replay-window.c"
@@ -61,7 +61,7 @@ The campaign records firmware 4.3.16.42034, USB waveform (PD), FDX off, 7.15 MHz
 Use the original source_binding, source_stream, timestamps, limitations and adjacent
 event logs in the paths printed by archive.py. No calibrated headroom or watts.
 Four non-overlapping 16,384-pair Blackman-Harris 7 frames, 710/1900 Hz.
-6b5fba6cc and 654937ffc agree within 0.000001 dB/Hz per reported field.
+6b5fba6cc and b9f6c65e6 agree within 0.000001 dB/Hz per reported field.
 Columns give lower / upper dBc per tone.
 
 | Setting and case | IMD3 | IMD5 | IMD7 |
@@ -97,7 +97,7 @@ The expected 24 kHz delay including both filters is 663.5 samples (±2).
 The receiver guard checks DAX time continuity within half a sample. Four
 16,384-sample windows measure PA output independently at 24 kHz.
 Tests check tone frequency, >50 dB image rejection, level change <0.25 dB,
-both IMD3 gains >15 dB and each higher product within 1 dB of bypass or better.
+both IMD3 gains ≥15 dB and each higher product within 1 dB of bypass or better.
 These are regression tolerances, not acceptance for operation.
 
 | Simulated case | IMD3 | IMD5 | IMD7 |
@@ -254,3 +254,75 @@ The old synthetic mic numbers above are retained for comparison.
 - Existing AetherSDR TxVoiceProcessor, TX Linearity and FlexWaveformStream
   constants use the project license. No SDK source is imported. The optional
   public-domain Harvard speech fixture is the existing resources/demo_voice.wav.
+
+## PC proof reproduction and limits
+
+Use Python 3.10+ and the Linux build above. The default test uses no sockets.
+Only the explicit loopback mode opens two ephemeral IPv4 localhost ports.
+The fixture checks every received byte and the sending endpoint. Live radio
+addresses, device audio, discovery, PTT and registration are unavailable.
+
+```sh
+cat "$T/main-tests.txt" > "$B/selection"
+printf '%s\n' desktop_pd_test pd_bench_exposure_test >> "$B/selection"
+cmake --build "$B/main" --target AetherSDR aetherd $(cat "$B/selection")
+QT_QPA_PLATFORM=offscreen ctest --test-dir "$B/main" --tests-from-file "$B/selection" -j4 -V
+python3 -B "$T/passband.py"
+"$B/main/aetherpd_bench" short
+"$B/main/aetherpd_bench" stress
+"$B/main/aetherpd_bench" resources/demo_voice.wav
+"$B/main/aetherpd_bench" loopback
+# Diagnostic with known intermittent higher-order failures. Preserve its exit status.
+"$B/main/aetherpd_bench" late
+```
+
+The original bench printed gains without enforcing every product. The PC bench
+now rejects floor-limited products and fails on either side of any order outside
+the tolerances above. In a 9.664 s simulation, switching to tones at packet 725
+gave 32.06/29.89 dB USB IMD3 improvement but degraded IMD7 by 9.66/9.85 dB.
+Another run lost 10.61/10.85 dB on LSB. The late diagnostic can vary with worker
+timing. Moving the transition to packet 650 gave 400 ms more tone settling
+at the same duration. Three consecutive short runs passed. A further run
+gave USB 28.99/21.63 dB and LSB 27.10/20.51 dB IMD3 improvement, 13 fits
+each. This is a synthetic regression fixture. It leaves no demonstrated
+RF shutdown margin and establishes no safe calibration schedule.
+
+On the PC speech replay, uncontaminated adjacent power changed from −47.55
+to −47.28 dB on USB upper and −47.70 to −47.26 dB on LSB lower. The opposite
+sides were contaminated. Average power dropped about 0.27 dB. The exit code
+covers tone quality only. Resolve speech regrowth and check intelligibility
+separately. With the stress fixture USB IMD3 gains were 24.78/19.40 dB and
+LSB 25.13/19.49 dB. Both upper products missed the 20 dB target.
+
+One loopback run delivered 59,392 datagrams with no measured dispatch misses.
+The largest individual transfer took 2.051 ms. Dispatch covers the clock
+check through complex return, including outgoing UDP in loopback mode.
+Cycle timing also includes clock delivery, simulated PA and feedback.
+Both omit PC audio preparation, artificial worker yields and a real scheduler
+pacing packets. The synthetic clock tests slot rejection independently.
+Measure network loss, packet ages, tail latency and reacquisition per key
+on the actual LAN before drawing a transport conclusion.
+
+A stale sampler packet retires feedback for the session. In simulated ordinary
+use the last bounded complex gain fades to unity over 120 samples. Path changes,
+incoherence, silence during active drive and normalized sampler overload also
+disable adaptation. Strict bench mode aborts. A conflicting APD, native PD
+or RAD2 observation stops the fixture. The overload scale is synthetic.
+Audio continuity at a real microphone and hardware trip levels remain open.
+
+The two PC curve probes differed from candidate by 0.0050% and 0.0030%
+relative RMS. For the upper edge, passband.py estimates cross-power divided by
+drive power on 47 non-overlapping Hann windows of 512 pairs, relative to 1 kHz.
+It masks drive below −25 dBr or magnitude-squared coherence below 0.95.
+At −480, +3090, +4280 and +5470 Hz both historical windows were within
+0.51 dB of reference. At +7500 Hz the responses were +0.32 and +0.37 dB.
+At +7750 Hz both were unresolved. This includes the entire archived aligned
+loop. It cannot locate the TX filter edge or establish desktop cancellation
+bandwidth. Compare drive and feedback at matched output through the actual
+RAW return with independent analysis before advancing RFC 8438.
+
+The exposure journal retains the first stop observation, operator abort flag
+and request time separately from confirmed cessation and the last trusted
+power sample. It writes this record only after confirmed cessation. Simulated
+death before that leaves a pending record requiring recovery. These tests
+cannot prove an independent watchdog, radio timeout or RF cessation.

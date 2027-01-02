@@ -125,6 +125,10 @@ BenchExposure::State BenchExposure::poll(qint64 now, const Observation& proof, b
     }
     if (abort || !valid(now, proof) || !remainingMs(now) || proof.stampMs < m_last.stampMs
         || now - m_clock > m_limits.maxAgeMs) {
+        // Keep the triggering observation separate from trusted power readings.
+        // Defer disk I/O until cessation. A crash leaves the pending record.
+        m_stop = proof;
+        m_operatorAbort = abort;
         m_clock = std::max(m_clock, now);
         m_state = State::StopRequested;
         return m_state;
@@ -142,11 +146,17 @@ bool BenchExposure::ceased(qint64 now, bool confirmed)
         return false;
     }
     const qint64 duration = now - m_start;
+    const QJsonObject stop{{"atMs", m_clock}, {"stampMs", m_stop.stampMs},
+        {"operatorAbort", m_operatorAbort}, {"port", m_stop.port}, {"exclusive", m_stop.exclusive},
+        {"bypass", m_stop.bypass}, {"feedbackSafe", m_stop.feedbackSafe},
+        {"thermalSafe", m_stop.thermalSafe}, {"control", m_stop.control}, {"watchdog", m_stop.watchdog},
+        {"upperBoundW", m_stop.upperBoundW}, {"forwardW", m_stop.forwardW},
+        {"reflectedW", m_stop.reflectedW}, {"swr", m_stop.swr}};
     m_end = m_clock = now;
     m_used += std::min<qint64>(duration, 60001);
     const bool within = duration <= m_limits.durationMs && m_used <= 60000;
     m_events.append(QJsonObject{{"event", within ? "ceased" : "overrun"}, {"atMs", now},
-        {"durationMs", duration}, {"usedMs", m_used}, {"peakW", m_peak},
+        {"stop", stop}, {"durationMs", duration}, {"usedMs", m_used}, {"peakW", m_peak},
         {"lastForwardW", m_last.forwardW}, {"lastReflectedW", m_last.reflectedW},
         {"lastSwr", m_last.swr}, {"observedJ", m_energy}});
     m_unresolved = !within;

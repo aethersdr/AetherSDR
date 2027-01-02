@@ -20,6 +20,7 @@
 #include <iostream>
 #include <numbers>
 #include <source_location>
+#include <span>
 #include <thread>
 #include <vector>
 
@@ -40,6 +41,31 @@ void check(bool ok, std::source_location where = std::source_location::current()
         std::exit(1);
     }
 }
+
+// Offline timings use a fixed sample count. Sort only after processing ends.
+class Timings {
+public:
+    explicit Timings(int count) : m_ns(count) {}
+
+    void record(int index, std::chrono::steady_clock::time_point start)
+    {
+        const auto elapsed = std::chrono::steady_clock::now() - start;
+        m_ns[index] = std::chrono::duration_cast<std::chrono::nanoseconds>(elapsed).count();
+    }
+
+    void report(std::string_view label)
+    {
+        std::ranges::sort(m_ns);
+        const size_t count = m_ns.size();
+        const auto late = std::ranges::lower_bound(m_ns, 5333333);
+        std::cout << label << " ns p50 " << m_ns[count / 2] << " p95 " << m_ns[count * 95 / 100]
+                  << " p99 " << m_ns[count * 99 / 100] << " max " << m_ns.back()
+                  << " missed " << (m_ns.end() - late) << '\n';
+    }
+
+private:
+    std::vector<qint64> m_ns;
+};
 
 // Optional socket fixture. Both peers are local ephemeral endpoints. No
 // address, port or radio discovery option is accepted.
@@ -299,8 +325,6 @@ LinearityResult simulate(bool lower, bool learn, int toneStart, const QByteArray
     DesktopPd::SampleBlock drive;
     std::array<DesktopPd::SampleBlock, 10> tail{};
     std::array<DesktopPd::Audio, 4> audioTail{};
-    std::chrono::nanoseconds maximum{};
-    int missed = 0;
     const bool brief = toneStart < 950;
     const int kStart = brief ? 1300 : 3200;
     const int voiceStart = kStart + kFrames * kSize / 128;
@@ -344,7 +368,9 @@ LinearityResult simulate(bool lower, bool learn, int toneStart, const QByteArray
         }
     }
     check(pcm.size() >= size_t(end * 128));
+    Timings dispatch(end), cycle(end);
     for (int index = 0; index < end; ++index) {
+        const auto cycleStart = std::chrono::steady_clock::now();
         Packet clock = packet(index, false);
         if (link) {
             link->transfer(clock, false);
@@ -362,10 +388,7 @@ LinearityResult simulate(bool lower, bool learn, int toneStart, const QByteArray
         if (link) {
             link->transfer(returned, true);
         }
-        const auto elapsed = std::chrono::duration_cast<std::chrono::nanoseconds>(
-            std::chrono::steady_clock::now() - start);
-        maximum = std::max(maximum, elapsed);
-        missed += elapsed.count() >= 5333333;
+        dispatch.record(index, start);
         check(qFromBigEndian<quint32>(returned.data() + 4) == kTx);
         for (int half = 0; half < 2; ++half) {
             Packet feedback = packet(index * 2 + half, true);
@@ -414,6 +437,7 @@ LinearityResult simulate(bool lower, bool learn, int toneStart, const QByteArray
             tail[raw.index % 10] = raw;
             check(engine.feedback(raw));
         }
+        cycle.record(index, cycleStart);
         if (learn) {
             std::this_thread::sleep_for(std::chrono::milliseconds(brief ? 5 : 2));
         }
@@ -428,7 +452,8 @@ LinearityResult simulate(bool lower, bool learn, int toneStart, const QByteArray
     check(engine.monitorDrops() > 0);
     check(!learn || (status.state == DesktopPd::State::Correcting && status.fits > 0
                      && status.flags == 0 && std::abs(status.delay - 663.5) < 2));
-    std::cout << "dispatch max ns " << maximum.count() << " missed " << missed << '\n';
+    dispatch.report("dispatch");
+    cycle.report("cycle");
     if (!voice.isEmpty()) {
         speechReport(std::span(capture).subspan(kFrames * kSize), lower);
     } else if (learn) {

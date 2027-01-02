@@ -1,4 +1,8 @@
 #include "dsp/BenchExposure.h"
+#include <QFile>
+#include <QJsonArray>
+#include <QJsonDocument>
+#include <QJsonObject>
 #include <QTemporaryDir>
 #include <cstdlib>
 #include <iostream>
@@ -74,6 +78,14 @@ int main()
         }
         check(!b.begin(t, kLimits, proof(t), true));
     }
+    QFile restored(path);
+    check(restored.open(QIODevice::ReadOnly));
+    const QJsonArray history = QJsonDocument::fromJson(restored.readAll()).array();
+    restored.close();
+    check(!history.isEmpty());
+    const QJsonObject last = history.last().toObject();
+    check(last.value("stop").toObject().value("atMs").toInteger() == 309500);
+    check(last.value("atMs").toInteger() == 310000);
     Bench b(path, 0);
     check(b.exposureMs() == 60000);
     check(!b.begin(30000, kLimits, proof(30000), true));
@@ -99,6 +111,16 @@ int main()
         check(b.poll(t + 100, p, i == 11) == State::StopRequested);
         check(b.poll(t + 101, proof(t + 101), false) == State::StopRequested);
         check(b.ceased(t + 500, true));
+        QFile journal(path);
+        check(journal.open(QIODevice::ReadOnly));
+        const QJsonArray events = QJsonDocument::fromJson(journal.readAll()).array();
+        check(!events.isEmpty());
+        const QJsonObject stop = events.last().toObject().value("stop").toObject();
+        check(stop.value("atMs").toInteger() == t + 100);
+        check(stop.value("operatorAbort").toBool() == (i == 11));
+        check(stop.value("port").toInt() == p.port);
+        check(stop.value("stampMs").toInteger() == p.stampMs);
+        check(stop.value("reflectedW").toDouble() == p.reflectedW);
     }
     check(b.exposureMs() == 6000);
 }

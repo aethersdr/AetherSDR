@@ -40,7 +40,8 @@ private:
     bool m_unresolved{};
     State m_state{State::Unknown};
     Limits m_limits{};
-    Observation m_last{};
+    Observation m_last{}, m_stop{};
+    bool m_operatorAbort{};
     qint64 m_used{}, m_start{}, m_clock{}, m_end{};
     double m_energy{}, m_peak{};
 };
