@@ -48,7 +48,7 @@ When you enable DIV on a slice:
 3. You hear the first antenna in the left ear and the second one in the right ear
 4. With **ESC** on, the radio combines both into one signal instead. You hear it on the parent slice, and the child slice is muted
 
-The child slice appears in AetherSDR with its own VFO overlay (showing a different antenna). Its audio controls do nothing while ESC is on. When you turn ESC off again, the child slice gets the parent's volume and mute, and each antenna has its own ear again.
+The child slice appears in AetherSDR with its own VFO overlay (showing a different antenna). Its audio controls do nothing while ESC is on. When you turn ESC off again, the child slice gets the parent's volume and mute. If the radio leaves the parent fully left and the child in the middle, AetherSDR moves the child fully right, so each antenna has its own ear again. Any other **L/R** setting stays.
 
 ### Comparing both antennas
 
@@ -58,11 +58,11 @@ AetherRX's **Diversity** page shows how both antennas do. It is there only with 
 - **ESC**: both combined, with the **Phase** and **Gain** you set
 - **Auto ESC**: both combined, with AetherSDR [finding the setting](#auto-esc)
 
-<img src="/img/aetherrx/diversity-levels.png" width="600" alt="AetherRX window on the Diversity page with only DIV lit. At the top left stands ANT1, left ear, S7, at the top right ANT2, right ear, S6, and between them 7 dB, ANT1 stronger. Below, a blue line for ANT1 and a gold line for ANT2 show the last 30 seconds, with the gap between them filled in the color of the stronger one. Under the picture it says that ANT1 was the stronger one 79 % of the last 30 seconds." />
+<img src="/img/aetherrx/diversity-levels.png" width="600" alt="AetherRX window on the Diversity page with only DIV lit. At the top left stands ANT1, left ear, S7, at the top right ANT2, right ear, S6, and between them 7 dB, ANT1 stronger. Below, a solid blue line for ANT1 and a dashed gold line for ANT2 show the last 30 seconds, with the gap between them filled in the color of the stronger one. Under the picture it says that ANT1 was the stronger one 73 % of the last 30 seconds." />
 
 *Diversity without ESC: a 20 m conversation on two antennas.*
 
-Without ESC, the page shows the S-meters of both antennas for the last 30 seconds. The gap between the two lines has the color of the stronger one, so you can see them fade at different times. This needs no DAX IQ channel, and it works with the slices muted. There is a gap in the lines while you transmit.
+Without ESC, the page shows the S-meters of both antennas for the last 30 seconds. The gap between the two lines has the color of the stronger one, so you can see them fade at different times. The line of the second antenna is dashed. When you tune further than 10 kHz away, the picture starts over. This needs no DAX IQ channel, and it works with the slices muted. There is a gap in the lines while you transmit.
 
 Stronger isn't always clearer: the S-meter counts noise as well. Trust your ears, or let **Auto ESC** judge how far the signal stands out.
 
@@ -126,7 +126,7 @@ It listens to both antennas and picks the setting where your station stands out 
 With the second antenna alone, ESC goes off, the main slice is muted and the linked slice plays instead, as loud and in the same place. That is normal; the change can be silent for a moment. DAX audio stays with the main slice and its antenna.
 
 - **Every time you retune** it waits until the frequency has been still for 2 seconds. Then it measures for about 3 seconds, and you can hear that. Moving the panadapter to another center frequency does the same
-- **When you change Phase, Gain, ESC or DIV yourself**, or unmute the main slice while the second antenna plays alone, Auto ESC lets go and your setting stays. Turning ESC off goes back to one antenna in each ear. Click **Auto ESC** to hand the controls back
+- **When you change Phase, Gain, ESC or DIV yourself**, or unmute the main slice while the second antenna plays alone, Auto ESC lets go and your setting stays. Turning ESC off ends Auto ESC too, and you hear both antennas again without ESC. Click **Auto ESC** to hand the controls back
 - **Show ANT2** puts the second antenna's spectrum and waterfall in the panadapter. Its name then stands at the top right. What you hear doesn't change. The automatic squelch and the adaptive RX filter wait meanwhile
 - **On each band** it starts with what worked there last time with the same two antennas, before it measures again. With one rotator in the [GHE applet](./green-heron-everyware.md), it remembers this for each direction, and uses it again once the beam has turned there. A station controller can send the heading over MQTT instead: switch on **Beam heading** in **Settings → MQTT...** (see [MQTT Station Automation](./mqtt-station-automation.md#built-in-topics)).
 - **While you transmit**, or a profile loads, nothing changes

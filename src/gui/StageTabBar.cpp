@@ -260,10 +260,13 @@ void StageTabBar::refitRows()
         fixed += w->sizeHint().height();
     }
     int twoLined = 0;
+    int shown = 0;
     for (const Row& r : m_stages) {
+        if (r.row->isHidden()) { continue; }
+        ++shown;
         twoLined += r.note.isEmpty() ? 0 : 1;
     }
-    const int entries = std::max(m_fitEntries, static_cast<int>(m_stages.size()));
+    const int entries = std::max(m_fitEntries, shown);
     const int rows = entries + m_toggleRows;
     int row = kRowHeight;
     for (; row > kLowestRow; --row) {
@@ -685,6 +688,7 @@ void StageTabBar::setStageShown(int id, bool shown)
     for (const Row& r : m_stages) {
         if (r.id == id) { r.row->setVisible(shown); }
     }
+    refitRows();
     update();
 }
 

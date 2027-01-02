@@ -29,7 +29,8 @@ public:
     struct Balance {
         double firstDbm{0.0};   // over the last second
         double secondDbm{0.0};
-        double firstShare{0.0};  // of the time shown, in which it was the stronger one
+        double firstShare{0.0};  // of the time measured, in which it was the stronger one
+        double secondShare{0.0};  // the rest: neither was
         double seconds{0.0};     // that is
         [[nodiscard]] double leadDb() const { return firstDbm - secondDbm; }
     };

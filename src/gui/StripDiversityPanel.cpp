@@ -160,6 +160,7 @@ void StripDiversityPanel::showEvent(QShowEvent* event)
 {
     QWidget::showEvent(event);
     m_tick->start();
+    showLevels();  // it took none while hidden
     refresh();
 }
 
@@ -206,11 +207,14 @@ std::pair<QString, QString> StripDiversityPanel::levelWords() const
     const QString title = std::abs(lead) < DiversityLevelsView::kEqualDb
         ? tr("Both antennas are equally strong")
         : tr("%1 is stronger by %2 dB").arg(lead > 0.0 ? first : second).arg(std::lround(std::abs(lead)));
-    const bool firstMore = balance->firstShare >= 0.5;
-    const double share = firstMore ? balance->firstShare : 1.0 - balance->firstShare;
+    const long percent[2]{std::lround(100.0 * balance->firstShare), std::lround(100.0 * balance->secondShare)};
+    const bool firstMore = percent[0] > percent[1];
     return {title, balance->seconds < 5.0 ? tr("Each antenna plays for itself.")
+                       : percent[0] == percent[1]
+                       ? tr("Neither was the stronger one more often in the last %1 seconds.")
+                             .arg(std::lround(balance->seconds))
                        : tr("%1 was the stronger one %2 % of the last %3 seconds.")
-                             .arg(firstMore ? first : second).arg(std::lround(100.0 * share))
+                             .arg(firstMore ? first : second).arg(percent[firstMore ? 0 : 1])
                              .arg(std::lround(balance->seconds))};
 }
 
@@ -251,7 +255,8 @@ void StripDiversityPanel::refresh()
     };
     offer(m_div, againstPair, tr("Receive this slice on both antennas."));
     offer(m_esc, pair ? QString() : againstPair.isEmpty() ? tr("Turn on DIV first.") : againstPair,
-          combining ? tr("Back to one antenna in each ear.") : tr("Combine both antennas into one signal."));
+          on ? tr("Ends Auto ESC and goes back to one antenna in each ear.")
+              : esc ? tr("Back to one antenna in each ear.") : tr("Combine both antennas into one signal."));
     m_auto->setEnabled(on || against.isEmpty());
     offer(m_compare, !on ? tr("Turn on Auto ESC first.")
               : m_model->isComparing() || m_model->canCompare() ? QString() : tr("Nothing measured here yet."),
@@ -336,7 +341,7 @@ void StripDiversityPanel::refresh()
                 : heard->audioPan() > 50 ? tr("right ear") : tr("both ears");
         };
         m_levels->setSides({first, ear(slice)}, {second, ear(m_model->linkedSlice())});
-        showLevels();
+        if (!m_levels->balance()) { showLevels(); }
         std::tie(title, detail) = levelWords();
         m_levels->setMessage(detail);
     } else if (!combining) {

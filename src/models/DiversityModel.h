@@ -134,7 +134,7 @@ private:
     void start(SliceModel* slice);
     void borrowSecond();
     void secondReady(const QString& sourceId);
-    void stop();
+    void stop(bool escStaysOff = false);
     void letGo(const QString& why);
     // What is borrowed stands in the radio's settings meanwhile. If the program
     // ends before giving it back, the radio brings it along at the next
@@ -153,6 +153,8 @@ private:
     void giveBackOwed();
     // The main slice plays again, with ESC.
     void playMain(SliceModel* main, SliceModel* second);
+    // Each antenna in its own ear, when ESC is to stay off.
+    void playBoth(SliceModel* main, SliceModel* second);
     void spotChanged();
     void beginSpot(std::optional<EscAutopilot::Setting> start = std::nullopt);
     void followBeam();
@@ -168,7 +170,8 @@ private:
     void noteLevel(int sliceId, float dbm);
     void followPair(SliceModel* main, SliceModel* second);
     // The radio leaves the second slice muted at level 50 when ESC goes off.
-    void soundAfterEsc();
+    void soundAfterEsc(SliceModel* main);
+    void watchEsc(SliceModel* slice);
     [[nodiscard]] bool escByOthers() const;
     void sendEsc(double phaseRad, double gain);
     void escChangedByHand();
@@ -201,7 +204,7 @@ private:
     QPointer<SliceModel> m_levelMain;
     QPointer<SliceModel> m_levelSecond;
     QString m_levelAntennas[2];
-    QMetaObject::Connection m_escAsked;
+    double m_levelMhz{0.0};
     std::optional<std::pair<qint64, float>> m_firstLevel;
     std::deque<Level> m_levels;
     bool m_secondAlone{false};
@@ -251,6 +254,7 @@ private:
         QPointer<PanadapterModel> pan;  // null: nothing to unbind
         int channel{0};
         bool alone{false};
+        bool both{false};               // and ESC is to stay off
         bool test{false};               // these two were a test, `kept` is not
         float phaseRad{0.0f};
         float gain{0.0f};

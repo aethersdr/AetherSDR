@@ -22,6 +22,9 @@ constexpr double kFullGapDb = 14.0;
 constexpr double kHead = 64.0;
 constexpr double kGlow = 7.0;
 constexpr double kGlowScale = 4.0;
+constexpr double kSampleLine = 16.0;
+constexpr qint64 kDashMs = 700;  // of the second line, with its break
+constexpr qint64 kDrawnMs = 450;
 
 qint64 steadyMs()
 {
@@ -88,9 +91,17 @@ void DiversityLevelsView::weigh()
     m_weighedMs = newest;
     Balance now;
     int recent = 0;
-    int first = 0;
-    for (const Level& level : m_levels) {
-        first += level.firstDbm > level.secondDbm ? 1 : 0;
+    double measured = 0.0;
+    for (std::size_t i = 0; i < m_levels.size(); ++i) {
+        const Level& level = m_levels[i];
+        const qint64 lasted = i > 0 ? level.atMs - m_levels[i - 1].atMs : 0;
+        if (lasted > 0 && lasted <= kGapMs) {
+            const double lead = level.firstDbm - level.secondDbm;
+            const auto ms = static_cast<double>(lasted);
+            measured += ms;
+            if (lead >= kEqualDb) { now.firstShare += ms; }
+            if (lead <= -kEqualDb) { now.secondShare += ms; }
+        }
         if (newest - level.atMs < kRecentMs) {
             now.firstDbm += level.firstDbm;
             now.secondDbm += level.secondDbm;
@@ -99,7 +110,10 @@ void DiversityLevelsView::weigh()
     }
     now.firstDbm /= recent;
     now.secondDbm /= recent;
-    now.firstShare = static_cast<double>(first) / static_cast<double>(m_levels.size());
+    if (measured > 0.0) {
+        now.firstShare /= measured;
+        now.secondShare /= measured;
+    }
     now.seconds = static_cast<double>(newest - m_levels.front().atMs) / 1000.0;
     m_balance = now;
 }
@@ -171,8 +185,15 @@ void DiversityLevelsView::paintReadout(QPainter& p, const Palette& c, bool secon
     const QRectF box(second ? width() * 0.64 : 12.0, 9.0, width() * 0.36 - 12.0, kHead - 9.0);
     const Qt::Alignment edge = second ? Qt::AlignRight : Qt::AlignLeft;
     p.setFont(sized(this, 11, QFont::DemiBold));
+    // Its line, so that the color isn't all that tells them apart.
+    const double from = second ? box.right() - kSampleLine : box.left();
+    QPen line(second ? c.peak : c.accent, 2.0, Qt::SolidLine, Qt::FlatCap);
+    if (second) { line.setDashPattern({2.5, 1.5}); }
+    p.setPen(line);
+    p.drawLine(QPointF(from, box.top() + 7.5), QPointF(from + kSampleLine, box.top() + 7.5));
     p.setPen(second ? c.peak : c.accent);
-    p.drawText(QRectF(box.left(), box.top(), box.width(), 14.0), edge | Qt::AlignVCenter,
+    const double beside = kSampleLine + 5.0;
+    p.drawText(QRectF(box.left() + (second ? 0.0 : beside), box.top(), box.width() - beside, 14.0), edge | Qt::AlignVCenter,
                side.heard.isEmpty() ? side.antenna : tr("%1, %2").arg(side.antenna, side.heard));
     p.setFont(sized(this, 21, QFont::DemiBold));
     p.setPen(c.ink);
@@ -289,12 +310,17 @@ void DiversityLevelsView::renderCurves(const Palette& c, const QRectF& plot)
         return QPointF(right - static_cast<double>(m_line.back().atMs - atMs) / static_cast<double>(m_spanMs) * plot.width(),
                        kGlow + plot.height() - std::clamp((dbm - m_low) * perDb, 0.0, plot.height()));
     };
-    struct Run { QPolygonF first, second; };
+    struct Run {
+        QPolygonF first;
+        QPolygonF second;
+        QList<qint64> atMs;
+    };
     std::vector<Run> runs(1);
     for (std::size_t i = 0; i < m_line.size(); ++i) {
         if (i > 0 && m_line[i].atMs - m_line[i - 1].atMs > kGapMs) { runs.emplace_back(); }
         runs.back().first << at(m_line[i].atMs, m_line[i].firstDbm);
         runs.back().second << at(m_line[i].atMs, m_line[i].secondDbm);
+        runs.back().atMs << m_line[i].atMs;
     }
     for (const Run& run : runs) {
         p.setPen(Qt::NoPen);
@@ -324,7 +350,13 @@ void DiversityLevelsView::renderCurves(const Palette& c, const QRectF& plot)
     p.drawPixmap(QRectF(QPointF(), size), small, QRectF(small.rect()));
     p.setOpacity(1.0);
     for (const Run& run : runs) {
-        drawTrace(p, run.second, c.peak, 1.6);
+        QList<QLineF> dashes;
+        for (qsizetype i = 1; i < run.second.size(); ++i) {
+            // By the clock, so that they move along with the line.
+            if (run.atMs[i] % kDashMs < kDrawnMs) { dashes << QLineF(run.second[i - 1], run.second[i]); }
+        }
+        p.setPen(QPen(c.peak, 1.8, Qt::SolidLine, Qt::FlatCap));
+        p.drawLines(dashes);
         drawTrace(p, run.first, c.accent, 1.6);
     }
 }
