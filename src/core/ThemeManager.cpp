@@ -1628,11 +1628,14 @@ QString ThemeManager::resolveFor(const QWidget* widget,
     QRegularExpressionMatchIterator it = kRe.globalMatch(stylesheetTemplate);
     int offset = 0;
     QString path;   // found once, and only for a sheet that names a fallback
+    const auto literal = [](const QString& s) {
+        return s.startsWith(QLatin1Char('#')) || (!s.isEmpty() && s.front().isDigit());
+    };
     while (it.hasNext()) {
         const QRegularExpressionMatch m = it.next();
         const QString token = m.captured(1).trimmed();
         // {{a|b}}: `b` where no theme scope of this widget defines `a`. `b` is a
-        // token, or a hex color an older sheet already had.
+        // token, or a hex color or number an older sheet already had.
         const qsizetype bar = token.indexOf(QLatin1Char('|'));
         QString name = token;
         if (bar >= 0) {
@@ -1643,7 +1646,7 @@ QString ThemeManager::resolveFor(const QWidget* widget,
             name = lookupRaw(path, first).isValid() ? first : token.sliced(bar + 1).trimmed();
         }
         const auto fragment = [&](const QString& value) {
-            return bar >= 0 && value.startsWith(QLatin1Char('#')) ? value
+            return bar >= 0 && literal(value) ? value
                 : widget ? cssFragment(widget, value) : cssFragment(value);
         };
         QString val = fragment(name);
@@ -1668,7 +1671,8 @@ QStringList ThemeManager::extractReferencedTokens(const QString& stylesheetTempl
         const QStringList names = it.next().captured(1).split(QLatin1Char('|'));
         for (const QString& name : names) {
             const QString token = name.trimmed();
-            if (!token.isEmpty() && !token.startsWith(QLatin1Char('#')) && !tokens.contains(token)) {
+            if (!token.isEmpty() && !token.startsWith(QLatin1Char('#')) && !token.front().isDigit()
+                && !tokens.contains(token)) {
                 tokens.append(token);
             }
         }

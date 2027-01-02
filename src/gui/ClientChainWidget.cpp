@@ -68,7 +68,7 @@ inline QColor kBorderGrey(const QWidget* w) { return AetherSDR::tileglass::color
 // so users recognise the visual language across the sidebar.
 inline QColor kBgMicReady(const QWidget* w) { return AetherSDR::ThemeManager::instance().color(w, "color.accent.success"); }
 inline QColor kBorderMicReady(const QWidget* w) { return AetherSDR::ThemeManager::instance().color(w, "color.accent.success"); }
-inline QColor kTextMicReady(const QWidget* w) { return AetherSDR::tileglass::color(w, "goodInk", AetherSDR::ThemeManager::instance().color(w, "color.accent.success")); }
+inline QColor kTextMicReady(const QWidget* w) { return AetherSDR::tileglass::color(w, "okInk", AetherSDR::ThemeManager::instance().color(w, "color.accent.success")); }
 // TX endpoint "active" state — red, pulsing via setTxActive().
 // Two shades lerped by the pulse factor give a breathing effect.
 inline QColor kBgTxActiveDim(const QWidget* w) { return AetherSDR::ThemeManager::instance().color(w, "color.background.tx"); }
@@ -492,7 +492,7 @@ void ClientChainWidget::paintEvent(QPaintEvent*)
             QColor textCol   = kTextLabel(this);
 
             if (micReady) {
-                bodyBrush = glass ? key("color.tile.good", b.rect) : QBrush(kBgMicReady(this));
+                bodyBrush = glass ? key("color.tile.ok", b.rect) : QBrush(kBgMicReady(this));
                 borderCol = kBorderMicReady(this);
                 textCol   = kTextMicReady(this);
             } else if (txActive) {

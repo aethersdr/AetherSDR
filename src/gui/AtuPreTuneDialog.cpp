@@ -1,8 +1,10 @@
 #include "AtuPreTuneDialog.h"
+#include "CanonIndicators.h"
 #include "AtuPreTuneCenters.h"
 #include "FramelessWindowTitleBar.h"
 #include "GlassGround.h"
 #include "FramelessResizer.h"
+#include "RoundedMenu.h"
 #include "core/AppSettings.h"
 #include "core/TxKeyingMarker.h"
 #include "models/BandPlanManager.h"
@@ -37,6 +39,27 @@
 namespace AetherSDR {
 
 namespace {
+
+// The sheet of a key that starts tuning (green) or stops it (red).
+QString keyStyle(bool go)
+{
+    if (glassMenus()) {
+        const QString color = go ? QStringLiteral("Green") : QStringLiteral("Red");
+        return QStringLiteral(
+            "QPushButton { background: {{color.vfoFlag.key%1}}; border: 1px solid {{color.vfoFlag.key%1Edge}};"
+            " border-radius: 6px; color: {{color.canon.ink}}; padding: 4px 12px; font-weight: bold; }"
+            "QPushButton:hover, QPushButton:focus { border-color: {{color.canon.ink}}; }"
+            "QPushButton:disabled { background: transparent; color: {{color.control.unavailable}};"
+            " border-color: {{color.canon.line}}; }").arg(color);
+    }
+    return go ? QStringLiteral("QPushButton { background: #006030; border: 1px solid #008040; "
+                               "color: {{color.text.primary}}; padding: 4px 12px; font-weight: bold; }"
+                               "QPushButton:hover { background: #007038; }"
+                               "QPushButton:disabled { background: #1a2a1a; color: #556070; }")
+              : QStringLiteral("QPushButton { background: #802020; border: 1px solid {{color.accent.danger}}; "
+                               "color: {{color.text.primary}}; padding: 4px 12px; font-weight: bold; }"
+                               "QPushButton:hover { background: #903030; }");
+}
 
 // Canonical HF/6m amateur bands. Each row carries a search window used to pick
 // which segments of the active BandPlanManager belong to the band — actual
@@ -405,10 +428,7 @@ void AtuPreTuneDialog::buildConfigPage()
     m_cancelBtn = new QPushButton("Cancel", m_configPage);
     m_startBtn  = new QPushButton("START", m_configPage);
     markTxKeying(m_startBtn);   // starts the ATU pre-tune sweep → keys TX (#3646)
-    AetherSDR::ThemeManager::instance().applyStyleSheet(m_startBtn, "QPushButton { background: #006030; border: 1px solid #008040; "
-        "color: {{color.text.primary}}; padding: 4px 12px; font-weight: bold; }"
-        "QPushButton:hover { background: #007038; }"
-        "QPushButton:disabled { background: #1a2a1a; color: #556070; }");
+    applyCanonSheet(m_startBtn, [] { return keyStyle(true); });
     btnRow->addWidget(m_cancelBtn);
     btnRow->addWidget(m_startBtn);
     layout->addLayout(btnRow);
@@ -443,10 +463,7 @@ void AtuPreTuneDialog::buildSweepPage()
     auto* row = new QHBoxLayout;
     m_tuneBtn  = new QPushButton("Tune this frequency", m_sweepPage);
     markTxKeying(m_tuneBtn);   // tunes the current point → keys TX (#3646)
-    AetherSDR::ThemeManager::instance().applyStyleSheet(m_tuneBtn, "QPushButton { background: #006030; border: 1px solid #008040; "
-        "color: {{color.text.primary}}; padding: 4px 12px; font-weight: bold; }"
-        "QPushButton:hover { background: #007038; }"
-        "QPushButton:disabled { background: #1a2a1a; color: #556070; }");
+    applyCanonSheet(m_tuneBtn, [] { return keyStyle(true); });
     m_skipBtn  = new QPushButton("Skip", m_sweepPage);
     m_continueAfterFailBtn = new QPushButton("Continue", m_sweepPage);
     markTxKeying(m_continueAfterFailBtn);   // resumes tuning after a failed point → keys TX (#3646)
@@ -1024,9 +1041,7 @@ void AtuPreTuneDialog::setAbortButtonAbortMode()
 {
     if (!m_abortBtn) return;
     m_abortBtn->setText("ABORT");
-    AetherSDR::ThemeManager::instance().applyStyleSheet(m_abortBtn, "QPushButton { background: #802020; border: 1px solid {{color.accent.danger}}; "
-        "color: {{color.text.primary}}; padding: 4px 12px; font-weight: bold; }"
-        "QPushButton:hover { background: #903030; }");
+    AetherSDR::ThemeManager::instance().applyStyleSheet(m_abortBtn, keyStyle(false));
 }
 
 void AtuPreTuneDialog::setAbortButtonCloseMode()

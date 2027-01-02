@@ -992,7 +992,7 @@ QPushButton {
     color: {{color.canon.keyInk|color.canon.cyan}};
     background: {{color.canon.key|color.canon.control}};
     border: 1px solid {{color.canon.lineHi}};
-    border-radius: 4px;
+    border-radius: {{sizing.key.radius|4}}px;
     padding: 4px 10px;
     font-weight: 600;
 }
@@ -1004,9 +1004,9 @@ QPushButton:focus {
     border-color: {{color.canon.aqua}};
 }
 QPushButton:checked {
-    color: {{color.canon.ink}};
-    background: {{color.toggle.success.background.checked}};
-    border-color: {{color.toggle.success.border.checked}};
+    color: {{color.key.onInk|color.canon.ink}};
+    background: {{color.key.on|color.toggle.success.background.checked}};
+    border-color: {{color.key.onEdge|color.toggle.success.border.checked}};
 }
 QPushButton[rsButton="select"]:checked {
     color: {{color.canon.keyOnInk|color.canon.onAccent}};

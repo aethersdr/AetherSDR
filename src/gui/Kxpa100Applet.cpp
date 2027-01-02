@@ -1,4 +1,5 @@
 #include "Kxpa100Applet.h"
+#include "RoundedMenu.h"
 #include "CanonIndicators.h"
 #include "CanonWindow.h"
 #include "HGauge.h"
@@ -138,6 +139,9 @@ QString checkRules()
 {
     auto& theme = ThemeManager::instance();
     QString rules = canonIndicatorRules();
+    if (glassMenus()) {
+        return rules;   // the app's own boxes
+    }
     for (bool enabled : {true, false}) {
         for (bool checked : {false, true}) {
             const bool active = enabled && checked;
@@ -611,7 +615,7 @@ Kxpa100Applet::Kxpa100Applet(QWidget* parent) : CanonApplet(parent)
             "QLabel[kxTone=error] { color: {{color.accent.danger}}; }"
             "QPushButton { padding: 0 4px; font-size: 10px; font-weight: bold; "
             "color: {{color.canon.inkSoft}}; background: {{color.tile.key|color.canon.control}}; "
-            "border-radius: 3px; border: 1px solid {{color.canon.lineHi}}; } "
+            "border-radius: {{sizing.key.radius|3}}px; border: 1px solid {{color.canon.lineHi}}; } "
             "QPushButton:hover { background: {{color.tile.keyHover|color.canon.nested}}; color: {{color.canon.aqua}}; } "
             "QSpinBox { font-size: 10px; min-height: 18px; color: {{color.canon.inkSoft}}; "
             "background: {{color.canon.nested}}; border: 1px solid {{color.canon.inkSoft}}; border-radius: 3px; } "

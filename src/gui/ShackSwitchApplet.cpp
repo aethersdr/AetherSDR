@@ -34,7 +34,7 @@ static constexpr const char* kStatusStyle =
     "QLabel { color: {{color.tile.muted|#6b8099}}; font-size: 10px; }";
 
 static const QString kABtnNeutral =
-    "QPushButton { background: {{color.tile.key|#0b1220}}; border: 1px solid {{color.tile.keyEdge|#1c2a40}}; border-radius: 3px; "
+    "QPushButton { background: {{color.tile.key|#0b1220}}; border: 1px solid {{color.tile.keyEdge|#1c2a40}}; border-radius: {{sizing.key.radius|3}}px; "
     "padding: 3px 6px; font-size: 10px; font-weight: bold; color: {{color.tile.muted|#6b8099}}; min-width: 18px; }"
     "QPushButton:hover { background: {{color.tile.keyHover|#0e1a2e}}; }";
 
@@ -43,7 +43,7 @@ static const QString kABtnActive =
     "padding: 3px 6px; font-size: 10px; font-weight: bold; color: {{color.tile.onInk|#00d8ef}}; min-width: 18px; }";
 
 static const QString kBBtnNeutral =
-    "QPushButton { background: {{color.tile.key|#0b1220}}; border: 1px solid {{color.tile.keyEdge|#1c2a40}}; border-radius: 3px; "
+    "QPushButton { background: {{color.tile.key|#0b1220}}; border: 1px solid {{color.tile.keyEdge|#1c2a40}}; border-radius: {{sizing.key.radius|3}}px; "
     "padding: 3px 6px; font-size: 10px; font-weight: bold; color: {{color.tile.muted|#6b8099}}; min-width: 18px; }"
     "QPushButton:hover { background: {{color.tile.keyHover|#0e1a2e}}; }";
 
@@ -58,21 +58,21 @@ static const QString kBBtnConflict =
 
 // Dim orange: dummy load row B button when B is parked there (blink between this and active orange)
 static const QString kBBtnParked =
-    "QPushButton { background: {{color.tile.key|#0b1220}}; border: 1px solid {{color.tile.warnEdge|#c05000}}; border-radius: 3px; "
+    "QPushButton { background: {{color.tile.key|#0b1220}}; border: 1px solid {{color.tile.warnEdge|#c05000}}; border-radius: {{sizing.key.radius|3}}px; "
     "padding: 3px 6px; font-size: 10px; font-weight: bold; color: {{color.tile.warnEdge|#c05000}}; min-width: 18px; }";
 
 static constexpr const char* kSettingsBtnStyle =
-    "QPushButton { background: {{color.tile.key|#0f1e30}}; border: 1px solid {{color.tile.keyEdge|#008fa0}}; border-radius: 3px; "
+    "QPushButton { background: {{color.tile.key|#0f1e30}}; border: 1px solid {{color.tile.keyEdge|#008fa0}}; border-radius: {{sizing.key.radius|3}}px; "
     "padding: 4px 10px; font-size: 10px; font-weight: bold; color: {{color.tile.accent|#00d8ef}}; }"
     "QPushButton:hover { background: {{color.tile.keyHover|#041e2a}}; }";
 
 static constexpr const char* kDummyLoadBtnStyle =
-    "QPushButton { background: {{color.tile.key|#0b1220}}; border: 1px solid {{color.tile.keyEdge|#1c2a40}}; border-radius: 3px; "
+    "QPushButton { background: {{color.tile.key|#0b1220}}; border: 1px solid {{color.tile.keyEdge|#1c2a40}}; border-radius: {{sizing.key.radius|3}}px; font-weight: {{style.keyWeight|400}}; "
     "padding: 4px 8px; font-size: 10px; color: {{color.tile.muted|#6b8099}}; text-align: left; }"
     "QPushButton:hover { background: {{color.tile.keyHover|#0e1a2e}}; color: {{color.tile.keyInk|#dde6f0}}; }";
 
 static constexpr const char* kDummyLoadBtnActiveStyle =
-    "QPushButton { background: {{color.tile.key|#0b1220}}; border: 1px solid {{color.tile.warnEdge|#c05000}}; border-radius: 3px; "
+    "QPushButton { background: {{color.tile.key|#0b1220}}; border: 1px solid {{color.tile.warnEdge|#c05000}}; border-radius: {{sizing.key.radius|3}}px; font-weight: {{style.keyWeight|400}}; "
     "padding: 4px 8px; font-size: 10px; color: {{color.tile.warnInk|#f97316}}; text-align: left; }"
     "QPushButton:hover { background: {{color.tile.warnHover|#1e0e00}}; }";
 

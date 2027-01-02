@@ -24,7 +24,7 @@ void apply(QWidget* control)
         // Built here each time: the arrow picture depends on the theme.
         ThemeManager::instance().applyStyleSheet(combo, comboStyleTemplate(glass ? QStringLiteral(
             "QComboBox { background: {{color.vfoFlag.key}}; color: {{color.vfoFlag.ink}};"
-            " border: 1px solid {{color.vfoFlag.line}}; border-radius: 5px;"
+            " border: 1px solid {{color.vfoFlag.line}}; border-radius: 6px;"
             // A list, not a menu: Qt ignores the selection colors on a menu.
             " combobox-popup: 0; }"
             "QComboBox:hover, QComboBox:on { border: 1px solid {{color.vfoFlag.lightHot}}; }"
@@ -94,7 +94,7 @@ QString keySheet(int fontPx, Lit lit, const QString& padding)
     const bool green = lit == Lit::Green;
     return QStringLiteral(
         "QPushButton { background: {{color.vfoFlag.key}}; border: 1px solid {{color.vfoFlag.line}};"
-        " border-radius: 5px; color: {{color.vfoFlag.ink}}; font-size: %1px; font-weight: bold;"
+        " border-radius: 6px; color: {{color.vfoFlag.ink}}; font-size: %1px; font-weight: bold;"
         " padding: %2; }"
         "QPushButton:hover { background: {{color.vfoFlag.keyHover}};"
         " border: 1px solid {{color.vfoFlag.lightHot}}; }"
@@ -121,7 +121,7 @@ QString openKeySheet(int fontPx)
 {
     return QStringLiteral(
         "QPushButton { background: {{color.vfoFlag.keyBlue}}; color: {{color.vfoFlag.inkHot}};"
-        " border: 1px solid {{color.vfoFlag.lightHot}}; border-radius: 5px;"
+        " border: 1px solid {{color.vfoFlag.lightHot}}; border-radius: 6px;"
         " font-size: %1px; font-weight: bold; }").arg(fontPx);
 }
 
@@ -129,7 +129,7 @@ QString amberKeySheet(int fontPx)
 {
     return QStringLiteral(
         "QPushButton { background: {{color.vfoFlag.key}}; border: 1px solid {{color.vfoFlag.keyAmberEdge}};"
-        " border-radius: 5px; color: {{color.vfoFlag.keyAmberInk}}; font-size: %1px; font-weight: bold;"
+        " border-radius: 6px; color: {{color.vfoFlag.keyAmberInk}}; font-size: %1px; font-weight: bold;"
         " padding: 1px 4px; }"
         "QPushButton:hover { background: {{color.vfoFlag.keyAmber}}; color: {{color.vfoFlag.inkHot}}; }"
         "QPushButton:disabled { background: {{color.vfoFlag.keyOff}}; color: {{color.vfoFlag.inkDim}};"
@@ -139,7 +139,7 @@ QString amberKeySheet(int fontPx)
 QString swatchSheet(const QString& colorHex)
 {
     return QStringLiteral(
-        "QPushButton { background: %1; border: 1px solid {{color.vfoFlag.chromeMid}}; border-radius: 5px; }"
+        "QPushButton { background: %1; border: 1px solid {{color.vfoFlag.chromeMid}}; border-radius: 6px; }"
         "QPushButton:hover { border: 1px solid {{color.vfoFlag.lightHot}}; }").arg(colorHex);
 }
 

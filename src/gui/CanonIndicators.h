@@ -73,6 +73,37 @@ struct CanonIndicatorImages {
     QString radioOff, radioOn, radioOffDis, radioOnDis;
 };
 
+// Both in an 18 x 18 square. No tick, no dot: not checked.
+inline void drawCanonCheck(QPainter& p, const QColor& fill, const QColor& edge, const QColor* tick)
+{
+    p.setPen(QPen(edge, 1.0));
+    p.setBrush(fill);
+    p.drawRoundedRect(QRectF(1.5, 1.5, 15.0, 15.0), 4.0, 4.0);
+    if (tick) {
+        QPainterPath path;
+        path.moveTo(5.0, 9.2);
+        path.lineTo(7.9, 12.0);
+        path.lineTo(13.0, 6.2);
+        p.setPen(QPen(*tick, 2.0, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
+        p.setBrush(Qt::NoBrush);
+        p.drawPath(path);
+    }
+}
+
+inline void drawCanonRadio(QPainter& p, const QColor& fill, const QColor& edge, qreal edgeWidth,
+                           const QColor* dot)
+{
+    p.setPen(QPen(edge, edgeWidth));
+    p.setBrush(fill);
+    const qreal inset = 0.5 + edgeWidth / 2.0;
+    p.drawEllipse(QRectF(1.0, 1.0, 16.0, 16.0).adjusted(inset, inset, -inset, -inset));
+    if (dot) {
+        p.setPen(Qt::NoPen);
+        p.setBrush(*dot);
+        p.drawEllipse(QPointF(9.0, 9.0), 4.0, 4.0);
+    }
+}
+
 // All eight, or none if any could not be written.
 inline std::optional<CanonIndicatorImages> canonIndicatorImages(const QWidget* scope = nullptr)
 {
@@ -89,35 +120,11 @@ inline std::optional<CanonIndicatorImages> canonIndicatorImages(const QWidget* s
                                 + aqua.name(QColor::HexArgb) + onAccent.name(QColor::HexArgb)
                                 + muted.name(QColor::HexArgb)).remove(QLatin1Char('#'));
 
-    const QRectF box(1.0, 1.0, 16.0, 16.0);
-    const auto checkBox = [&](const QColor& fill, const QColor& edge, const QColor* tick) {
-        return [=](QPainter& p) {
-            p.setPen(QPen(edge, 1.0));
-            p.setBrush(fill);
-            p.drawRoundedRect(box.adjusted(0.5, 0.5, -0.5, -0.5), 4.0, 4.0);
-            if (tick) {
-                QPainterPath path;
-                path.moveTo(5.0, 9.2);
-                path.lineTo(7.9, 12.0);
-                path.lineTo(13.0, 6.2);
-                p.setPen(QPen(*tick, 2.0, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
-                p.setBrush(Qt::NoBrush);
-                p.drawPath(path);
-            }
-        };
+    const auto checkBox = [](const QColor& fill, const QColor& edge, const QColor* tick) {
+        return [=](QPainter& p) { drawCanonCheck(p, fill, edge, tick); };
     };
     const auto radio = [&](const QColor& edge, qreal edgeWidth, const QColor* dot) {
-        return [=](QPainter& p) {
-            p.setPen(QPen(edge, edgeWidth));
-            p.setBrush(control);
-            const qreal inset = 0.5 + edgeWidth / 2.0;
-            p.drawEllipse(box.adjusted(inset, inset, -inset, -inset));
-            if (dot) {
-                p.setPen(Qt::NoPen);
-                p.setBrush(*dot);
-                p.drawEllipse(QPointF(9.0, 9.0), 4.0, 4.0);
-            }
-        };
+        return [=](QPainter& p) { drawCanonRadio(p, control, edge, edgeWidth, dot); };
     };
 
     const QString checkOff = canonIndicatorPath(QStringLiteral("check_off"), key,

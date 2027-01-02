@@ -28,7 +28,7 @@ constexpr const char* kSectionStyle =
     "QWidget { background: transparent; }"
     "QLabel { color: {{color.tile.muted|#8090a0}}; font-size: 11px; }"
     "QPushButton { background: {{color.tile.key|#1a2a3a}}; border: 1px solid {{color.tile.keyEdge|#205070}};"
-    "  border-radius: 3px; padding: 2px 8px; font-size: 11px; font-weight: bold; color: {{color.tile.keyInk|#c8d8e8}}; }"
+    "  border-radius: {{sizing.key.radius|3}}px; padding: 2px 8px; font-size: 11px; font-weight: bold; color: {{color.tile.keyInk|#c8d8e8}}; }"
     "QPushButton:hover { background: {{color.tile.keyHover|#204060}}; }";
 
 constexpr const char* kDimLabel =
@@ -193,9 +193,9 @@ void DaxApplet::buildBridgeUI(QVBoxLayout* outer)
         " border: 1px solid {{color.canon.lineHi}}; border-radius: 3px;"
         " color: {{color.canon.inkSoft}}; font-size: 11px; font-weight: bold; padding: 2px 4px; }"
         "QPushButton:hover { background: {{color.canon.nested}}; }"
-        "QPushButton:checked { background: {{color.toggle.success.background.checked}};"
-        " color: {{color.toggle.success.foreground.checked}};"
-        " border-color: {{color.toggle.success.border.checked}}; }"
+        "QPushButton:checked { background: {{color.key.on|color.toggle.success.background.checked}};"
+        " color: {{color.key.onInk|color.toggle.success.foreground.checked}};"
+        " border-color: {{color.key.onEdge|color.toggle.success.border.checked}}; }"
         "QPushButton:disabled { color: {{color.tile.off|color.control.unavailable}}; }"));
 #if defined(Q_OS_MACOS) || defined(HAVE_PIPEWIRE)
     const bool autoStart = AppSettings::instance().value("AutoStartDAX", "False").toString() == "True";

@@ -63,13 +63,13 @@ static const QString kGreenActive =
 
 static constexpr const char* kButtonBase =
     "QPushButton { background: {{color.tile.key|#1a3a5a}}; border: 1px solid {{color.tile.keyEdge|#205070}}; "
-    "border-radius: 3px; color: {{color.tile.keyInk|#c8d8e8}}; font-size: 10px; font-weight: bold; }"
+    "border-radius: {{sizing.key.radius|3}}px; color: {{color.tile.keyInk|#c8d8e8}}; font-size: 10px; font-weight: bold; }"
     "QPushButton[continuousCompressor=\"true\"] { font-size: 11px; font-weight: normal; }"
     "QPushButton:hover { background: {{color.tile.keyHover|#204060}}; }";
 
 static const QString kStepBtnStyle =
     "QPushButton { background-color: {{color.tile.key|#1a2a3a}}; color: {{color.tile.keyInk|#c8d8e8}}; "
-    "border: 1px solid {{color.tile.keyEdge|#205070}}; border-radius: 2px; font-size: 11px; "
+    "border: 1px solid {{color.tile.keyEdge|#205070}}; border-radius: {{sizing.key.radius|2}}px; font-size: 11px; "
     "font-weight: bold; padding: 0px; }";
 
 static constexpr const char* kLabelStyle =

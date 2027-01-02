@@ -29,7 +29,7 @@ static const QString kPopupStyle = QStringLiteral(
     "QCheckBox { color: {{color.tile.ink|#c8d8e8}}; font-size: 11px; }"
     "QPushButton { background: {{color.tile.key|#1a2a3a}}; color: {{color.tile.keyInk|#c8d8e8}};"
     "  border: 1px solid {{color.tile.keyEdge|#304050}};"
-    "  border-radius: 3px; padding: 3px 8px; font-size: 11px; }"
+    "  border-radius: {{sizing.key.radius|3}}px; font-weight: {{style.keyWeight|400}}; padding: 3px 8px; font-size: 11px; }"
     "QPushButton:hover { background: {{color.tile.keyHover|#b40070c0}};"
     "  border: 1px solid {{color.tile.accent|#0090e0}}; }");
 

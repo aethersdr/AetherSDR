@@ -39,7 +39,7 @@ namespace AetherSDR {
 // disabled colors stay literal (structural, shared with the neighbor buttons).
 static const char* const kMoxIdleStyle =
     "QPushButton { background: {{color.tile.key|#1a3a5a}}; border: 1px solid {{color.tx.mox.border}}; "
-    "border-radius: 3px; color: {{color.tx.mox.text}}; font-size: 10px; font-weight: bold; "
+    "border-radius: {{sizing.key.radius|3}}px; color: {{color.tx.mox.text}}; font-size: 10px; font-weight: bold; "
     "padding: 2px; }"
     "QPushButton:hover { background: {{color.tile.keyHover|#204060}}; border: 1px solid {{color.tx.mox.border.hover}}; "
     "color: {{color.tx.mox.text.hover}}; }"
@@ -290,7 +290,7 @@ void TxApplet::buildUI()
 
         const char* btnStyle =
             "QPushButton { background: {{color.tile.key|#1a3a5a}}; border: 1px solid {{color.tile.keyEdge|#205070}}; "
-            "border-radius: 3px; color: {{color.tile.keyInk|#c8d8e8}}; font-size: 10px; font-weight: bold; "
+            "border-radius: {{sizing.key.radius|3}}px; color: {{color.tile.keyInk|#c8d8e8}}; font-size: 10px; font-weight: bold; "
             "padding: 2px; }"
             "QPushButton:hover { background: {{color.tile.keyHover|#204060}}; }"
             "QPushButton:disabled { background-color: {{color.tile.clear|#1a1a2a}}; color: {{color.tile.off|#556070}}; "
@@ -363,7 +363,7 @@ void TxApplet::buildUI()
         m_apdBtn->setToolTip(tr("Toggle adaptive pre-distortion"));
         m_apdBtn->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Fixed);
         AetherSDR::ThemeManager::instance().applyStyleSheet(m_apdBtn, "QPushButton { background: {{color.tile.key|color.background.2}}; border: 1px solid {{color.tile.keyEdge|color.background.2}}; "
-            "border-radius: 3px; color: {{color.tile.keyInk|color.text.primary}}; font-size: 10px; font-weight: bold; }"
+            "border-radius: {{sizing.key.radius|3}}px; color: {{color.tile.keyInk|color.text.primary}}; font-size: 10px; font-weight: bold; }"
             "QPushButton:checked { background: {{color.tile.good|#006030}}; border: 1px solid {{color.tile.goodEdge|#008040}}; color: {{color.tile.goodInk|color.text.primary}}; }"
             "QPushButton:hover { background: {{color.tile.keyHover|color.background.1}}; }");
         row->addWidget(m_apdBtn, 2);  // 40%
@@ -628,7 +628,7 @@ void TxApplet::setTransmitModel(TransmitModel* model)
             m_tuneBtn->setText("TUNING...");
         } else {
             AetherSDR::ThemeManager::instance().applyStyleSheet(m_tuneBtn, "QPushButton { background: {{color.tile.key|color.background.2}}; border: 1px solid {{color.tile.keyEdge|color.background.2}}; "
-                "border-radius: 3px; color: {{color.tile.keyInk|color.text.primary}}; font-size: 10px; font-weight: bold; "
+                "border-radius: {{sizing.key.radius|3}}px; color: {{color.tile.keyInk|color.text.primary}}; font-size: 10px; font-weight: bold; "
                 "padding: 2px; }"
                 "QPushButton:hover { background: {{color.tile.keyHover|color.background.1}}; }");
             m_tuneBtn->setText("TUNE");

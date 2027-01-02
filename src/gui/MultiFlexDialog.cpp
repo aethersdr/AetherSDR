@@ -42,9 +42,9 @@ QPushButton#multiFlexEnableButton {
     font-size: 13px;
 }
 QPushButton#multiFlexEnableButton[multiFlexOn="true"] {
-    color: {{color.toggle.success.foreground.checked}};
-    background: {{color.toggle.success.background.checked}};
-    border-color: {{color.toggle.success.border.checked}};
+    color: {{color.key.onInk|color.toggle.success.foreground.checked}};
+    background: {{color.key.on|color.toggle.success.background.checked}};
+    border-color: {{color.key.onEdge|color.toggle.success.border.checked}};
 }
 QPushButton#multiFlexEnableButton[multiFlexOn="false"] {
     color: {{color.accent.danger}};

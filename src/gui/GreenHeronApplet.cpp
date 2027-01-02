@@ -49,7 +49,7 @@ constexpr int kNoteTimeoutMs = 5000;
 // enable/activate semantic, not a generic mode selector.
 const QString kPortButtonStyle = QStringLiteral(
     "QPushButton { background: {{color.tile.key|color.toggle.background}}; "
-    "border: 1px solid {{color.tile.keyEdge|color.toggle.border}}; border-radius: 3px; "
+    "border: 1px solid {{color.tile.keyEdge|color.toggle.border}}; border-radius: {{sizing.key.radius|3}}px; font-weight: {{style.keyWeight|400}}; "
     "padding: 3px 4px; font-size: 10px; "
     "color: {{color.tile.keyInk|color.toggle.foreground}}; text-align: left; }"
     "QPushButton:hover { background: {{color.tile.keyHover|color.background.2}}; }"
@@ -64,7 +64,7 @@ const QString kPortButtonStyle = QStringLiteral(
 
 const QString kConnectButtonStyle = QStringLiteral(
     "QPushButton { background: {{color.tile.key|color.toggle.background}}; "
-    "border: 1px solid {{color.tile.keyEdge|color.toggle.border}}; border-radius: 3px; "
+    "border: 1px solid {{color.tile.keyEdge|color.toggle.border}}; border-radius: {{sizing.key.radius|3}}px; "
     "padding: 2px 2px; font-size: 10px; font-weight: bold; "
     "color: {{color.tile.keyInk|color.toggle.foreground}}; text-align: center; }"
     "QPushButton:hover { background: {{color.tile.keyHover|color.background.2}}; }");

@@ -259,7 +259,7 @@ TxProcApplet::TxProcApplet(QWidget* parent) : QWidget(parent)
         m_eqOpen->setFixedHeight(20);
         ThemeManager::instance().applyStyleSheet(m_eqOpen,
             "QPushButton { background: {{color.tile.key|color.background.1}};"
-            " border: 1px solid {{color.tile.keyEdge|color.border.subtle}}; border-radius: 3px;"
+            " border: 1px solid {{color.tile.keyEdge|color.border.subtle}}; border-radius: {{sizing.key.radius|3}}px; font-weight: {{style.keyWeight|400}};"
             " color: {{color.tile.keyInk|color.text.primary}}; font-size: 10px; padding: 1px 6px; }"
             "QPushButton:hover { background: {{color.tile.keyHover|color.background.2}}; }");
         connect(m_eqOpen, &QPushButton::clicked, this, &TxProcApplet::openEqAppletRequested);
@@ -366,7 +366,7 @@ TxProcApplet::TxProcApplet(QWidget* parent) : QWidget(parent)
     m_settingsToggle->setAccessibleName(tr("TX processing settings"));
     ThemeManager::instance().applyStyleSheet(m_settingsToggle,
         "QPushButton { background: {{color.tile.key|color.background.1}};"
-        " border: 1px solid {{color.tile.keyEdge|color.border.subtle}}; border-radius: 3px;"
+        " border: 1px solid {{color.tile.keyEdge|color.border.subtle}}; border-radius: {{sizing.key.radius|3}}px;"
         " color: {{color.tile.keyInk|color.text.primary}}; font-size: 10px; font-weight: bold; padding: 2px 4px; }"
         "QPushButton:hover { background: {{color.tile.keyHover|color.background.2}}; }");
     root->addWidget(m_settingsToggle);

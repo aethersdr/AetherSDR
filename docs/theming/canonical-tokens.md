@@ -134,6 +134,7 @@ band of reserved-but-empty space above the old strip for as long as they matched
 | `color.titlebar.menu.background` | `#eb0f0f1a` | application (☰) menu panels: `background.0` at 0.92 alpha over the see-through rounded menu window |
 | `color.menu.glass`, `.edge`, `.ink`, `.selected`, `.separator` | AetherSDR 2027 only | the same menu panels as glass: fill (gradient, 0.98 alpha), outline, text, selected row (a gradient with cyan top and bottom edges) and divider. Right-click menus and button menus take them too (`GlassMenus.h`). Without them the ☰ menu uses `color.titlebar.menu.background`, and other menus keep their own look |
 | `color.tile.*` | AetherSDR 2027 only, in the `applet` and `canon/applet` scopes | applets as glass: `clear` (see-through fill), `well` and `field` (recesses), `ink`, `inkSoft`, `muted`, `off`, `accent`, `line`, `lineHi`, an idle key (`key`, `keyInk`, `keyEdge`, `keyHover`), a lit one (`on`, `onInk`, `onEdge`) and a toggle (`toggle…`), and `good`, `warn` and `danger` keys with their `…Ink`, `…Edge` and `…Hover`. Name each with its flat color: `{{color.tile.key\|color.background.2}}` |
+| `color.key.on`, `.onInk`, `.onEdge` | AetherSDR 2027 only | a switched-on key outside the applets: fill, text and edge. Other themes use the fallback in the sheet |
 | `color.titlebar.otherTx.background` | `#ffffff` | "other station transmitting" badge fill, under `color.accent.danger` text |
 | `color.titlebar.applet.glyph` | `#c8d8e8` | settings gear in an applet's title bar. The bar is light in Default Light, so its gear and connection light are dark there |
 | `color.titlebar.applet.glyph.hover` | `#ffffff` | the gear, hovered |
@@ -366,7 +367,7 @@ carry the tokens so a derived theme can use them, but paint the flat flag.
 | `color.vfoFlag.txGem`, `.txGemHot` | the TX badge, assigned and on the air |
 | `color.vfoFlag.tabLine`, `.tabOnLine`, `.tabOnInk` | the open tab, and a closed DSP tab with something running |
 | `color.vfoFlag.key`, `.keyHover`, `.keyOff` | a button at rest (gradient), hovered and unavailable |
-| `color.vfoFlag.keyGreen`, `.keyBlue`, `.keyAmber`, `.keyRed` | a lit button (gradients). `.keyGreenEdge`, `.keyAmberEdge` and `.keyRedEdge` are their edges, and `.keyAmberInk` the text on amber |
+| `color.vfoFlag.keyGreen`, `.keyBlue`, `.keyAmber`, `.keyRed` | a lit button (gradients). On AetherSDR 2027 the green and blue keys are both AetherTX's blue. `.keyGreenEdge`, `.keyAmberEdge` and `.keyRedEdge` are their edges, and `.keyAmberInk` the text on amber |
 | `color.vfoFlag.pill` | the frequency beside a collapsed flag (gradient) |
 
 ### Clear Obsidian glass (scopes `canon`, `dialog`, `canon/aetherTx`)
@@ -394,7 +395,7 @@ Message boxes, text prompts and other plain `QDialog`s are dressed from the
 | `color.canon.keyOnDark` | a switched-on button with a red or amber label (gradient) |
 | `color.canon.keyLit` | the selected AetherVoice mode (gradient) |
 | `color.canon.tabOn` | the selected stage (gradient) |
-| `color.canon.keyTop`, `.keyBottom` | the two ends of a settings button |
+| `color.canon.keyTop`, `.keyBottom` | the two ends of a plain button, for a fill that cannot be `.key` |
 | `color.canon.keyEdge` | the edge of an AetherVoice mode button |
 | `color.canon.wave`, `.waveRms` | the waveform, until the operator picks a spectrum color, and its average |
 
@@ -433,6 +434,8 @@ scopes `canon/aetherRx` and `canon/terrainAnalysis`.
 | `sizing.panel.cornerRadius` | 4 |
 | `sizing.border.subtle` | 1 |
 | `sizing.border.strong` | 2 |
+| `sizing.key.radius` | 6, AetherSDR 2027 only. A button rule names it as `{{sizing.key.radius\|3}}px`, with its own corner as the fallback |
+| `style.keyWeight` | `"600"`, AetherSDR 2027 only. The weight of a button's label, as `{{style.keyWeight\|400}}` |
 
 ## Token count summary
 

@@ -34,9 +34,9 @@ constexpr const char* kCallsignStyle =
 // SHARED and NO DATA draw the toggle tokens (#7939). OFFLINE is the link state,
 // not a disabled control, so it draws the primary text colour (#7955).
 constexpr const char* kPillFlowing =
-    "QLabel { background: {{color.tile.good|color.toggle.success.background.checked}}; "
-    "color: {{color.tile.goodInk|color.toggle.success.foreground.checked}}; "
-    "border: 1px solid {{color.tile.goodEdge|color.toggle.success.border.checked}}; border-radius: 3px; font-size: 9px; "
+    "QLabel { background: {{color.tile.ok|color.toggle.success.background.checked}}; "
+    "color: {{color.tile.okInk|color.toggle.success.foreground.checked}}; "
+    "border: 1px solid {{color.tile.okEdge|color.toggle.success.border.checked}}; border-radius: 3px; font-size: 9px; "
     "font-weight: bold; padding: 2px 6px; }";
 constexpr const char* kPillStalled =
     "QLabel { background: {{color.tile.warn|color.toggle.warning.background.checked}}; "

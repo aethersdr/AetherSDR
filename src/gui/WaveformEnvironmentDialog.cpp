@@ -43,7 +43,7 @@ constexpr const char* kEnvironmentStyle =
     "QLineEdit:focus { border-color: {{color.canon.aqua}}; }"
     "QLineEdit:disabled { color: {{color.canon.muted}}; border-color: {{color.canon.line}}; }"
     "QPushButton { background: {{color.canon.key|color.canon.control}}; color: {{color.canon.keyInk|color.canon.cyan}};"
-    " border: 1px solid {{color.canon.lineHi}}; border-radius: 4px; padding: 6px 16px;"
+    " border: 1px solid {{color.canon.lineHi}}; border-radius: {{sizing.key.radius|4}}px; padding: 6px 16px;"
     " font-size: 12px; font-weight: bold; }"
     "QPushButton:hover { background: {{color.canon.key|color.canon.nested}}; color: {{color.canon.aqua}}; }"
     "QPushButton:focus { border-color: {{color.canon.aqua}}; }"

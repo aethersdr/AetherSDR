@@ -22,7 +22,7 @@ namespace {
 
 const QString kEnableStyle =
     "QPushButton {"
-    "  background: {{color.tile.key|#1a2a3a}}; border: 1px solid {{color.tile.keyEdge|#205070}}; border-radius: 3px;"
+    "  background: {{color.tile.key|#1a2a3a}}; border: 1px solid {{color.tile.keyEdge|#205070}}; border-radius: {{sizing.key.radius|3}}px;"
     "  color: {{color.tile.keyInk|#c8d8e8}}; font-size: 11px; font-weight: bold; padding: 2px 10px;"
     "}"
     "QPushButton:hover { background: {{color.tile.keyHover|#204060}}; }"
@@ -32,7 +32,7 @@ const QString kEnableStyle =
 
 const QString kModeStyle = QStringLiteral(
     "QPushButton {"
-    "  background: {{color.tile.key|#1a2a3a}}; border: 1px solid {{color.tile.keyEdge|#2a4458}}; border-radius: 3px;"
+    "  background: {{color.tile.key|#1a2a3a}}; border: 1px solid {{color.tile.keyEdge|#2a4458}}; border-radius: {{sizing.key.radius|3}}px;"
     "  color: {{color.tile.keyInk|#8aa8c0}}; font-size: 11px; font-weight: bold;"
     "  padding: 3px 14px; min-width: 26px;"
     "}"

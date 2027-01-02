@@ -26,13 +26,13 @@ namespace AetherSDR {
 
 static const QString kBtnOff =
     "QPushButton { background: {{color.tile.key|#1a2a3a}}; color: {{color.tile.muted|#8090a0}}; "
-    "border: 1px solid {{color.tile.keyEdge|#205070}}; padding: 2px 8px; border-radius: 3px; font-size: 10px; }";
+    "border: 1px solid {{color.tile.keyEdge|#205070}}; padding: 2px 8px; border-radius: {{sizing.key.radius|3}}px; font-weight: {{style.keyWeight|400}}; font-size: 10px; }";
 static const QString kBtnOn =
     "QPushButton { background: {{color.tile.on|#00b4d8}}; color: {{color.tile.onInk|#0f0f1a}}; font-weight: bold; "
     "border: 1px solid {{color.tile.onEdge|#008ba8}}; padding: 2px 8px; border-radius: 3px; font-size: 10px; }";
 static const QString kPubBtn =
     "QPushButton { background: {{color.tile.key|#1a2a3a}}; color: {{color.tile.keyInk|#c8d8e8}}; "
-    "border: 1px solid {{color.tile.keyEdge|#306080}}; padding: 4px 6px; border-radius: 3px; font-size: 10px; }"
+    "border: 1px solid {{color.tile.keyEdge|#306080}}; padding: 4px 6px; border-radius: {{sizing.key.radius|3}}px; font-weight: {{style.keyWeight|400}}; font-size: 10px; }"
     "QPushButton:hover { background: {{color.tile.keyHover|#203850}}; }"
     "QPushButton:pressed { background: {{color.tile.on|#00b4d8}}; color: {{color.tile.onInk|#0f0f1a}}; }";
 

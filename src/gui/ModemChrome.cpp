@@ -1,4 +1,5 @@
 #include "ModemChrome.h"
+#include "RoundedMenu.h"
 #include "CanonIndicators.h"
 #include "core/ThemeManager.h"
 
@@ -25,7 +26,7 @@ struct Palette {
     const char* accent; const char* accentBright; const char* textBright;
     const char* fieldText; const char* field;
     // The sheet's former literals, by role.
-    std::pair<const char*, const char*> literals[25];
+    std::pair<const char*, const char*> literals[27];
 };
 
 const Palette& palette(Look look)
@@ -39,8 +40,11 @@ const Palette& palette(Look look)
         {{"@radioFill@", "#08111d"}, {"@radioFillChecked@", "#132d26"},
          {"@checkEdge@", "#34533c"}, {"@checkFill@", "#0d1a18"},
          {"@checkFillChecked@", "#5ebd69"}, {"@buttonText@", Colour::Text},
-         {"@buttonTop@", "#142235"}, {"@buttonBottom@", "#0b1625"},
-         {"@buttonHoverEdge@", "#3c526d"}, {"@disabledEdge@", "#1d2a3c"},
+         {"@buttonFill@", "qlineargradient(x1:0,y1:0,x2:0,y2:1, stop:0 #142235, stop:1 #0b1625)"},
+         {"@buttonHoverEdge@", "#3c526d"},
+         {"@buttonOnText@", "{{color.meter.gainReduction}}"}, {"@buttonOnFill@", "{{color.background.tx}}"},
+         {"@buttonOnEdge@", "{{color.meter.gainReduction}}"},
+         {"@disabledEdge@", "#1d2a3c"},
          {"@disabledFill@", "#0b1522"}, {"@tabCheckedText@", "#d4deea"},
          {"@tabCheckedFill@", "#0d1c20"}, {"@tabDisabledText@", "#7f8b9e"},
          {"@inputFill@", "#0b1625"}, {"@selection@", "#1b3650"},
@@ -60,9 +64,12 @@ const Palette& palette(Look look)
         {{"@radioFill@", "{{color.canon.control}}"}, {"@radioFillChecked@", "{{color.canon.nested}}"},
          {"@checkEdge@", "{{color.canon.lineHi}}"}, {"@checkFill@", "{{color.canon.control}}"},
          {"@checkFillChecked@", "{{color.canon.cyan}}"}, {"@buttonText@", "{{color.canon.keyInk|color.canon.cyan}}"},
-         {"@buttonTop@", "{{color.canon.keyTop|color.canon.control}}"},
-         {"@buttonBottom@", "{{color.canon.keyBottom|color.canon.control}}"},
-         {"@buttonHoverEdge@", "{{color.canon.aqua}}"}, {"@disabledEdge@", "{{color.canon.line}}"},
+         {"@buttonFill@", "qlineargradient(x1:0,y1:0,x2:0,y2:1, stop:0 {{color.canon.keyTop|color.canon.control}},"
+                          " stop:1 {{color.canon.keyBottom|color.canon.control}})"},
+         {"@buttonHoverEdge@", "{{color.canon.aqua}}"},
+         {"@buttonOnText@", "{{color.meter.gainReduction}}"}, {"@buttonOnFill@", "{{color.background.tx}}"},
+         {"@buttonOnEdge@", "{{color.meter.gainReduction}}"},
+         {"@disabledEdge@", "{{color.canon.line}}"},
          {"@disabledFill@", "{{color.canon.control}}"}, {"@tabCheckedText@", "{{color.canon.aqua}}"},
          {"@tabCheckedFill@", "{{color.canon.tabOn|color.canon.nested}}"}, {"@tabDisabledText@", "{{color.canon.muted}}"},
          {"@inputFill@", "{{color.canon.control}}"}, {"@selection@", "{{color.canon.nested}}"},
@@ -194,8 +201,7 @@ QCheckBox::indicator:checked {
 }
 QPushButton {
     color: @buttonText@;
-    background: qlineargradient(x1:0,y1:0,x2:0,y2:1,
-        stop:0 @buttonTop@, stop:1 @buttonBottom@);
+    background: @buttonFill@;
     border: 1px solid %17;
     border-radius: %7px;
     padding: %21px %22px;
@@ -221,9 +227,9 @@ QPushButton:hover {
    this is shared chrome and the next checkable button added under it may
    not be so lucky. */
 QPushButton:checked {
-    color: {{color.meter.gainReduction}};
-    background: {{color.background.tx}};
-    border: 1px solid {{color.meter.gainReduction}};
+    color: @buttonOnText@;
+    background: @buttonOnFill@;
+    border: 1px solid @buttonOnEdge@;
 }
 QPushButton:disabled {
     color: %11;
@@ -397,6 +403,16 @@ QScrollBar::sub-line:vertical {
         .arg(handleSize)                           // 37
         .arg((handleSize - grooveHeight) / 2 + 1)  // 38
         .arg(handleSize / 2);                      // 39
+    if (look == Look::Canon && glassMenus()) {
+        // AetherTX's glass keys (StageControls.h).
+        static constexpr std::pair<const char*, const char*> kGlassKeys[] = {
+            {"@buttonFill@", "{{color.canon.key}}"}, {"@disabledFill@", "{{color.canon.key}}"},
+            {"@buttonOnText@", "{{color.canon.keyOnInk}}"}, {"@buttonOnFill@", "{{color.canon.keyOn}}"},
+            {"@buttonOnEdge@", "{{color.canon.cyan}}"}};
+        for (const auto& [slot, value] : kGlassKeys) {
+            sheet.replace(QLatin1String(slot), QLatin1String(value));
+        }
+    }
     for (const auto& [slot, value] : c.literals) {
         sheet.replace(QLatin1String(slot), QLatin1String(value));
     }

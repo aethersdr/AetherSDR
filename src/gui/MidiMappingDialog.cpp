@@ -154,11 +154,11 @@ QString midiMappingSheet()
 // {{token}} templates: apply via ThemeManager::applyStyleSheet.
 static const QString kBtnGlyphStyle =
     "QPushButton { background: {{color.canon.key|color.canon.control}}; color: {{color.canon.keyInk|color.canon.cyan}}; "
-    "border: 1px solid {{color.canon.lineHi}}; padding: 0; border-radius: 4px; }"
+    "border: 1px solid {{color.canon.lineHi}}; padding: 0; border-radius: {{sizing.key.radius|4}}px; font-weight: {{style.keyWeight|400}}; }"
     "QPushButton:hover { background: {{color.canon.key|color.canon.nested}}; color: {{color.canon.aqua}}; }";
 static const QString kBtnGlyphDestructiveStyle =
     QStringLiteral("QPushButton { background: {{color.canon.key|color.canon.control}}; "
-    "border: 1px solid {{color.canon.lineHi}}; padding: 0; border-radius: 4px; font-weight: bold; }"
+    "border: 1px solid {{color.canon.lineHi}}; padding: 0; border-radius: {{sizing.key.radius|4}}px; font-weight: bold; }"
     "QPushButton:hover { background: {{color.canon.key|color.canon.nested}}; }")
     + canonDestructiveButtonRules(QStringLiteral("color.canon.lineHi"));
 

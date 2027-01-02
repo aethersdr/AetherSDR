@@ -1,4 +1,7 @@
 #include "SpectrumWidget.h"
+#include "RoundedMenu.h"
+#include "PanMenuGlass.h"
+#include "CanonIndicators.h"
 #include "models/DiversityPairPolicy.h"
 #include "SpectrumTraceBins.h"
 #include "SpectrumChromeGeometry.h"
@@ -2589,6 +2592,12 @@ SpectrumWidget::SpectrumWidget(QWidget* parent)
         "QPushButton:disabled { background: {{color.spectrum.zoomButton.disabled.background}};"
         " border-color: {{color.spectrum.zoomButton.disabled.border}};"
         " color: {{color.spectrum.zoomButton.disabled.text}}; }";
+    // On glass themes, the keys of the button strip beside them (PanMenuGlass.h).
+    const auto zoomStyle = [] {
+        return glassMenus() ? panmenu::keySheet(11) + QStringLiteral(
+                                  "QPushButton { margin: 0; min-width: 0; }")
+                            : kZoomBtnStyle;
+    };
 
     // objectName + accessibleName let the automation bridge target these by a
     // stable handle instead of the visible label \u2014 notably zoom-out, whose glyph
@@ -2598,7 +2607,7 @@ SpectrumWidget::SpectrumWidget(QWidget* parent)
         btn->setObjectName(objName);
         btn->setAccessibleName(a11y);
         btn->setFixedSize(22, 22);
-        AetherSDR::ThemeManager::instance().applyStyleSheet(btn, kZoomBtnStyle);
+        applyCanonSheet(btn, zoomStyle);
         btn->setCursor(Qt::PointingHandCursor);
         return btn;
     };
@@ -2609,7 +2618,7 @@ SpectrumWidget::SpectrumWidget(QWidget* parent)
         tr("Switches the displayed spectrum and waterfall between Flex and KiwiSDR. Audio and meters are unchanged."));
     m_kiwiSdrDisplaySourceBtn->setCheckable(true);
     m_kiwiSdrDisplaySourceBtn->setFixedSize(46, 22);
-    AetherSDR::ThemeManager::instance().applyStyleSheet(m_kiwiSdrDisplaySourceBtn, kZoomBtnStyle);
+    applyCanonSheet(m_kiwiSdrDisplaySourceBtn, zoomStyle);
     m_kiwiSdrDisplaySourceBtn->setCursor(Qt::PointingHandCursor);
     m_kiwiSdrDisplaySourceBtn->setToolTip(
         tr("Show Flex or KiwiSDR spectrum/waterfall. Audio and meters are unchanged."));
