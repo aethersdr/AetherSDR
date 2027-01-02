@@ -5,6 +5,7 @@
 #include <QPointer>
 #include <QScopeGuard>
 #include <QThread>
+#include <QTimer>
 
 namespace AetherSDR {
 
@@ -38,6 +39,53 @@ void RadioModel::retireObservedSlice(int id, bool keepForeign)
     syncDigitalVoiceTxSelection();
     if (!alive || session != controlSession()) { return; }
     if (!keepForeign && (retired || foreignRemoved)) { emit slotOccupancyChanged(id); }
+}
+
+// Turning diversity on, a Flex pans the pair hard left and hard right. Turning
+// it off, it can leave the remaining slice there. Only an end asked for here is
+// corrected, and only once the radio has confirmed it. Either slice may be the
+// one left, so both are noted.
+void RadioModel::expectDiversityEnd(SliceModel* slice)
+{
+    if (!slice || !(slice->isDiversityParent() || slice->isDiversityChild())) { return; }
+    const auto note = [this](SliceModel* s) {
+        DiversityEnd end{s, controlSession(), s->audioPanRevision(), ++m_diversityEndRequests, {}};
+        end.since.start();
+        m_diversityEnds.insert(s->sliceId(), end);
+    };
+    note(slice);
+    SliceModel* partner = this->slice(slice->diversityIndex());
+    if (partner && partner != slice && partner->diversityIndex() == slice->sliceId()
+        && (partner->isDiversityParent() || partner->isDiversityChild())) {
+        note(partner);
+    }
+}
+
+// The radio's reports about the end come in one burst that disagrees with itself
+// (FLEX-8600, within 10 ms: 50 then 0, 0 then 50, or 0 throughout). Wait it out,
+// then correct once, unless something newer has decided the pan.
+void RadioModel::centerPanOnceReportsSettle(int sliceId)
+{
+    constexpr qint64 kConfirmMs = 5000;
+    constexpr int kSettleMs = 250;
+    const auto pending = m_diversityEnds.constFind(sliceId);
+    if (pending == m_diversityEnds.cend()) { return; }
+    if (pending->since.elapsed() > kConfirmMs) {
+        m_diversityEnds.erase(pending);
+        return;
+    }
+    QTimer::singleShot(kSettleMs, this, [this, sliceId, request = pending->request] {
+        const auto it = m_diversityEnds.constFind(sliceId);
+        if (it == m_diversityEnds.cend() || it->request != request) { return; }
+        const DiversityEnd end = *it;
+        m_diversityEnds.erase(it);
+        SliceModel* s = end.slice;
+        if (!s || slice(sliceId) != s || !controlSessionCurrent(end.session)
+            || s->audioPanRevision() != end.panRevision
+            || s->isDiversityParent() || s->isDiversityChild()
+            || profileLoadRadioStateWritesHeld()) { return; }
+        s->centerAudioPan();
+    });
 }
 
 void RadioModel::applySliceObservation(const SliceObservation& observation, bool fenced)
@@ -168,8 +216,10 @@ void RadioModel::applySliceObservation(const SliceObservation& observation, bool
     const auto currentSlice = [&] { return current() && s && slice(id) == s; };
     s->setControlPolicy(m_backend ? m_backend->receiveControlPolicy() : ReceiveControlPolicy::Optimistic);
     if (!currentSlice()) { return; }   // a newer report for this slice ran meanwhile
+    const bool wasPaired = s->isDiversityParent() || s->isDiversityChild();
     s->applyChanges(values);
     if (!currentSlice()) { return; }
+    if (wasPaired && !s->isDiversityParent() && !s->isDiversityChild()) { centerPanOnceReportsSettle(id); }
     selectSoleValidTxAntennaIfNeeded(s, values.txAntenna.has_value());
     if (!currentSlice()) { return; }
     m_meterModel.setActiveTxSlice(activeTxSliceNum());

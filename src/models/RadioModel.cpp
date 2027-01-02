@@ -7117,6 +7117,7 @@ bool RadioModel::addSliceOnPan(const QString& panId, double freqMhz)
 
 bool RadioModel::removeSlice(int sliceId)
 {
+    expectDiversityEnd(slice(sliceId));
     return dispatchSliceRemoval(slice(sliceId), controlSession());
 }
 
@@ -8537,6 +8538,7 @@ void RadioModel::stageSessionModelsForReconnect()
         }
     }
     m_slices.clear();
+    m_diversityEnds.clear();
 
     for (auto it = m_panadapters.cbegin(); it != m_panadapters.cend(); ++it) {
         if (it.value()) {
@@ -12029,6 +12031,10 @@ void RadioModel::dispatchSliceControl(const SliceControlRequest& request)
     const bool noticeEligible = request.origin == SliceControlRequest::Origin::Operator
         && !(request.field == SliceControlRequest::Field::TxSlice
              && !backendCapabilities().canTransmit);
+    if (request.field == SliceControlRequest::Field::Diversity && request.valid()) {
+        if (std::get<bool>(request.value)) { m_diversityEnds.remove(source->sliceId()); }
+        else { expectDiversityEnd(source); }
+    }
     const ReceiveDispatch result = request.valid()
         ? m_backend->requestSliceControl(source->sliceId(), request)
         : ReceiveDispatch::Unsupported;
