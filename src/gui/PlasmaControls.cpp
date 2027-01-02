@@ -1,5 +1,6 @@
 #include "PlasmaControls.h"
 
+#include "CanonWindow.h"
 #include "PlasmaArtwork.h"
 #include "PlasmaPanel.h"
 #include "PlasmaSheet.h"
@@ -118,6 +119,7 @@ void PlasmaControls::install()
     state().style = style;
     QApplication::setStyle(style);
     ThemeManager::instance().setArtworkHooks(followTheme, filterSheet);
+    CanonGround::instance().setArtwork(&PlasmaPanel::active, &PlasmaPanel::paintGround);
     followTheme();
 }
 

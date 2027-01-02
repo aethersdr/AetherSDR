@@ -53,12 +53,16 @@ public:
     // glass. For a body that sets a sheet of its own: put these before it.
     static QString bodyRules(const QWidget* scope);
 
+    // For a ground inside an applet, which a Plasma Style draws (PlasmaPanel).
+    void leaveArtworkToApplet() { m_inApplet = true; }
+
 protected:
     void paintEvent(QPaintEvent* event) override;
     bool eventFilter(QObject* watched, QEvent* event) override;
 
 private:
     void refresh();
+    bool showsArtwork() const;
 
     QWidget*                 m_body;
     FramelessWindowTitleBar* m_titleBar;
@@ -66,6 +70,7 @@ private:
     QString                  m_bodyTemplate;   // what this set, to leave a dialog's own sheet alone
     QPixmap                  m_ground;
     QColor                   m_plain;
+    bool                     m_inApplet{false};
     qreal                    m_radius{0.0};
 };
 

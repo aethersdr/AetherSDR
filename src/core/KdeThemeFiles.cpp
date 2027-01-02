@@ -40,7 +40,7 @@ QJsonObject loadKdeThemeDocument(const QString& path, const QString& name, QStri
                                 ? dark : QJsonDocument::fromJson(lightFile.readAll()).object(),
                             dark, name);
     if (themes.first().artwork().contains(QStringLiteral("dialogs/background"))) {
-        makeAppletsSeeThrough(&document);
+        showPanelArtwork(&document);
     }
     return document;
 }

@@ -24,6 +24,9 @@ public:
     static bool active();
     // The colors that show through the panels.
     static QList<QColor> backdropColors();
+    // The ground of a whole window or a panel that is no applet: backdrop and
+    // artwork together. `radius` above 0: a window with see-through corners.
+    static void paintGround(QPainter& p, const QWidget* scope, const QSize& size, qreal radius);
     // Room between two applets, so each reads as a panel of its own.
     static constexpr int kGap = 4;
 
@@ -47,8 +50,6 @@ private:
     void refresh();
     bool isInsideApplet() const;
     bool isInRail() const;
-    void paintBackdrop(QPainter* painter) const;
-    void paintArtwork();
 
     Kind    m_kind;
     QPixmap m_ground;

@@ -95,10 +95,12 @@ CanonWindow::CanonWindow(const QString& title, QWidget* parent, Kind kind)
     connect(closeShortcut, &QShortcut::activated, this, &QDialog::reject);
 
     // The ground is painted from tokens; rebuild it when the theme changes.
-    connect(&tm, &ThemeManager::themeChanged, this, [this] {
+    const auto repaintGround = [this] {
         m_ground = QPixmap();
         update();
-    });
+    };
+    connect(&tm, &ThemeManager::themeChanged, this, repaintGround);
+    connect(&CanonGround::instance(), &CanonGround::changed, this, repaintGround);
 }
 
 void CanonWindow::showAndActivate()
@@ -353,8 +355,24 @@ void paintGlassGround(QPainter& p, const QWidget* scope, const QPainterPath& out
 
 } // namespace
 
+CanonGround& CanonGround::instance()
+{
+    static CanonGround ground;
+    return ground;
+}
+
+void CanonGround::setArtwork(std::function<bool()> available, Painter paint)
+{
+    m_available = std::move(available);
+    m_paint = std::move(paint);
+}
+
 void paintCanonGround(QPainter& p, const QWidget* scope, const QSize& size, qreal radius)
 {
+    if (CanonGround::instance().hasArtwork()) {
+        CanonGround::instance().m_paint(p, scope, size, radius);
+        return;
+    }
     auto& tm = ThemeManager::instance();
     p.save();
     p.setRenderHint(QPainter::Antialiasing, true);

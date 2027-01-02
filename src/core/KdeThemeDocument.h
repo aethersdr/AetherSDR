@@ -28,8 +28,8 @@ QJsonObject kdeThemeDocument(const PlasmaColorScheme& scheme, const QJsonObject&
 // The fill of our panels and groups, which most controls sit on.
 QColor kdePanelColor(const PlasmaColorScheme& scheme);
 
-// Lets the ground behind the applets show, for a style that draws panels there.
-void makeAppletsSeeThrough(QJsonObject* document);
+// Lets the ground behind applets and dialogs show, for a style that draws it.
+void showPanelArtwork(QJsonObject* document);
 
 // The colors a built-in theme document would have as a KDE scheme, for a style
 // that brings none.

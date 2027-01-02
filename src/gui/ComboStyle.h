@@ -72,7 +72,8 @@ inline QString comboStyleTemplate(const QString& extraRules = QString())
         "%1"
         "QComboBox QAbstractItemView { background: {{color.background.1}};"
         " color: {{color.text.primary}};"
-        " selection-background-color: {{color.accent}}; }"
+        " selection-background-color: {{color.accent}};"
+        " selection-color: {{color.list.selectedInk|palette(highlighted-text)}}; }"
         // An EDITABLE combo puts a real QLineEdit inside itself, and without a
         // rule it keeps the platform's own frame and background — a white box
         // inside a dark combo. Neutralised here rather than per caller, because

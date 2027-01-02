@@ -123,6 +123,28 @@ private:
 // container.
 void paintCanonGround(QPainter& p, const QWidget* scope, const QSize& size, qreal radius);
 
+// Lets a theme that brings artwork for windows draw the ground in place of the
+// guide's. Whoever keeps a painted ground drops it on changed().
+class CanonGround : public QObject {
+    Q_OBJECT
+
+public:
+    using Painter = std::function<void(QPainter&, const QWidget* scope, const QSize&, qreal radius)>;
+
+    static CanonGround& instance();
+    void setArtwork(std::function<bool()> available, Painter paint);
+    bool hasArtwork() const { return m_available && m_available(); }
+
+signals:
+    void changed();
+
+private:
+    friend void paintCanonGround(QPainter& p, const QWidget* scope, const QSize& size, qreal radius);
+
+    std::function<bool()> m_available;
+    Painter               m_paint;
+};
+
 // The round close button in a canon surface's top-right corner, styled from
 // color.canon.* tokens. The caller connects clicked() and keeps it placed with
 // placeCanonCloseButton() from its resizeEvent().

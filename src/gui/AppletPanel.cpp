@@ -188,7 +188,7 @@ const QStringList AppletPanel::kDefaultOrder = {
 static void glaze(ContainerWidget* applet)
 {
     theme::setContainer(applet->bodyWidget(), QStringLiteral("applet"));
-    new GlassGround(applet->bodyWidget(), applet->bodyWidget(), nullptr);
+    (new GlassGround(applet->bodyWidget(), applet->bodyWidget(), nullptr))->leaveArtworkToApplet();
     new PlasmaPanel(applet, PlasmaPanel::Kind::Applet);
     theme::setContainer(applet->titleBar(), QStringLiteral("titlebar/applet"));
     applet->titleBar()->setAttribute(Qt::WA_OpaquePaintEvent, false);   // may lie on the panel
@@ -326,7 +326,7 @@ AppletPanel::AppletPanel(QWidget* parent) : QWidget(parent)
     ThemeManager::instance().applyStyleSheet(
         this,
         QStringLiteral("QWidget#appletPanel { background: {{color.background.app}}; }"));
-    new GlassGround(this, nullptr, nullptr);
+    (new GlassGround(this, nullptr, nullptr))->leaveArtworkToApplet();
     new PlasmaPanel(this, PlasmaPanel::Kind::Rail);
 
     setFixedWidth(kRailWidth);
