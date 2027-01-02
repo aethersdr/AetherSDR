@@ -40,6 +40,17 @@ USB and Bluetooth HID controllers need macOS **Input Monitoring** permission. Th
 
 This applies to the [Ulanzi Dial](./ulanzi-dial.md), the Stream Deck+ ([StreamDeck](./streamdeck.md)) and the HID encoders in [USB Control Surfaces](./usb-control-surfaces.md) (RC-28, PowerMate, Contour Shuttle, TMate 2). HID encoders are off by default in **Serial & Controllers** so that the prompt never appears unless you own one, and the Ulanzi Dial asks only once a dial is attached.
 
+### Uninstalling AetherSDR
+
+The DMG has no uninstaller. Use the script from the AetherSDR repository:
+
+1. Quit AetherSDR.
+2. Save [uninstall.sh](https://raw.githubusercontent.com/aethersdr/AetherSDR/main/packaging/macos/uninstall.sh) to your **Downloads** folder.
+3. In **Terminal**, run `bash ~/Downloads/uninstall.sh`, without `sudo`. Enter your Mac administrator password when asked. The script removes the app from **Applications**, the DAX driver and the package receipts, and restarts CoreAudio.
+4. Choose whether to also remove your settings, logs, cache, downloaded models and the passwords and tokens AetherSDR saved in your Keychain. Answer **N** to keep them for a later installation.
+
+The script also removes the libASPL developer files that an older DAX package put in `/usr/local`, as long as that package's receipt still lists them. If CoreAudio cannot restart, reboot to unload the DAX devices.
+
 ## Using AetherSDR on macOS
 
 ### What is different on macOS
