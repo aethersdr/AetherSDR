@@ -183,7 +183,11 @@ int exercise(RemoteControlServer& server, const QString& pin,
              DisplayFeed& feed, bool second, int seconds)
 {
     const int warmup = seconds == 1800 ? 5000 : 1000;
+    // CTest checks a finite number of observations, including the last
+    // asynchronous reply. The benchmark always ends at the fixed deadline.
     const int duration = seconds * 1000;
+    const int deadline = seconds == 1800 ? duration : duration + 250;
+    const int ticks = (warmup + duration) * 30 / 1000;
     int errors = 0;
     std::array<RemoteEngineBackend, 2> viewers;
     std::array<Counts, 4> counts;
@@ -212,13 +216,13 @@ int exercise(RemoteControlServer& server, const QString& pin,
                 const float expected = j == (peak >> i) ? 1000.f : (j == 0 ? float(id - 120) : -125.f);
                 if (bins[j] != expected) { ++errors; break; }
             }
-            errors += !counts[2*i].record(now(), duration, id, warmup);
+            errors += !counts[2*i].record(now(), deadline, id, warmup);
         });
         QObject::connect(&client, &IRadioBackend::receiveWaterfallReady, [&, i](const ReceiveWaterfallRow& row) {
             if (!row.current() || row.mapping.id != "test-pan" || !row.mapping.hasBlack
                 || row.intensity.size() != 2460 || row.intensity[12] != float(row.timecode)
                 || row.autoBlack != 0 || row.lowMhz != 14.0 || row.highMhz != 14.2) { ++errors; }
-            errors += !counts[2*i + 1].record(now(), duration, int(row.timecode), warmup);
+            errors += !counts[2*i + 1].record(now(), deadline, int(row.timecode), warmup);
         });
         RadioConnectRequest request;
         request.serial = pin;
@@ -257,14 +261,14 @@ int exercise(RemoteControlServer& server, const QString& pin,
         std::printf("%s\n", QJsonDocument(output).toJson(QJsonDocument::Compact).constData());
         std::fflush(stdout);
     };
-    while (now() < duration && !errors) {
+    while (now() < deadline && !errors) {
         QCoreApplication::processEvents(QEventLoop::AllEvents, 4);
         const qint64 t = now();
-        if (t >= duration) { break; }
+        if (t >= deadline) { break; }
         // Schedule every tick against the same monotonic origin. A late
         // wake advances one frame, never a burst after the deadline.
         const qint64 tick = frames;
-        if ((t + warmup) * 30 >= tick * 1000) {
+        if (frames < ticks && (t + warmup) * 30 >= tick * 1000) {
             ++frames;
             RemoteDisplayFrame f;
             f.epoch = 1;
@@ -295,7 +299,7 @@ int exercise(RemoteControlServer& server, const QString& pin,
             latency.append(t - started);
             started = -1;
         }
-        if (t >= nextPoll && started < 0) {
+        if (t < duration && t >= nextPoll && started < 0) {
             nextPoll += 250;
             started = t;
             RemoteDisplayTestPeer::poll(viewers[0]);
