@@ -42,6 +42,15 @@ constexpr qint64 kLearnMs = 10000;      // of steering: then it was no passing t
 constexpr qint64 kBeamStillMs = 5000;   // then it has arrived, also where headings come seldom
 constexpr double kBeamStill = 1.0;      // degrees
 
+// Out of a band and back in, as at its edge, isn't another band.
+bool onOtherBand(double fromMhz, double toMhz)
+{
+    const QString from = BandSettings::bandForFrequency(fromMhz);
+    const QString to = BandSettings::bandForFrequency(toMhz);
+    const QString outside = QStringLiteral("GEN");
+    return from != to && ((from != outside && to != outside) || std::abs(toMhz - fromMhz) > 1.0);
+}
+
 qint64 steadyMs()
 {
     return std::chrono::duration_cast<std::chrono::milliseconds>(
@@ -199,12 +208,10 @@ DiversityModel::DiversityModel(RadioModel& radio, QObject* parent)
     // It would keep the second antenna's panadapter.
     connect(&m_radio, &RadioModel::globalProfileAboutToBeStored, this, [this] { letGo(tr("A profile was saved.")); });
     connect(&m_radio, &RadioModel::panBandAboutToDispatch, this, [this](const QString& panId) {
-        // The radio keeps the mute with the band it leaves.
-        if (!m_secondAlone || !m_pan || m_pan->panId() != panId) { return; }
-        m_testing = false;
-        m_kept.second = false;
-        playSecond(false);
-        beginSpot();
+        // The radio keeps the mute with the band it leaves. And it remembers the
+        // band as the last panadapter there was: that has to be the operator's,
+        // not the one with the second antenna's IQ.
+        if (m_pan && m_pan->panId() == panId) { letGo(tr("The band was changed.")); }
     });
     m_clock.start();
     m_thread.start();
@@ -696,6 +703,10 @@ void DiversityModel::spotChanged()
 {
     if (!m_on || !m_slice || !m_pan) { return; }
     if (m_pan->centerMhz() != m_centerMhz) {
+        if (onOtherBand(m_centerMhz, m_pan->centerMhz())) {
+            letGo(tr("The band was changed."));
+            return;
+        }
         // Both antennas on one center, or their samples don't compare.
         m_centerMhz = m_pan->centerMhz();
         if (m_secondHeld) { m_radio.backend()->retuneAntennaIq(m_centerMhz); }

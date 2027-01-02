@@ -428,9 +428,8 @@ private slots:
             QVERIFY(!r.model.isOn() && !r.parent()->audioMute() && r.gaveBack());
         } else if (end == "band") {
             emit r.radio.panBandAboutToDispatch(kPan);
-            QVERIFY(r.model.isOn() && !r.parent()->audioMute() && r.parent()->escEnabled());
-            QTest::qWait(300);
-            QVERIFY(r.model.isOn());
+            QVERIFY(!r.model.isOn() && !r.parent()->audioMute() && r.parent()->escEnabled());
+            QVERIFY(r.sent(QStringLiteral("display panafall remove %1").arg(kHidden)));
         } else if (end == "kiwiNext") {
             r.model.makeWayForExternalReceiver(kPan);  // before it saves the mute
             QVERIFY(!r.model.isOn() && !r.parent()->audioMute() && r.gaveBack());
