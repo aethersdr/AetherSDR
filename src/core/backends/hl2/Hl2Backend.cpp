@@ -4339,36 +4339,55 @@ void Hl2Backend::applyOwedDriveCeiling()
     if (m_driveCeilingRaiseOwed && !transmittingForDriveCeiling()) {
         refreshDriveCeiling();
     }
-    if (m_powerCapOwed >= 0 && !transmittingForDriveCeiling()) {
-        setTransmitPowerCap(m_powerCapOwed);
+    if (m_powerCapOwed && !transmittingForDriveCeiling()) {
+        setTransmitPowerCap(*m_powerCapOwed);
     }
 }
 
 void Hl2Backend::setTransmitPowerCap(int percent)
 {
-    const int cap = std::clamp(percent, 0, 100);
+    const int cap = percent < 0 ? -1 : std::min(percent, 100);
     // A lower cap applies at once; a raise or a lift waits for the end of the over.
-    const bool raises = m_powerCapPercent > 0 && (cap == 0 || cap > m_powerCapPercent);
+    const bool raises = capHeld() && (cap < 0 || cap > m_powerCapPercent);
     if (raises && transmittingForDriveCeiling()) {
         m_powerCapOwed = cap;
         return;
     }
-    m_powerCapOwed = -1;
+    m_powerCapOwed.reset();
     if (cap == m_powerCapPercent) {
         return;
     }
+    const bool lifted = capHeld() && cap < 0;
     m_powerCapPercent = cap;
+    if (lifted) {
+        // Nothing was stored while capped: the current band's own setting applies again.
+        recallBandDriveAfterCap();
+    }
     if (m_driveRequestPercent >= 0) {
         setTxDriveLevel(driveLevelFor(m_driveRequestPercent));
     }
     qCInfo(lcHl2) << "HL2: transmit power cap"
-                  << (cap > 0 ? QString::number(cap) + QStringLiteral(" %") : QStringLiteral("none"));
+                  << (cap >= 0 ? QString::number(cap) + QStringLiteral(" %") : QStringLiteral("none"));
     reportDrive();
+}
+
+void Hl2Backend::recallBandDriveAfterCap()
+{
+    if (m_currentBandKey.isEmpty()) {
+        return;
+    }
+    const int drive = m_driveByBand.value(m_currentBandKey, m_driveDefaultPercent);
+    if (drive >= 0 && m_txRoute == hl2::TxRoute::Ant && !m_tuning) {
+        m_rfPowerPercent = drive;
+        m_driveRequestPercent = drive;
+    }
+    applyTuneMemoryFor(m_currentBandKey);
+    notifyOperatingStateChanged();
 }
 
 int Hl2Backend::reportedDrivePercent(int percent) const noexcept
 {
-    return m_powerCapPercent > 0 ? std::min(percent, m_powerCapPercent) : percent;
+    return capHeld() ? std::min(percent, m_powerCapPercent) : percent;
 }
 
 void Hl2Backend::reportDrive()
@@ -5154,6 +5173,10 @@ bool Hl2Backend::recordTunePower(int percent)
         return false;
     }
     m_tunePowerPercent = clamped;
+    // Under a power cap the tune power belongs to the transverter, not to the band.
+    if (capHeld()) {
+        return true;
+    }
     if (!m_currentBandKey.isEmpty()) {
         m_tuneByBand.insert(m_currentBandKey, clamped);
     }
@@ -5231,7 +5254,7 @@ int Hl2Backend::driveLevelFor(int percent) const noexcept
     if (m_heldCeilingPercent) {
         clamped = std::min(clamped, *m_heldCeilingPercent);
     }
-    if (m_powerCapPercent > 0) {
+    if (capHeld()) {
         clamped = std::min(clamped, m_powerCapPercent);
     }
     return clamped * kTxDriveMax / 100;
@@ -5432,7 +5455,7 @@ void Hl2Backend::setTxPower(int percent)
     // Under a power cap the setting belongs to the transverter, not to the band.
     const bool operatorChange = !m_applyingBandMemory
                                 && clamped != m_rfPowerPercent
-                                && m_powerCapPercent == 0;
+                                && !capHeld();
     m_rfPowerPercent = clamped;
     if (!m_applyingBandMemory) {
         reportDrive();
@@ -6825,7 +6848,15 @@ void Hl2Backend::replayRestoredSession()
     }
     const double usableHz = m_sampleRateHz / 2.0 * kUsablePassbandFraction;
     m_replayUnreopened.clear();
-    for (std::size_t i = m_rx.size(); i < m_restoredReceivers.size(); ++i) {
+    // Under a power cap a client transverter holds the one open slice.
+    if (capHeld() && m_rx.size() < m_restoredReceivers.size()) {
+        m_replayUnreopened.assign(m_restoredReceivers.begin()
+                                      + static_cast<std::ptrdiff_t>(m_rx.size()),
+                                  m_restoredReceivers.end());
+        qCInfo(lcHl2) << "HL2 restore:" << m_replayUnreopened.size()
+                      << "remembered receiver(s) not reopened while a transverter is active";
+    }
+    for (std::size_t i = m_rx.size(); !capHeld() && i < m_restoredReceivers.size(); ++i) {
         Receiver seed = m_restoredReceivers[i];
         if (std::abs(rxTunedHz(seed) - seed.ncoHz) > usableHz) {
             seed.ncoHz = rxTunedHz(seed);
@@ -6885,7 +6916,9 @@ RestoredRadioState Hl2Backend::currentOperatingState() const
                 m_lnaGainDb, m_lnaSessionPin,
                 m_lnaDbByBand.contains(m_currentBandKey),
                 m_lnaDbByBand.value(m_currentBandKey)));
-        driveByBand.insert(m_currentBandKey, m_rfPowerPercent);
+        if (!capHeld()) {
+            driveByBand.insert(m_currentBandKey, m_rfPowerPercent);
+        }
     }
 
     QJsonObject rfGain{{QStringLiteral("lnaDbByBand"), lnaByBand},
@@ -7200,7 +7233,7 @@ void Hl2Backend::rememberCurrentBandState()
             m_lnaGainDb, m_lnaSessionPin,
             m_lnaDbByBand.contains(m_currentBandKey),
             m_lnaDbByBand.value(m_currentBandKey)));
-    if (m_powerCapPercent == 0) {
+    if (!capHeld()) {
         m_driveByBand.insert(m_currentBandKey, m_rfPowerPercent);
     }
 }

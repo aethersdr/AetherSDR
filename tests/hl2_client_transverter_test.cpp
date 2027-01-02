@@ -22,6 +22,7 @@
 
 #include <QCoreApplication>
 #include <QEvent>
+#include <QJsonObject>
 #include <QSignalSpy>
 
 #include <cmath>
@@ -73,6 +74,20 @@ struct Hl2DriveCeilingTestAccess {
     static void radioPtt(Hl2Backend& b, bool keyed) { b.onRadioPttChanged(keyed, false); }
     // The drive register, as hl2_drive_ceiling_test reads it while the radio's PTT is down.
     static int reg(const Hl2Backend& b) { return b.m_txDriveRegister; }
+    static int rfPowerPercent(const Hl2Backend& b) { return b.m_rfPowerPercent; }
+    // A remembered session with one receiver more than is open, replayed.
+    static std::size_t replayOneExtra(Hl2Backend& b)
+    {
+        b.m_restoredReceivers.assign(b.m_rx.size() + 1, b.m_rx.empty() ? Hl2Backend::Receiver{} : b.m_rx.front());
+        b.m_sessionReplayPending = true;
+        b.replayRestoredSession();
+        return b.m_replayUnreopened.size();
+    }
+    static std::size_t receivers(const Hl2Backend& b) { return b.m_rx.size(); }
+    static QJsonObject txSetpoints(const Hl2Backend& b)
+    {
+        return b.currentOperatingState().extension.value(QStringLiteral("txSetpoints")).toObject();
+    }
     static void expireTxTail(Hl2Backend& b)
     {
         b.m_txTailTimer->stop();
@@ -172,6 +187,26 @@ ClientTransverter threeCm()
     return t;
 }
 
+// The 2 m transverter with no Max Power: receive-only.
+ClientTransverter twoMetresReceiveOnly()
+{
+    ClientTransverter t = twoMetres();
+    t.maxPowerPercent = 0;
+    return t;
+}
+
+// A 2 m transverter on part of 10 m only (IF 28.5-29.0), 5 % Max Power.
+ClientTransverter narrowIf()
+{
+    ClientTransverter t;
+    t.name = QStringLiteral("2m-narrow");
+    t.ifLowMhz = 28.5;
+    t.ifHighMhz = 29.0;
+    t.rxLoMhz = 115.5;
+    t.maxPowerPercent = 5;
+    return t;
+}
+
 struct Fixture {
     RadioModel radio;
     ForwardingBackend* backend{nullptr};
@@ -252,8 +287,11 @@ void writtenDriveIsReported()
     b.setTxPower(60);
     check(Access::wireDrive(b) == driveFor(10) && Access::bandDrive(b, Access::band(b)) == 40,
           "a setting under a cap is held at it and does not become the band's memory");
+    b.setTransmitPowerCap(-1);
+    check(Access::wireDrive(b) == driveFor(40) && Access::rfPowerPercent(b) == 40,
+          "lifting the cap with no band change recalls the band's own 40 %");
     b.setTransmitPowerCap(0);
-    check(Access::wireDrive(b) == driveFor(60), "lifting the cap writes the setting again");
+    check(Access::wireDrive(b) == 0, "a cap of 0 is no drive, not no cap");
 }
 
 void tuneTranslatesOnTheHl2()
@@ -292,7 +330,7 @@ void capHoldsAgainstBandMemory()
 
     Access::radioPtt(f.backend->inner, true);
     check(Access::reg(f.backend->inner) == driveFor(5), "the HL2's own PTT keys at the cap");
-    f.backend->inner.setTransmitPowerCap(0);
+    f.backend->inner.setTransmitPowerCap(-1);
     check(Access::reg(f.backend->inner) == driveFor(5), "a lift asked for while the radio's PTT is down waits");
     f.backend->inner.setTransmitPowerCap(5);
     Access::radioPtt(f.backend->inner, false);
@@ -303,6 +341,76 @@ void capHoldsAgainstBandMemory()
     check(!f.active(), "a native tune off the IF leaves the transverter");
     check(f.wire() == driveFor(100) && Access::bandDrive(f.backend->inner, QStringLiteral("20m")) == 100,
           "back on 20 m, unkeyed and off the IF, 20 m's own 100 % applies again");
+}
+
+// A receive-only transverter holds the drive at 0 on every path, the HL2's own
+// PTT included, and after its row is disabled on the IF until the radio leaves it.
+void receiveOnlyHoldsZeroDrive()
+{
+    Fixture f;
+    f.radio.setClientTransverters({twoMetresReceiveOnly()});
+    f.slice->setFrequency(144.300);
+    check(f.active() && !f.active()->canTransmit(), "the receive-only 2 m transverter is active");
+    check(f.wire() == 0 && Access::reg(f.backend->inner) == 0,
+          "on the IF band the drive is 0, not 10 m's stored 80 %");
+    Access::radioPtt(f.backend->inner, true);
+    check(Access::reg(f.backend->inner) == 0, "the HL2's own PTT (or its CW key) keys at drive 0");
+    Access::radioPtt(f.backend->inner, false);
+
+    ClientTransverter disabled = twoMetresReceiveOnly();
+    disabled.enabled = false;
+    f.radio.setClientTransverters({disabled});
+    check(!f.active() && Access::reg(f.backend->inner) == 0,
+          "disabling the row while the radio is on the IF keeps drive at 0");
+    f.radio.transmitModel().setRfPower(90);
+    check(Access::reg(f.backend->inner) == 0, "and an RF power request does not lift it");
+
+    f.slice->setFrequency(14.200);
+    f.backend->report(14.200);
+    check(f.wire() == driveFor(100),
+          "unkeyed and off the IF, 20 m's own 100 % applies again (the existing restore rule)");
+}
+
+// Power and TUNE set on the transverter never reach the saved band memory, and
+// leaving it inside the same band recalls that band's own drive.
+void transverterSettingsStayOutOfBandMemory()
+{
+    Fixture f;
+    f.radio.setClientTransverters({narrowIf()});
+    f.slice->setFrequency(144.300);
+    check(f.active() && Access::band(f.backend->inner) == QLatin1String("10m"),
+          "the narrow-IF transverter is active on 10 m");
+    TransmitModel& tx = f.radio.transmitModel();
+    tx.setRfPower(3);
+    tx.setTunePower(4);
+    TxTestAuthority authority;
+    static_cast<IRadioBackend&>(f.backend->inner).setTune(true, 4, authority.operation);
+    static_cast<IRadioBackend&>(f.backend->inner).setTune(false, 4, authority.operation);
+    Access::expireTxTail(f.backend->inner);
+    const QJsonObject set = Access::txSetpoints(f.backend->inner);
+    const QJsonObject drive = set.value(QStringLiteral("driveByBand")).toObject();
+    const QJsonObject tune = set.value(QStringLiteral("tuneByBand")).toObject();
+    check(drive.value(QStringLiteral("10m")).toInt() == 80 && drive.value(QStringLiteral("20m")).toInt() == 100,
+          "the saved drive keeps 10 m at 80 % and 20 m at 100 %");
+    check(!tune.contains(QStringLiteral("10m")) && !set.contains(QStringLiteral("tuneDefaultPercent")),
+          "the saved TUNE power has no 10 m entry and no default seeded from the transverter");
+
+    f.slice->setFrequency(28.074);
+    f.backend->report(28.074);
+    check(!f.active() && Access::band(f.backend->inner) == QLatin1String("10m"),
+          "tuning to 28.074 leaves the transverter without a band change");
+    check(Access::rfPowerPercent(f.backend->inner) == 80 && f.wire() == driveFor(80),
+          "and 10 m's own 80 % applies again (the existing restore rule)");
+}
+
+void noReplayedReceiverUnderACap()
+{
+    hl2::Hl2Backend b;
+    Access::startSession(b);
+    b.setTransmitPowerCap(5);
+    const std::size_t open = Access::receivers(b);
+    check(Access::replayOneExtra(b) == 1 && Access::receivers(b) == open,
+          "under a cap a remembered extra receiver is kept for later, not reopened");
 }
 
 void oneOpenSliceOnly()
@@ -356,6 +464,9 @@ int main(int argc, char** argv)
     writtenDriveIsReported();
     tuneTranslatesOnTheHl2();
     capHoldsAgainstBandMemory();
+    receiveOnlyHoldsZeroDrive();
+    transverterSettingsStayOutOfBandMemory();
+    noReplayedReceiverUnderACap();
     oneOpenSliceOnly();
     ifOutsideTheTuningRange();
 

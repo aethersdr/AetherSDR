@@ -115,8 +115,11 @@ networked Icom, with three differences:
   readback: the RF power it reports is the drive AetherSDR writes. While a
   transverter is active no drive above Max Power is written on any path: the
   RF power and TUNE settings, the per-band drive recalled on the IF band, and
-  an over keyed with the radio's own PTT input. The per-band drive of the band
-  you came from is kept, and applies again when you tune back to it.
+  an over keyed with the radio's own PTT input or CW key. A receive-only
+  transverter (no Max Power) holds the drive at 0, and so does its IF after
+  the row is disabled, until the radio is unkeyed and off the IF. RF power and
+  TUNE power set on a transverter are not saved as any band's settings; when
+  you leave it, the band's own settings apply again.
 
 #### Transmit and Max Power
 

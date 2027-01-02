@@ -717,10 +717,12 @@ private:
     // Applies a raise or lift refreshDriveCeiling() deferred while transmitting.
     void applyOwedDriveCeiling();
     bool m_driveCeilingRaiseOwed = false;
-    // IRadioBackend::setTransmitPowerCap(): 0 = none. A raise or lift asked for
-    // while transmitting waits in m_powerCapOwed (-1 = nothing owed).
-    int m_powerCapPercent = 0;
-    int m_powerCapOwed = -1;
+    // IRadioBackend::setTransmitPowerCap(): -1 = none, 0 = no drive. A raise or
+    // lift asked for while transmitting waits in m_powerCapOwed.
+    int m_powerCapPercent = -1;
+    std::optional<int> m_powerCapOwed;
+    [[nodiscard]] bool capHeld() const noexcept { return m_powerCapPercent >= 0; }
+    void recallBandDriveAfterCap();
     [[nodiscard]] int reportedDrivePercent(int percent) const noexcept;
     void reportDrive();
     hl2::TxRoute m_txRoute = hl2::TxRoute::Ant;

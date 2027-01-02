@@ -1670,7 +1670,7 @@ void RadioModel::wireBackendReceiverState()
         // left, radioOnHeldClientTransverterIf() still holds, which errs safe.
         const bool droppedIfReport = m_xvtrReportedRadioMhz.remove(sliceId) > 0;
         const auto recheckHold = qScopeGuard([this, droppedIfReport] {
-            if (droppedIfReport && m_xvtrHoldAfterLeave) {
+            if (droppedIfReport && (m_xvtrHoldAfterLeave || m_xvtrRxOnlyHold)) {
                 applyClientTransverterPowerCap();
             }
         });
@@ -1709,7 +1709,7 @@ void RadioModel::wireBackendReceiverState()
             noteClientTransverterActivation(before);
             // Power held after a Radio Setup edit is restored only once the
             // radio reports a frequency off the transverter's IF (#6472).
-            if (m_xvtrHoldAfterLeave) {
+            if (m_xvtrHoldAfterLeave || m_xvtrRxOnlyHold) {
                 applyClientTransverterPowerCap();
             }
         }
@@ -2359,7 +2359,7 @@ RadioModel::RadioModel(QObject* parent)
         applyClientTransverterPowerCap();
     });
     const auto restoreOnUnkey = [this] {
-        if (m_xvtrHoldAfterLeave) {
+        if (m_xvtrHoldAfterLeave || m_xvtrRxOnlyHold) {
             applyClientTransverterPowerCap();
         }
     };
@@ -5031,7 +5031,8 @@ void RadioModel::clearClientTransverterState()
     m_xvtrLastWrittenPower = -1;
     m_xvtrLoggedMox = m_xvtrLoggedTune = m_xvtrLoggedRfPower = m_xvtrLoggedCarrier = -1;
     m_xvtrWriteConfirmed = false;
-    m_xvtrBackendCap = -1;
+    m_xvtrBackendCap.reset();
+    m_xvtrRxOnlyHold = false;
     if (m_xvtrRestoreRetry) {
         m_xvtrRestoreRetry->stop();
     }
@@ -5174,12 +5175,42 @@ void RadioModel::pushClientTransverterPowerCap()
     if (!m_backend) {
         return;
     }
-    const int cap = clientTransverterHeldPowerCap();
-    if (cap == m_xvtrBackendCap) {
+    const int cap = clientTransverterBackendPowerCap();
+    if (m_xvtrBackendCap && cap == *m_xvtrBackendCap) {
         return;
     }
     m_xvtrBackendCap = cap;
     m_backend->setTransmitPowerCap(cap);
+}
+
+int RadioModel::clientTransverterBackendPowerCap() const
+{
+    // A receive-only transverter, or the IF it was active on, holds drive at 0.
+    if (m_xvtrRxOnlyHold) {
+        return 0;
+    }
+    const int held = clientTransverterHeldPowerCap();
+    return held > 0 ? held : -1;
+}
+
+void RadioModel::updateClientTransverterRxOnlyHold()
+{
+    const ClientTransverter* t = usesClientTransverters() ? m_clientXvtrs.active() : nullptr;
+    if (t) {
+        m_xvtrRxOnlyHold = !t->canTransmit();
+        if (m_xvtrRxOnlyHold) {
+            m_xvtrRxOnlyIfLowMhz = t->ifLowMhz;
+            m_xvtrRxOnlyIfHighMhz = t->ifHighMhz;
+        }
+        return;
+    }
+    if (!m_xvtrRxOnlyHold) {
+        return;
+    }
+    // Like the Max Power hold: ends once the radio is unkeyed and off the IF.
+    if (!radioMayBeKeyed() && !radioReportedInside(m_xvtrRxOnlyIfLowMhz, m_xvtrRxOnlyIfHighMhz)) {
+        m_xvtrRxOnlyHold = false;
+    }
 }
 
 void RadioModel::cacheClientTransverterNativeRange()
@@ -5420,12 +5451,17 @@ bool RadioModel::clientOverLive() const
 
 bool RadioModel::radioOnHeldClientTransverterIf() const
 {
+    return radioReportedInside(m_xvtrHeldIfLowMhz, m_xvtrHeldIfHighMhz);
+}
+
+bool RadioModel::radioReportedInside(double lowMhz, double highMhz) const
+{
     // No report yet is treated as on the IF: the power stays held.
     if (m_xvtrReportedRadioMhz.isEmpty()) {
         return true;
     }
     for (const double mhz : m_xvtrReportedRadioMhz) {
-        if (mhz >= m_xvtrHeldIfLowMhz && mhz <= m_xvtrHeldIfHighMhz) {
+        if (mhz >= lowMhz && mhz <= highMhz) {
             return true;
         }
     }
@@ -5443,9 +5479,14 @@ void RadioModel::applyClientTransverterPowerCap()
     const auto pushOnExit = qScopeGuard([this] {
         m_xvtrApplyingCap = false;
         pushClientTransverterPowerCap();
+        // A hold with no active transverter ends on an unkey no signal may announce.
+        if (m_xvtrRxOnlyHold && !m_clientXvtrs.active() && radioMayBeKeyed() && m_xvtrRestoreRetry) {
+            m_xvtrRestoreRetry->start();
+        }
     });
+    updateClientTransverterRxOnlyHold();
     const int cap = clientTransverterPowerCap();
-    if (cap > 0) {
+    if (cap > 0 || m_xvtrRxOnlyHold) {
         // Before any power write, so the write is already held.
         pushClientTransverterPowerCap();
     }

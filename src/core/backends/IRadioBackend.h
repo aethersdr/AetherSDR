@@ -1012,7 +1012,8 @@ public:
     virtual void setTransmitDriveCeiling(const TransmitDriveCeiling& ceiling) { Q_UNUSED(ceiling); }
 
     // The most RF power, in percent, any drive path may write (an active client
-    // transverter's Max Power); 0 = none. Owner thread. Lowering applies at once.
+    // transverter's Max Power; 0 for a receive-only one); -1 = no cap. Owner
+    // thread. Lowering applies at once.
     virtual void setTransmitPowerCap(int percent) { Q_UNUSED(percent); }
 
     // The operator's CW pitch, in Hz (TransmitModel's range: 100..6000). A

@@ -3369,8 +3369,16 @@ private:
     // Why t may not be active (IF outside the declared tuning range; or, when
     // activating, more than one slice open); empty = admitted.
     QString clientTransverterActivationRefusal(const ClientTransverter& t, bool activating) const;
-    // Hands clientTransverterHeldPowerCap() to the backend when it changes.
+    // Hands clientTransverterBackendPowerCap() to the backend when it changes.
     void pushClientTransverterPowerCap();
+    // The cap the backend holds drive to: the held Max Power, 0 while a
+    // receive-only transverter holds, -1 = none.
+    int clientTransverterBackendPowerCap() const;
+    // A receive-only transverter holds drive at 0 while active, and after it
+    // stops applying until the radio is unkeyed and reports off its IF.
+    void updateClientTransverterRxOnlyHold();
+    // Some reported receive frequency lies in lowMhz..highMhz, or none is reported.
+    bool radioReportedInside(double lowMhz, double highMhz) const;
     // Puts back what the radio last reported after a refused tune, so the
     // slice does not go on showing a frequency the radio is not on.
     void showLastReportedSliceFrequency(SliceModel* slice);
@@ -3441,8 +3449,11 @@ private:
     bool m_xvtrCapPending{false};
     bool m_xvtrWritingPower{false};
     bool m_xvtrApplyingCap{false};
-    // The cap last handed to the backend; -1 = none handed yet.
-    int m_xvtrBackendCap{-1};
+    // The cap last handed to the backend; empty = none handed yet.
+    std::optional<int> m_xvtrBackendCap;
+    bool m_xvtrRxOnlyHold{false};
+    double m_xvtrRxOnlyIfLowMhz{0.0};
+    double m_xvtrRxOnlyIfHighMhz{0.0};
 
     // Backward-compat helpers for active panadapter (Phase 1)
     QString activeWfId() const {

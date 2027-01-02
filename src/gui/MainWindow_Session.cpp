@@ -4021,7 +4021,9 @@ void MainWindow::createPansSequentially(const QString& layoutId, int total,
                 if (current()) { createPansSequentially(layoutId, total, panIds, created + 1); }
             });
         }, false);
-    if (dispatched == AetherSDR::ReceiveDispatch::Unsupported && current()) {
+    // A transverter refusal carries its own notice; capacity is not the reason.
+    if (dispatched == AetherSDR::ReceiveDispatch::Unsupported && current()
+        && m_radioModel.clientTransverterSecondSliceRefusal().isEmpty()) {
         showPanadapterSliceCapacityMessage();
     }
 }
