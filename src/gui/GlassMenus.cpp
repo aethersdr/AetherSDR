@@ -1,5 +1,6 @@
 #include "GlassMenus.h"
 
+#include "GlassGround.h"
 #include "RoundedMenu.h"
 #include "core/ThemeManager.h"
 
@@ -11,11 +12,6 @@ namespace AetherSDR::glassmenu {
 namespace {
 
 constexpr const char* kDressedProperty = "aetherGlassMenu";
-
-// QWidget::destroy() is protected.
-struct NativeWindow : QWidget {
-    static void drop(QWidget* window) { (window->*(&NativeWindow::destroy))(true, true); }
-};
 
 class MenuDress final : public QObject {
 public:
@@ -58,7 +54,7 @@ private:
             }
             m_menu->setWindowFlag(Qt::NoDropShadowWindowHint, glass);
             if (m_menu->testAttribute(Qt::WA_WState_Created)) {
-                NativeWindow::drop(m_menu);
+                GlassGround::dropWindow(m_menu);
             }
         }
     }

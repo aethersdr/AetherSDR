@@ -1,4 +1,6 @@
 #include "CwxPanel.h"
+#include "CanonIndicators.h"
+#include "TileGlass.h"
 #include "ControlAvailabilityRegistry.h"
 #include "core/AppSettings.h"
 #include "VoiceModeGate.h"   // isCwMode() — one CW-mode list, not thirteen
@@ -135,14 +137,19 @@ void CwxBubble::paintEvent(QPaintEvent*)
     p.setRenderHint(QPainter::Antialiasing);
 
     QRect r(4, 2, width() - 12, height() - 4);
-    p.setPen(Qt::NoPen);
-    p.setBrush(QColor(0x00, 0xb4, 0xd8));
+    if (tileglass::active(this)) {
+        p.setPen(tileglass::color(this, "onEdge", {}));
+        p.setBrush(ThemeManager::instance().brush(this, QStringLiteral("color.tile.on"), r));
+    } else {
+        p.setPen(Qt::NoPen);
+        p.setBrush(QColor(0x00, 0xb4, 0xd8));
+    }
     p.drawRoundedRect(r, 10, 10);
 
     // CW text — 12pt, left aligned, word wrap
     QFont textFont("monospace", 12);
     p.setFont(textFont);
-    p.setPen(QColor(0, 0, 0));
+    p.setPen(tileglass::color(this, "ink", QColor(0, 0, 0)));
     QFontMetrics tfm(textFont);
     QRect textRect = r.adjusted(10, 4, -10, 0);
     QRect textBound = tfm.boundingRect(textRect, Qt::TextWordWrap | Qt::AlignLeft, m_text);
@@ -177,21 +184,32 @@ void CwxBubble::paintEvent(QPaintEvent*)
     // Timestamp — 8pt, right aligned, below text
     QFont timeFont("monospace", 8);
     p.setFont(timeFont);
-    p.setPen(QColor(0x00, 0x30, 0x40));
+    p.setPen(tileglass::color(this, "inkSoft", QColor(0x00, 0x30, 0x40)));
     QRect timeRect = r.adjusted(10, textBound.height() + 6, -6, -2);
     p.drawText(timeRect, Qt::AlignRight | Qt::AlignTop, m_time);
 }
 
 static const char* kBtnStyle =
-    "QPushButton { background: #1a2a3a; border: 1px solid #304050; "
-    "border-radius: 3px; color: #c8d8e8; font-size: 11px; font-weight: bold; "
+    "QPushButton { background: {{color.tile.key|#1a2a3a}}; border: 1px solid {{color.tile.keyEdge|#304050}}; "
+    "border-radius: 3px; color: {{color.tile.keyInk|#c8d8e8}}; font-size: 11px; font-weight: bold; "
     "padding: 4px 10px; }"
-    "QPushButton:checked { background: #00b4d8; color: #000; border: 1px solid #00d4f8; }"
-    "QPushButton:hover { background: #203040; }";
+    "QPushButton:checked { background: {{color.tile.on|#00b4d8}}; color: {{color.tile.onInk|#000000}}; border: 1px solid {{color.tile.onEdge|#00d4f8}}; }"
+    "QPushButton:hover { background: {{color.tile.keyHover|#203040}}; }";
 
 static const char* kTextStyle =
-    "QTextEdit { background: #0a0a14; color: #c8d8e8; border: none; "
+    "QTextEdit { background: {{color.tile.well|#0a0a14}}; color: {{color.tile.ink|#c8d8e8}}; border: none; "
     "font-family: monospace; font-size: 13px; padding: 8px; }";
+
+// The glass themes need painted arrows: a styled spin box loses Qt's own.
+static void applySpinStyle(const QWidget* panel, QSpinBox* spin, const QString& sheet)
+{
+    const auto apply = [panel, spin, sheet] {
+        AetherSDR::ThemeManager::instance().applyStyleSheet(
+            spin, tileglass::active(panel) ? sheet + canonSpinArrowRules() : sheet);
+    };
+    apply();
+    QObject::connect(&AetherSDR::ThemeManager::instance(), &AetherSDR::ThemeManager::themeChanged, spin, apply);
+}
 
 int CwxPanel::macroRowMinimumHeight(const QFont& baseFont)
 {
@@ -212,9 +230,9 @@ int CwxPanel::macroRowMinimumHeight(const QFont& baseFont)
 CwxPanel::CwxPanel(CwxModel* model, QWidget* parent)
     : QWidget(parent), m_model(model)
 {
-    theme::setContainer(this, QStringLiteral("panel/cwx"));
+    theme::setContainer(this, QStringLiteral("applet/cwx"));
     setFixedWidth(250);
-    AetherSDR::ThemeManager::instance().applyStyleSheet(this, "QWidget { background: {{color.background.0}}; }");
+    AetherSDR::ThemeManager::instance().applyStyleSheet(this, "QWidget { background: {{color.tile.clear|color.background.0}}; }");
 
     auto* vbox = new QVBoxLayout(this);
     vbox->setContentsMargins(0, 0, 0, 0);
@@ -224,14 +242,14 @@ CwxPanel::CwxPanel(CwxModel* model, QWidget* parent)
     // Title row: the keyer's name, then the DX call that fills {CALL}. It
     // sits above the stack so it shows in the Send and the Setup view.
     auto* titleRow = new QWidget;
-    AetherSDR::ThemeManager::instance().applyStyleSheet(titleRow, "QWidget { background: {{color.background.0}}; }");
+    AetherSDR::ThemeManager::instance().applyStyleSheet(titleRow, "QWidget { background: {{color.tile.clear|color.background.0}}; }");
     auto* titleLayout = new QHBoxLayout(titleRow);
     titleLayout->setContentsMargins(0, 0, 4, 0);
     titleLayout->setSpacing(4);
 
     m_titleLabel = new QLabel("CWX");
     AetherSDR::ThemeManager::instance().applyStyleSheet(m_titleLabel, "QLabel { color: {{color.accent}}; font-size: 14px; font-weight: bold; "
-                         "padding: 6px 8px; background: {{color.background.0}}; }");
+                         "padding: 6px 8px; background: {{color.tile.clear|color.background.0}}; }");
     titleLayout->addWidget(m_titleLabel);
     titleLayout->addStretch(1);
 
@@ -257,7 +275,7 @@ CwxPanel::CwxPanel(CwxModel* model, QWidget* parent)
     m_dxCallClearBtn->setAccessibleName(tr("Clear DX call"));
     m_dxCallClearBtn->setToolTip(tr("Clear the DX call"));
     m_dxCallClearBtn->setFixedWidth(20);
-    AetherSDR::ThemeManager::instance().applyStyleSheet(m_dxCallClearBtn, "QPushButton { background: {{color.background.1}}; color: {{color.text.secondary}}; border: 1px solid {{color.background.2}}; "
+    AetherSDR::ThemeManager::instance().applyStyleSheet(m_dxCallClearBtn, "QPushButton { background: {{color.tile.key|color.background.1}}; color: {{color.text.secondary}}; border: 1px solid {{color.tile.keyEdge|color.background.2}}; "
         "border-radius: 2px; font-size: 9px; font-weight: bold; padding: 2px; }");
     titleLayout->addWidget(m_dxCallClearBtn);
     vbox->addWidget(titleRow);
@@ -285,19 +303,19 @@ CwxPanel::CwxPanel(CwxModel* model, QWidget* parent)
 
     // ── Bottom bar ─────────────────────────────────────────────
     auto* bar = new QWidget;
-    AetherSDR::ThemeManager::instance().applyStyleSheet(bar, "QWidget { background: {{color.background.0}}; }");
+    AetherSDR::ThemeManager::instance().applyStyleSheet(bar, "QWidget { background: {{color.tile.clear|color.background.0}}; }");
     auto* barLayout = new QHBoxLayout(bar);
     barLayout->setContentsMargins(4, 4, 4, 4);
     barLayout->setSpacing(4);
 
     m_sendBtn = new QPushButton("Send");
     markTxKeying(m_sendBtn);   // sends CW → keys TX; label "Send" matches no keyword (#3646 review)
-    m_sendBtn->setStyleSheet(kBtnStyle);
+    AetherSDR::ThemeManager::instance().applyStyleSheet(m_sendBtn, kBtnStyle);
     barLayout->addWidget(m_sendBtn);
 
     m_liveBtn = new QPushButton("Live");
     m_liveBtn->setCheckable(true);
-    m_liveBtn->setStyleSheet(kBtnStyle);
+    AetherSDR::ThemeManager::instance().applyStyleSheet(m_liveBtn, kBtnStyle);
     barLayout->addWidget(m_liveBtn);
 
     m_practiceBtn = new QPushButton("Practice");
@@ -309,7 +327,7 @@ CwxPanel::CwxPanel(CwxModel* model, QWidget* parent)
 
     m_setupBtn = new QPushButton("Setup");
     m_setupBtn->setCheckable(true);
-    m_setupBtn->setStyleSheet(QString(kBtnStyle) +
+    AetherSDR::ThemeManager::instance().applyStyleSheet(m_setupBtn, QString(kBtnStyle) +
         " QPushButton { padding: 4px 6px; }");
     barLayout->addWidget(m_setupBtn);
 
@@ -322,7 +340,7 @@ CwxPanel::CwxPanel(CwxModel* model, QWidget* parent)
     m_speedSpin->setRange(5, 100);
     m_speedSpin->setValue(20);
     m_speedSpin->setFixedWidth(50);
-    AetherSDR::ThemeManager::instance().applyStyleSheet(m_speedSpin, "QSpinBox { background: {{color.background.1}}; color: {{color.text.primary}}; border: 1px solid {{color.background.2}}; "
+    applySpinStyle(this, m_speedSpin, "QSpinBox { background: {{color.background.1}}; color: {{color.text.primary}}; border: 1px solid {{color.background.2}}; "
         "border-radius: 2px; font-size: 11px; padding: 2px; }");
     barLayout->addWidget(m_speedSpin);
 
@@ -657,21 +675,22 @@ void CwxPanel::buildSendView()
     // History — scroll area with painted bubbles, scrolls from bottom up
     m_historyScroll = new QScrollArea;
     m_historyScroll->setWidgetResizable(true);
-    AetherSDR::ThemeManager::instance().applyStyleSheet(m_historyScroll, "QScrollArea { background: {{color.background.0}}; border: none; }");
+    AetherSDR::ThemeManager::instance().applyStyleSheet(m_historyScroll, "QScrollArea { background: {{color.tile.clear|color.background.0}}; border: none; }");
     m_historyScroll->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
     m_historyContainer = new QWidget;
-    AetherSDR::ThemeManager::instance().applyStyleSheet(m_historyContainer, "QWidget { background: {{color.background.0}}; }");
+    AetherSDR::ThemeManager::instance().applyStyleSheet(m_historyContainer, "QWidget { background: {{color.tile.clear|color.background.0}}; }");
     m_historyLayout = new QVBoxLayout(m_historyContainer);
     m_historyLayout->setContentsMargins(0, 0, 0, 4);
     m_historyLayout->setSpacing(4);
     m_historyLayout->addStretch(1);  // push bubbles to bottom
     m_historyScroll->setWidget(m_historyContainer);
+    m_historyContainer->setAutoFillBackground(false);   // its sheet paints the ground
     vbox->addWidget(m_historyScroll, 1);
 
     // Input area at the bottom (editable, where user types)
     m_textEdit = new QTextEdit;
-    m_textEdit->setStyleSheet(kTextStyle +
-        QString(" QTextEdit { border-top: 1px solid #304050; }"));
+    AetherSDR::ThemeManager::instance().applyStyleSheet(m_textEdit, kTextStyle +
+        QString(" QTextEdit { border-top: 1px solid {{color.tile.line|#304050}}; }"));
     m_textEdit->setPlaceholderText("Type CW message...");
     m_textEdit->setAcceptRichText(false);
     m_textEdit->setFixedHeight(60);
@@ -707,13 +726,13 @@ void CwxPanel::buildSetupView()
     m_delaySpin->setRange(0, 2000);
     m_delaySpin->setValue(5);
     m_delaySpin->setFixedWidth(52);
-    AetherSDR::ThemeManager::instance().applyStyleSheet(m_delaySpin, "QSpinBox { background: {{color.background.1}}; color: {{color.text.primary}}; border: 1px solid {{color.background.2}}; "
+    applySpinStyle(this, m_delaySpin, "QSpinBox { background: {{color.background.1}}; color: {{color.text.primary}}; border: 1px solid {{color.background.2}}; "
         "border-radius: 2px; font-size: 11px; }");
     topRow->addWidget(m_delaySpin);
 
     m_qskBtn = new QPushButton("QSK");
     m_qskBtn->setCheckable(true);
-    m_qskBtn->setStyleSheet(kBtnStyle);
+    AetherSDR::ThemeManager::instance().applyStyleSheet(m_qskBtn, kBtnStyle);
     topRow->addWidget(m_qskBtn);
 
     m_stepLabel = new QLabel("Step:");
@@ -725,7 +744,7 @@ void CwxPanel::buildSetupView()
     m_speedStepSpin->setSuffix(" wpm");
     m_speedStepSpin->setFixedWidth(60);
     m_speedStepSpin->setToolTip("WPM delta applied by each + or - speed modifier prefix");
-    AetherSDR::ThemeManager::instance().applyStyleSheet(m_speedStepSpin, "QSpinBox { background: {{color.background.1}}; color: {{color.text.primary}}; border: 1px solid {{color.background.2}}; "
+    applySpinStyle(this, m_speedStepSpin, "QSpinBox { background: {{color.background.1}}; color: {{color.text.primary}}; border: 1px solid {{color.background.2}}; "
         "border-radius: 2px; font-size: 11px; }");
     topRow->addWidget(m_speedStepSpin);
     topRow->addStretch(1);
@@ -761,14 +780,14 @@ void CwxPanel::buildSetupView()
         m_macroButtons[i] = label;
         label->setFixedWidth(28);
         label->setSizePolicy(QSizePolicy::Fixed, QSizePolicy::Expanding);
-        AetherSDR::ThemeManager::instance().applyStyleSheet(label, "QPushButton { background: {{color.background.1}}; border: 1px solid {{color.background.2}}; "
+        AetherSDR::ThemeManager::instance().applyStyleSheet(label, "QPushButton { background: {{color.tile.key|color.background.1}}; border: 1px solid {{color.tile.keyEdge|color.background.2}}; "
             "border-radius: 2px; color: {{color.text.primary}}; font-size: 10px; font-weight: bold; "
             "padding: 2px; }"
-            "QPushButton:hover { background: {{color.background.1}}; }");
+            "QPushButton:hover { background: {{color.tile.keyHover|color.background.1}}; }");
         macroGrid->addWidget(label, i, 0);
 
         m_macroEdits[i] = new QTextEdit;
-        AetherSDR::ThemeManager::instance().applyStyleSheet(m_macroEdits[i], "QTextEdit { background: {{color.text.primary}}; color: {{color.background.spectrum}}; border: 1px solid {{color.background.2}}; "
+        AetherSDR::ThemeManager::instance().applyStyleSheet(m_macroEdits[i], "QTextEdit { background: {{color.tile.well|color.text.primary}}; color: {{color.tile.ink|color.background.spectrum}}; border: 1px solid {{color.background.2}}; "
             "border-radius: 2px; padding: 2px; font-size: 11px; }");
         m_macroEdits[i]->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Expanding);
         // See macroRowMinimumHeight() above (#4945/#5121 review) for why
@@ -812,6 +831,7 @@ void CwxPanel::buildSetupView()
     // at a normal window size.
     auto* macroScroll = new QScrollArea;
     macroScroll->setWidget(macroWidget);
+    macroWidget->setAutoFillBackground(false);
     macroScroll->setWidgetResizable(true);
     macroScroll->setFrameShape(QFrame::NoFrame);
     macroScroll->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);

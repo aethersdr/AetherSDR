@@ -14,7 +14,7 @@ Every color, font and size in AetherSDR comes from the active **theme**. You can
 
 *The main window in the Default Light theme.*
 
-- **AetherSDR 2027**: the default for new installs — Canon Light title bar and footer lighting, Frosted Obsidian applet and pop-out window headers, a smooth lit 3D view without lines between the traces, Canon light meter faces, glass VFO flags, and Clear Obsidian glass on menus, windows, applets, pop-up messages, the color picker, AetherRX, AetherTX and the panadapter's button strip and panels.
+- **AetherSDR 2027**: the default for new installs — Canon Light title bar and footer lighting, Frosted Obsidian applet and pop-out window headers, a smooth lit 3D view without lines between the traces, Canon light meter faces, glass VFO flags, and Clear Obsidian glass on menus, windows, applets, pop-up messages, the color picker, AetherRX, AetherTX, the stage editors, CWX, the band stack, Copy Assist, the noise reduction pop-ups and the panadapter's button strip and panels.
 - **AetherSDR 2026**: the classic flat dark look. Existing installs that used Default Dark stay on AetherSDR 2026 automatically.
 - **Default Light**: a light theme for bright rooms. AetherRX and AetherTX have light glass panes and keys here.
 - Any themes you have created or imported.
@@ -91,6 +91,21 @@ Built-in themes are protected, so the editor saved your changes to a copy named 
 
 1. Pick the copy from **View → Theme** to use it.
 2. Rename it with **Theme actions → Rename theme…** if you like.
+
+### A panel ignores colors you set in your own theme
+
+Some panels now read their colors from a different scope, so colors a custom theme set in the old scope no longer reach them:
+
+| Part of the app | Old scope | New scope |
+|---|---|---|
+| CWX panel | `panel/cwx` | `applet/cwx` |
+| Band stack | `panel/bandStack` | `applet/bandStack` |
+| Station name in the status bar | `statusbar` | `applet/station` |
+| Buttons on messages over the panadapter | `spectrum` | `applet/message` |
+
+1. Pick your theme from **View → Theme**, then open **View → Theme Editor…**.
+2. In **Scope**, choose the old scope and note the colors you changed.
+3. Choose the new scope and set the same colors there.
 
 ## See also
 

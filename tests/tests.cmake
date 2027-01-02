@@ -14487,6 +14487,11 @@ add_executable(client_dsp_knob_dispatch_test
     src/gui/StripCfcPanel.cpp
     src/gui/StripMultibandPanel.cpp
     src/gui/EditorFramelessTitleBar.cpp
+    src/gui/StageEditorGlass.cpp
+    src/gui/GlassGround.cpp
+    $<TARGET_OBJECTS:aether_test_frameless_title_bar>
+    $<TARGET_OBJECTS:aether_test_frameless_resizer>
+    $<TARGET_OBJECTS:aether_test_canon_window>
 )
 target_include_directories(client_dsp_knob_dispatch_test PRIVATE src tests)
 target_link_libraries(client_dsp_knob_dispatch_test PRIVATE

@@ -133,8 +133,8 @@ void PooDooLogo::paintEvent(QPaintEvent*)
     // Subtle scanline / chrome underline — a horizontal dim line
     // under the text grounds the logo visually.  Alpha also pulses
     // so the whole mark feels tied together.
-    QColor underline(0x5a, 0x3a, 0x0e,
-                     80 + static_cast<int>(pulse * 120.0f));
+    QColor underline = tileglass::color(this, "lineHi", QColor(0x5a, 0x3a, 0x0e));
+    underline.setAlpha(80 + static_cast<int>(pulse * 120.0f));
     p.setPen(QPen(underline, 1.2));
     const float uy = r.bottom() - 3.0f;
     const float ux1 = r.left() + r.width() * 0.15f;

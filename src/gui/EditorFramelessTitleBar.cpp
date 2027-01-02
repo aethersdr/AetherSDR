@@ -4,6 +4,7 @@
 #include <QHBoxLayout>
 #include <QLabel>
 #include <QMouseEvent>
+#include <QPainter>
 #include "core/ThemeManager.h"
 
 namespace AetherSDR {
@@ -14,34 +15,21 @@ EditorFramelessTitleBar::EditorFramelessTitleBar(QWidget* parent)
     theme::setContainer(this, QStringLiteral("titlebar"));
     setObjectName(QStringLiteral("editorFramelessTitleBar"));
     setFixedHeight(20);
-    AetherSDR::ThemeManager::instance().applyStyleSheet(this, "background: {{color.background.0}};");
 
     auto* row = new QHBoxLayout(this);
     row->setContentsMargins(8, 0, 4, 0);
     row->setSpacing(2);
 
     m_titleLbl = new QLabel(this);
-    AetherSDR::ThemeManager::instance().applyStyleSheet(m_titleLbl, "QLabel { color: {{color.text.primary}}; font-size: 11px; "
-        "font-weight: bold; background: transparent; }");
     m_titleLbl->setAlignment(Qt::AlignVCenter | Qt::AlignLeft);
     row->addWidget(m_titleLbl);
     row->addStretch();
-
-    const QString lblStyle = QStringLiteral(
-        "QLabel { color: #8aa8c0; font-size: 14px; padding: 0 8px; "
-        "border-radius: 3px; }"
-        "QLabel:hover { color: #ffffff; background: #203040; }");
-    const QString closeStyle = QStringLiteral(
-        "QLabel { color: #8aa8c0; font-size: 14px; padding: 0 8px; "
-        "border-radius: 3px; }"
-        "QLabel:hover { color: #ffffff; background: #cc2030; }");
 
     m_minLbl = new QLabel(QString::fromUtf8("\xe2\x80\x94"), this);  // —
     m_minLbl->setFixedHeight(20);
     m_minLbl->setAlignment(Qt::AlignCenter);
     m_minLbl->setCursor(Qt::PointingHandCursor);
     m_minLbl->setToolTip("Minimize");
-    m_minLbl->setStyleSheet(lblStyle);
     m_minLbl->installEventFilter(this);
     row->addWidget(m_minLbl);
 
@@ -50,7 +38,6 @@ EditorFramelessTitleBar::EditorFramelessTitleBar(QWidget* parent)
     m_maxLbl->setAlignment(Qt::AlignCenter);
     m_maxLbl->setCursor(Qt::PointingHandCursor);
     m_maxLbl->setToolTip("Maximize");
-    m_maxLbl->setStyleSheet(lblStyle);
     m_maxLbl->installEventFilter(this);
     row->addWidget(m_maxLbl);
 
@@ -59,9 +46,46 @@ EditorFramelessTitleBar::EditorFramelessTitleBar(QWidget* parent)
     m_closeLbl->setAlignment(Qt::AlignCenter);
     m_closeLbl->setCursor(Qt::PointingHandCursor);
     m_closeLbl->setToolTip("Close");
-    m_closeLbl->setStyleSheet(closeStyle);
     m_closeLbl->installEventFilter(this);
     row->addWidget(m_closeLbl);
+    applyStyles();
+}
+
+void EditorFramelessTitleBar::setGlass(bool on)
+{
+    if (m_glass == on) {
+        return;
+    }
+    m_glass = on;
+    theme::setContainer(this, on ? QStringLiteral("applet/titlebar") : QStringLiteral("titlebar"));
+    setFixedHeight(on ? 32 : 20);
+    layout()->setContentsMargins(8, 0, 4, 0);
+    applyStyles();
+}
+
+void EditorFramelessTitleBar::applyStyles()
+{
+    auto& tm = ThemeManager::instance();
+    tm.applyStyleSheet(this, QStringLiteral("background: %1;")
+        .arg(m_glass ? QStringLiteral("transparent") : QStringLiteral("{{color.background.0}}")));
+    tm.applyStyleSheet(m_titleLbl, QStringLiteral(
+        "QLabel { color: {{color.text.primary}}; font-size: %1px; font-weight: bold; background: transparent; }")
+        .arg(m_glass ? 14 : 11));
+    const QString control = QStringLiteral(
+        "QLabel { color: {{color.tile.inkSoft|#8aa8c0}}; font-size: 14px; padding: 0 8px; border-radius: 3px; }"
+        "QLabel:hover { color: #ffffff; background: %1; }");
+    tm.applyStyleSheet(m_minLbl, control.arg(QStringLiteral("{{color.tile.keyHover|#203040}}")));
+    tm.applyStyleSheet(m_maxLbl, control.arg(QStringLiteral("{{color.tile.keyHover|#203040}}")));
+    tm.applyStyleSheet(m_closeLbl, control.arg(QStringLiteral("{{color.tile.danger|#cc2030}}")));
+}
+
+void EditorFramelessTitleBar::paintEvent(QPaintEvent* ev)
+{
+    QWidget::paintEvent(ev);
+    if (m_glass) {
+        QPainter(this).fillRect(8, height() - 1, width() - 16, 1,
+                                ThemeManager::instance().color(this, QStringLiteral("color.tile.line")));
+    }
 }
 
 void EditorFramelessTitleBar::setTitleText(const QString& text)

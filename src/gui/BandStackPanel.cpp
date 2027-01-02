@@ -1,4 +1,5 @@
 #include "BandStackPanel.h"
+#include "TileGlass.h"
 #include "core/BandStackSettings.h"
 #include "models/BandPlanManager.h"
 #include "models/BandDefs.h"
@@ -21,9 +22,17 @@ static const char* kMenuStyle =
 BandStackPanel::BandStackPanel(QWidget* parent)
     : QWidget(parent)
 {
-    theme::setContainer(this, QStringLiteral("panel/bandStack"));
+    theme::setContainer(this, QStringLiteral("applet/bandStack"));
     setFixedWidth(80);
-    AetherSDR::ThemeManager::instance().applyStyleSheet(this, "background: {{color.background.0}};");
+    AetherSDR::ThemeManager::instance().applyStyleSheet(this, "background: {{color.tile.clear|color.background.0}};");
+
+    connect(&ThemeManager::instance(), &ThemeManager::themeChanged, this, [this] {
+        for (const Bookmark& bookmark : std::as_const(m_bookmarks)) {
+            if (bookmark.button) {
+                styleBookmark(bookmark.button, bookmark.color);
+            }
+        }
+    });
 
     auto* root = new QVBoxLayout(this);
     root->setContentsMargins(4, 4, 4, 4);
@@ -34,8 +43,8 @@ BandStackPanel::BandStackPanel(QWidget* parent)
     m_scrollArea->setWidgetResizable(true);
     m_scrollArea->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
     AetherSDR::ThemeManager::instance().applyStyleSheet(m_scrollArea, "QScrollArea { background: transparent; border: none; }"
-        "QScrollBar:vertical { background: {{color.background.0}}; width: 6px; }"
-        "QScrollBar::handle:vertical { background: {{color.background.2}}; border-radius: 3px; }"
+        "QScrollBar:vertical { background: {{color.tile.clear|color.background.0}}; width: 6px; }"
+        "QScrollBar::handle:vertical { background: {{color.tile.muted|color.background.2}}; border-radius: 3px; }"
         "QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical { height: 0; }");
 
     auto* scrollContent = new QWidget;
@@ -45,6 +54,7 @@ BandStackPanel::BandStackPanel(QWidget* parent)
     m_buttonLayout->addStretch(1);  // push buttons to top
 
     m_scrollArea->setWidget(scrollContent);
+    scrollContent->setAutoFillBackground(false);   // its sheet paints the ground
     root->addWidget(m_scrollArea, 1);
 
     // Bottom button row: [Clear All] [+] [Settings]
@@ -53,14 +63,14 @@ BandStackPanel::BandStackPanel(QWidget* parent)
     bottomRow->setSpacing(2);
 
     static const char* kSmallBtnStyle =
-        "QPushButton { background: #1a2a3a; border: 1px solid #304050; "
-        "border-radius: 3px; color: #8aa8c0; font-size: 13px; font-weight: bold; "
+        "QPushButton { background: {{color.tile.key|#1a2a3a}}; border: 1px solid {{color.tile.keyEdge|#304050}}; "
+        "border-radius: 3px; color: {{color.tile.inkSoft|#8aa8c0}}; font-size: 13px; font-weight: bold; "
         "padding: 0px; margin: 0px; }"
-        "QPushButton:hover { background: #203040; color: #c8d8e8; }";
+        "QPushButton:hover { background: {{color.tile.keyHover|#203040}}; color: {{color.tile.ink|#c8d8e8}}; }";
 
     m_clearAllButton = new QPushButton(QString::fromUtf8("\xc3\x97"), this);  // ×
     m_clearAllButton->setFixedSize(22, 26);
-    m_clearAllButton->setStyleSheet(kSmallBtnStyle);
+    ThemeManager::instance().applyStyleSheet(m_clearAllButton, kSmallBtnStyle);
     m_clearAllButton->setToolTip("Clear all bookmarks");
     connect(m_clearAllButton, &QPushButton::clicked,
             this, &BandStackPanel::clearAllRequested);
@@ -68,17 +78,17 @@ BandStackPanel::BandStackPanel(QWidget* parent)
 
     m_addButton = new QPushButton("+", this);
     m_addButton->setFixedSize(26, 26);
-    AetherSDR::ThemeManager::instance().applyStyleSheet(m_addButton, "QPushButton { background: {{color.background.1}}; border: 1px solid {{color.background.2}}; "
+    AetherSDR::ThemeManager::instance().applyStyleSheet(m_addButton, "QPushButton { background: {{color.tile.key|color.background.1}}; border: 1px solid {{color.tile.keyEdge|color.background.2}}; "
         "border-radius: 3px; color: {{color.text.secondary}}; font-size: 16px; font-weight: bold; "
         "padding: 0px; margin: 0px; }"
-        "QPushButton:hover { background: {{color.background.1}}; color: {{color.text.primary}}; }");
+        "QPushButton:hover { background: {{color.tile.keyHover|color.background.1}}; color: {{color.text.primary}}; }");
     m_addButton->setToolTip("Save current frequency as a bookmark");
     connect(m_addButton, &QPushButton::clicked, this, &BandStackPanel::addRequested);
     bottomRow->addWidget(m_addButton);
 
     m_settingsButton = new QPushButton(QString::fromUtf8("\xe2\x9a\x99"), this);  // gear
     m_settingsButton->setFixedSize(22, 26);
-    m_settingsButton->setStyleSheet(kSmallBtnStyle);
+    ThemeManager::instance().applyStyleSheet(m_settingsButton, kSmallBtnStyle);
     m_settingsButton->setToolTip(
         "Band stack options.\n"
         "Pair Auto-save (dwell) with Auto-expiry for a self-pruning rolling history.");
@@ -211,6 +221,22 @@ QLabel* BandStackPanel::createBandHeader(const QString& bandName,
     return label;
 }
 
+void BandStackPanel::styleBookmark(QPushButton* button, const QColor& color)
+{
+    // The color is the band plan's, so glass only shades it.
+    const QColor base = color.darker(130);
+    const bool glass = tileglass::active(this);
+    button->setStyleSheet(
+        QString("QPushButton { background: %1; border: 1px solid %2; "
+                "border-radius: %3px; color: #ffffff; font-size: 11px; font-weight: bold; }"
+                "QPushButton:hover { background: %2; }")
+            .arg(glass ? QStringLiteral("qlineargradient(x1:0, y1:0, x2:0, y2:1, stop:0 %1, stop:0.5 %2, stop:1 %3)")
+                             .arg(base.name(), base.darker(125).name(), base.darker(160).name())
+                       : base.name(),
+                 color.name())
+            .arg(glass ? 5 : 3));
+}
+
 void BandStackPanel::rebuildLayout()
 {
     // Remove all items from layout without deleting bookmark buttons
@@ -238,12 +264,7 @@ void BandStackPanel::rebuildLayout()
             .arg(bm.entry.mode)
             .arg(bm.entry.rxAntenna));
 
-        QColor bg = bm.color.darker(130);
-        btn->setStyleSheet(
-            QString("QPushButton { background: %1; border: 1px solid %2; "
-                    "border-radius: 3px; color: #ffffff; font-size: 11px; font-weight: bold; }"
-                    "QPushButton:hover { background: %3; }")
-                .arg(bg.name(), bm.color.name(), bm.color.name()));
+        styleBookmark(btn, bm.color);
 
         btn->setContextMenuPolicy(Qt::CustomContextMenu);
         bm.button = btn;

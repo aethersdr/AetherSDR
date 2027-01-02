@@ -195,24 +195,29 @@ CopyAssistController::CopyAssistController(AudioEngine* audio, CopyAssistPanel* 
     // the applet toggle buttons: the checked state fills with the dim-cyan accent
     // so the on state is visibly distinct.
     const QString appletToggleStyle = QStringLiteral(
-        "QPushButton { background: {{color.background.1}};"
-        " border: 1px solid {{color.background.2}}; border-radius: 3px;"
+        "QPushButton { background: {{color.tile.key|color.background.1}};"
+        " border: 1px solid {{color.tile.keyEdge|color.background.2}}; border-radius: 3px;"
         " padding: 3px 10px; font-weight: bold; color: {{color.text.primary}}; }"
-        "QPushButton:hover { background: {{color.background.2}}; }"
-        "QPushButton:checked { background: {{color.accent.dim}};"
-        " color: {{color.text.primary}}; border: 1px solid {{color.accent.bright}}; }");
+        "QPushButton:hover { background: {{color.tile.keyHover|color.background.2}}; }"
+        "QPushButton:checked { background: {{color.tile.on|color.accent.dim}};"
+        " color: {{color.tile.onInk|color.text.primary}}; border: 1px solid {{color.tile.onEdge|color.accent.bright}}; }"
+        "QPushButton:disabled { color: {{color.tile.off|color.text.primary}}; }"
+        "QPushButton:disabled:!checked { background: {{color.tile.clear|color.background.1}}; }");
     ThemeManager::instance().applyStyleSheet(m_panel->enableButton(), appletToggleStyle);
     ThemeManager::instance().applyStyleSheet(m_panel->newlineButton(), appletToggleStyle);
     ThemeManager::instance().applyStyleSheet(m_panel->contextCarryButton(), appletToggleStyle);
+
+    ThemeManager::instance().applyStyleSheet(m_panel->transcriptView(),
+        QStringLiteral("QTextEdit { background: {{color.tile.well|color.background.0}}; }"));
 
     // ⚙ settings button — modeled on the band-stack gear button but themed and
     // sized (via the shared toggle padding) to sit flush with this row's buttons.
     ThemeManager::instance().applyStyleSheet(m_panel->settingsButton(),
         QStringLiteral(
-            "QPushButton { background: {{color.background.1}};"
-            " border: 1px solid {{color.background.2}}; border-radius: 3px;"
+            "QPushButton { background: {{color.tile.key|color.background.1}};"
+            " border: 1px solid {{color.tile.keyEdge|color.background.2}}; border-radius: 3px;"
             " padding: 3px 8px; font-weight: bold; color: {{color.text.secondary}}; }"
-            "QPushButton:hover { background: {{color.background.2}};"
+            "QPushButton:hover { background: {{color.tile.keyHover|color.background.2}};"
             " color: {{color.text.primary}}; }"));
     // The ⚙ glyph renders taller than the text buttons; pin the gear to the
     // Enabled button's height so the row stays flush.

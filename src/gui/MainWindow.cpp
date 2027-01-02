@@ -219,6 +219,8 @@
 #include "WaveformsDialog.h"
 #include "ClientRxDspApplet.h"
 #include "DspParamPopup.h"
+#include "GlassGround.h"
+#include "TileGlass.h"
 #include "GuardedSlider.h"
 #include "MeterSlider.h"
 #include "FramelessResizer.h"
@@ -375,13 +377,15 @@ constexpr int kStationFontPx = 21;
 // stylesheet is only re-applied when it actually changes.
 constexpr char kStationFontPxProperty[] = "aetherStationFontPx";
 
-QString statusBarStationLabelStyle(int fontPx)
+QString statusBarStationLabelStyle(int fontPx, bool glass)
 {
     return QStringLiteral(
         "QLabel { color: {{color.text.primary}}; font-size: %1px; "
-        "background: {{color.background.0}}; "
-        "border: 1px solid rgba(255,255,255,128); padding: 2px 12px; }")
-        .arg(fontPx);
+        "background: {{color.tile.key|color.background.0}}; "
+        "border: 1px solid {{color.tile.keyEdge|#80ffffff}}; "
+        "border-radius: %2px; padding: 2px 12px; }")
+        .arg(fontPx)
+        .arg(glass ? 6 : 0);
 }
 
 // Floor for the shrink below. Smaller than this stops reading as the station
@@ -449,7 +453,7 @@ bool setStatusBarStationText(QLabel* label, const QString& text)
     if (label->property(kStationFontPxProperty).toInt() != fontPx) {
         label->setProperty(kStationFontPxProperty, fontPx);
         AetherSDR::ThemeManager::instance().applyStyleSheet(
-            label, statusBarStationLabelStyle(fontPx));
+            label, statusBarStationLabelStyle(fontPx, tileglass::active(label)));
         changed = true;
     }
     if (label->text() != rendered) {
@@ -3103,6 +3107,7 @@ void setEditorFramelessMode(QWidget* editor, bool on)
     const bool wasVisible = editor->isVisible();
     Qt::WindowFlags flags = (editor->windowFlags() & ~Qt::WindowType_Mask) | Qt::Window;
     flags.setFlag(Qt::FramelessWindowHint, on);
+    GlassGround::prepareWindow(editor, on);
     editor->setWindowFlags(flags);
     editor->setGeometry(geom);
 
@@ -5875,6 +5880,7 @@ void MainWindow::buildUI()
 
     // CWX panel — left of spectrum, hidden by default
     m_cwxPanel = new CwxPanel(m_radioModel, splitter);
+    new GlassGround(m_cwxPanel, nullptr, nullptr);
     m_cwxPanel->setTxControllerProvider([this] { return m_radioModel.localTxController(); });
     // Provide state probes so CWX can guard its F1-F12 / ESC app-wide
     // shortcuts on the TX slice's mode + transmit state.  CWX keys the TX
@@ -6433,8 +6439,13 @@ void MainWindow::buildUI()
     hbox->addStretch(1);
 
     m_stationNickLabel = new QLabel("N0CALL");
+    theme::setContainer(m_stationNickLabel, QStringLiteral("applet/station"));
     AetherSDR::ThemeManager::instance().applyStyleSheet(
-        m_stationNickLabel, statusBarStationLabelStyle(kStationFontPx));
+        m_stationNickLabel, statusBarStationLabelStyle(kStationFontPx, tileglass::active(m_stationNickLabel)));
+    connect(&ThemeManager::instance(), &ThemeManager::themeChanged, m_stationNickLabel, [label = m_stationNickLabel] {
+        ThemeManager::instance().applyStyleSheet(label, statusBarStationLabelStyle(
+            label->property(kStationFontPxProperty).toInt(), tileglass::active(label)));
+    });
     m_stationNickLabel->setProperty(kStationFontPxProperty, kStationFontPx);
     m_stationNickLabel->setAlignment(Qt::AlignCenter);
     m_stationNickLabel->setSizePolicy(QSizePolicy::Minimum, QSizePolicy::Preferred);

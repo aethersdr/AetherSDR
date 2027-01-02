@@ -52,6 +52,7 @@ public:
 
 protected:
     bool event(QEvent* ev) override;
+    void paintEvent(QPaintEvent* ev) override;
 
 private:
     QVBoxLayout* m_layout{nullptr};
