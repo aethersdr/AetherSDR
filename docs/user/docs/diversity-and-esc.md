@@ -33,7 +33,7 @@ Single-SCU radios (for example the FLEX-6400 and FLEX-6500) do not support diver
 
 The radio will create a child slice on the second SCU. You'll see a second VFO overlay appear on the panadapter with a different antenna assignment.
 
-The second slice starts with the first one's volume, mute, AGC and squelch. After that, each slice has its own. Without ESC, the radio plays one antenna in each ear, so the two **L/R** settings differ on purpose.
+The second slice starts with the first one's AGC and squelch. It also gets the volume and mute, if ESC is off and the first slice plays the radio's own audio. After that, each slice has its own. Without ESC, the radio plays one antenna in each ear, so the two **L/R** settings differ on purpose.
 
 To turn diversity off, click **DIV** again on the parent slice. The remaining slice's **L/R** audio pan returns to center, even if you had it to one side before you turned diversity on.
 

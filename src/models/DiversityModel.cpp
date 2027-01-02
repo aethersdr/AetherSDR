@@ -448,6 +448,13 @@ void DiversityModel::start(SliceModel* slice)
     m_links = new QObject(this);
     connect(slice, &SliceModel::escPhaseShiftChanged, m_links, [this](float value) { escSeen(value, m_phaseWrites); });
     connect(slice, &SliceModel::escGainChanged, m_links, [this](float value) { escSeen(value, m_gainWrites); });
+    // A value the operator sets is theirs, also if we had it a moment ago.
+    connect(slice, &SliceModel::controlRequested, m_links, [this](const SliceControlRequest& request) {
+        if (!m_writing && (request.field == SliceControlRequest::Field::EscPhase
+                           || request.field == SliceControlRequest::Field::EscGain)) {
+            escChangedByHand();
+        }
+    });
     connect(slice, &SliceModel::frequencyChanged, m_links, [this] { spotChanged(); });
     connect(slice, &SliceModel::filterChanged, m_links, [this] { spotChanged(); });
     connect(slice, &SliceModel::ritChanged, m_links, [this] { spotChanged(); });
@@ -841,7 +848,11 @@ void DiversityModel::escSeen(double value, QList<Write>& writes)
             && (std::abs(w.value - value) < kSame || std::abs(w.before - value) < kSame);
     });
     while (writes.size() > 1 && now - writes.first().atMs >= kEchoMs) { writes.removeFirst(); }
-    if (ours) { return; }
+    if (!ours) { escChangedByHand(); }
+}
+
+void DiversityModel::escChangedByHand()
+{
     m_testing = false;  // theirs stays
     letGo(m_radio.profileLoadRadioStateWritesHeld() ? tr("A profile changed ESC.")
                                                     : tr("ESC was changed by hand."));

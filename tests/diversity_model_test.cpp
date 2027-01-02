@@ -551,6 +551,97 @@ private slots:
         QVERIFY(r.gaveBack());
     }
 
+    // The radio's answer to a new phase still has the gain from before. The same
+    // gain set by the operator is a decision.
+    void theValueFromBefore_data()
+    {
+        QTest::addColumn<bool>("byHand");
+        QTest::newRow("reported") << false;
+        QTest::newRow("set by hand") << true;
+    }
+    void theValueFromBefore()
+    {
+        QFETCH(bool, byHand);
+        Radio r;
+        r.lend();
+        QVERIFY(r.until(Activity::Measuring, 5));
+        for (int i = 0; i < 20 && r.parent()->escGain() == 0.5f; ++i) { r.play(0.1); }
+        QVERIFY(r.parent()->escGain() != 0.5f);
+        if (byHand) {
+            r.parent()->setEscGain(0.5f);
+            QCOMPARE(r.parent()->escGain(), 0.5f);
+        } else {
+            r.status(QStringLiteral("slice 0"), {{"esc_phase_shift", QString::number(r.parent()->escPhaseShift(), 'f', 6)},
+                                                 {"esc_gain", "0.5"}});
+        }
+        QCOMPARE(r.model.isOn(), !byHand);
+    }
+
+    // A Flex opens the second slice with its own defaults, in one report.
+    void theSecondSliceOpensLikeTheFirst_data()
+    {
+        QTest::addColumn<QString>("what");
+        for (const char* what : {"one pair", "two at once", "another one off", "first one closed", "first one replaced",
+                                 "mode comes later", "not asked for"}) {
+            QTest::newRow(what) << QString::fromLatin1(what);
+        }
+    }
+    void theSecondSliceOpensLikeTheFirst()
+    {
+        QFETCH(QString, what);
+        PanControlFixture r;
+        QStringList sent;
+        const auto sink = [&sent](const QString& command) { sent.append(command); };
+        r.backend->setFirmwareVersionProvider([] { return QStringLiteral("4.3.16.42034"); });
+        r.backend->setAutoAgcThresholdLicenseProvider([] { return true; });
+        r.backend->setSliceCommandSinkForTest(sink);
+        r.backend->setCommandSinkForTest([&](const QString& command, FlexBackend::CommandReply) { sink(command); return true; });
+        r.backend->onWrite = sink;
+        FlexSetupStatusTestPeer::deliver(r.radio, QStringLiteral("license feature"), {{"name", "auto_agc_t"}, {"enabled", "1"}});
+        r.publish(kPan);
+        using Values = QMap<QString, QString>;
+        const auto slice = [&r](int id, Values more) {
+            more.insert({{"in_use", "1"}, {"client_handle", "0x71"}, {"pan", kPan}, {"RF_frequency", "14.1"}, {"mode", "USB"}});
+            r.status(QStringLiteral("slice %1").arg(id), more);
+        };
+        const Values first{{"audio_level", "29"}, {"audio_mute", "1"}, {"agc_mode", "slow"}, {"agc_threshold", "41"},
+                           {"agc_threshold_mode", "auto"}};
+        const auto child = [&slice](int id, int parent, bool mode) {
+            Values v{{"diversity", "1"}, {"diversity_child", "1"}, {"diversity_index", QString::number(parent)},
+                     {"audio_level", "50"}, {"audio_mute", "0"}, {"audio_pan", "100"}, {"agc_mode", "med"},
+                     {"agc_threshold", "60"}};
+            if (mode) { v.insert(QStringLiteral("agc_threshold_mode"), QStringLiteral("manual")); }
+            slice(id, v);
+        };
+        slice(0, first);
+        slice(2, first);
+        if (what != QStringLiteral("not asked for")) { r.radio.slice(0)->setDiversity(true); }
+        if (what == QStringLiteral("two at once")) { r.radio.slice(2)->setDiversity(true); }
+        if (what == QStringLiteral("another one off")) {
+            slice(2, {{"diversity", "1"}, {"diversity_parent", "1"}, {"diversity_index", "5"}});
+            r.radio.slice(2)->setDiversity(false);
+        }
+        if (what.startsWith(QStringLiteral("first one"))) { r.status(QStringLiteral("slice 0"), {{"in_use", "0"}}); }
+        if (what == QStringLiteral("first one replaced")) { slice(0, {{"audio_level", "84"}}); }
+        sent.clear();
+        child(1, 0, what != QStringLiteral("mode comes later"));
+        if (what == QStringLiteral("two at once")) { child(3, 2, true); }
+        if (what == QStringLiteral("mode comes later")) {
+            QCOMPARE(sent, QStringList());
+            slice(1, {{"agc_threshold_mode", "manual"}});
+        }
+        QStringList wanted;
+        if (!what.startsWith(QStringLiteral("first one")) && what != QStringLiteral("not asked for")) {
+            for (const int id : what == QStringLiteral("two at once") ? QList<int>{1, 3} : QList<int>{1}) {
+                for (const char* set : {"agc_mode=slow", "agc_threshold=41", "agc_threshold_mode=auto", "audio_level=29", "audio_mute=1"}) {
+                    wanted.append(QStringLiteral("slice set %1 %2").arg(id).arg(QLatin1String(set)));
+                }
+            }
+        }
+        slice(1, {{"audio_level", "30"}});  // once only
+        QCOMPARE(sent, wanted);
+    }
+
     void anotherClientsChangeCountsToo()
     {
         Radio r;

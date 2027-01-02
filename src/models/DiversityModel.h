@@ -145,6 +145,7 @@ private:
     void setEsc(SliceModel& main, bool on);
     [[nodiscard]] bool escByOthers() const;
     void escSeen(double value, QList<Write>& writes);
+    void escChangedByHand();
 
     RadioModel& m_radio;
     std::function<SliceModel*()> m_source;

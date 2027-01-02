@@ -68,15 +68,27 @@ void RadioModel::expectDiversityEnd(SliceModel* slice)
 void RadioModel::matchNewDiversityChild(SliceModel* child)
 {
     constexpr qint64 kConfirmMs = 5000;
-    if (!m_diversityStart || !child->isDiversityChild()) { return; }
-    const QPointer<SliceModel> parent = m_diversityStart->slice;
-    if (!parent || parent == child || child->diversityIndex() != parent->sliceId()) { return; }
-    const bool current = controlSessionCurrent(m_diversityStart->session)
-        && m_diversityStart->since.elapsed() <= kConfirmMs && !profileLoadRadioStateWritesHeld();
-    m_diversityStart.reset();
-    if (!current) { return; }
+    if (!child->isDiversityChild()) { return; }
+    const auto it = m_diversityStarts.constFind(child->diversityIndex());
+    if (it == m_diversityStarts.cend()) { return; }
+    const DiversityStart start = *it;
     const QPointer<SliceModel> to = child;
-    const auto set = [&](auto&& apply) { if (parent && to) { apply(*parent, *to); } };
+    const int parentId = child->diversityIndex();
+    const int childId = child->sliceId();
+    // A closed slice still exists for a moment, and another may have its number.
+    const auto current = [&] {
+        return controlSessionCurrent(start.session) && start.slice && to && start.slice != to
+            && slice(parentId) == start.slice && slice(childId) == to;
+    };
+    if (!current() || start.since.elapsed() > kConfirmMs || profileLoadRadioStateWritesHeld()) {
+        m_diversityStarts.erase(it);
+        return;
+    }
+    // It can't be asked for before the radio has said what it is now.
+    if (start.slice->agcThresholdMode() == AgcThresholdMode::Automatic && !child->agcThresholdMode()) { return; }
+    m_diversityStarts.erase(it);
+    const SliceModel* parent = start.slice;
+    const auto set = [&](auto&& apply) { if (current()) { apply(*parent, *to); } };
     set([](const SliceModel& from, SliceModel& s) { s.setAgcMode(from.agcModeToKeep()); });
     set([](const SliceModel& from, SliceModel& s) { s.setAgcThreshold(from.flexAgcThreshold()); });
     set([](const SliceModel& from, SliceModel& s) { s.setAgcOffLevel(from.flexAgcOffLevel()); });
@@ -88,7 +100,7 @@ void RadioModel::matchNewDiversityChild(SliceModel* child)
     set([](const SliceModel& from, SliceModel& s) { s.setManualSquelch(from.squelchOn(), from.squelchLevel()); });
     // Another receiver's volume isn't the slice's own, and with ESC on the radio
     // refuses the second slice's.
-    if (!parent || parent->escEnabled() || parent->externalReceiveReplacementActive()
+    if (!current() || parent->escEnabled() || parent->externalReceiveReplacementActive()
         || parent->decodedAudioReplacementActive()) {
         return;
     }
