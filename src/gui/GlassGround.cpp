@@ -14,7 +14,10 @@ namespace AetherSDR {
 QString GlassGround::bodyRules(const QWidget* scope)
 {
     if (!active(scope)) {
-        return {};
+        // A Plasma Style that draws the applet panels: they show through too.
+        const QString clear = ThemeManager::instance().value(scope, QStringLiteral("color.tile.clear"));
+        return !clear.isEmpty() && QColor(clear).alpha() == 0
+            ? QStringLiteral("QWidget { background: {{color.tile.clear}}; }") : QString();
     }
     return QStringLiteral(
         "QWidget { background: transparent; color: {{color.canon.inkSoft}}; }"

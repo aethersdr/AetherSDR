@@ -35,10 +35,14 @@ QJsonObject loadKdeThemeDocument(const QString& path, const QString& name, QStri
     // gets our dark ones.
     const PlasmaColorScheme colors = themes.first().colors().isValid()
         ? themes.first().colors() : kdeThemeColors(dark);
-    return kdeThemeDocument(colors,
+    QJsonObject document = kdeThemeDocument(colors,
                             colors.isDark()
                                 ? dark : QJsonDocument::fromJson(lightFile.readAll()).object(),
                             dark, name);
+    if (themes.first().artwork().contains(QStringLiteral("dialogs/background"))) {
+        makeAppletsSeeThrough(&document);
+    }
+    return document;
 }
 
 } // namespace AetherSDR

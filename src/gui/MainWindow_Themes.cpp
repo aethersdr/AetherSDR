@@ -4,7 +4,12 @@
 #include "MainWindow.h"
 
 #include "CanonMessageBox.h"
+#include "CanonWindow.h"
+#include "GuardedSlider.h"
+#include "ModemChrome.h"
+#include "PlasmaPanel.h"
 #include "ScopedChildWidget.h"
+#include "core/SettingsHelpers.h"
 #include "core/ThemeManager.h"
 
 #include <QActionGroup>
@@ -13,13 +18,18 @@
 #include <QDropEvent>
 #include <QFileDialog>
 #include <QFileInfo>
+#include <QHBoxLayout>
+#include <QLabel>
 #include <QMenu>
 #include <QMimeData>
 #include <QPointer>
 #include <QPushButton>
+#include <QSignalBlocker>
 #include <QTimer>
 #include <QUrl>
+#include <QVBoxLayout>
 
+#include <optional>
 #include <utility>
 
 namespace AetherSDR {
@@ -94,6 +104,10 @@ void MainWindow::buildThemeMenu(QMenu* viewMenu)
         }
         menu->addSeparator();
         // Queued, like the rebuild below: both may delete the action that runs them.
+        QAction* transparency = menu->addAction(tr("Panel Transparency…"));
+        transparency->setEnabled(PlasmaPanel::active());
+        connect(transparency, &QAction::triggered, this, &MainWindow::showPanelTransparency,
+                Qt::QueuedConnection);
         connect(menu->addAction(tr("Install Theme…")), &QAction::triggered, this,
                 &MainWindow::chooseThemeToInstall, Qt::QueuedConnection);
         auto* remove = menu->addMenu(tr("Remove Theme"));
@@ -108,6 +122,72 @@ void MainWindow::buildThemeMenu(QMenu* viewMenu)
     // Queued: the theme is usually changed from one of the actions this deletes.
     connect(&ThemeManager::instance(), &ThemeManager::themeChanged, menu,
             [this] { m_rebuildThemeMenu(); }, Qt::QueuedConnection);
+}
+
+void MainWindow::showPanelTransparency()
+{
+    const QString name = QStringLiteral("panelTransparencyWindow");
+    auto* window = findChild<CanonWindow*>(name, Qt::FindDirectChildrenOnly);
+    if (!window) {
+        window = new CanonWindow(tr("Panel Transparency"), this);
+        window->setObjectName(name);
+        window->setAttribute(Qt::WA_DeleteOnClose);
+        window->setModal(false);
+        window->setReturnClicksDefault(false);
+        auto* layout = new QVBoxLayout(window->bodyWidget());
+        layout->setContentsMargins(18, 14, 18, 18);
+        layout->setSpacing(12);
+        layout->addWidget(makeCanonHeader(tr("Panel Transparency")));
+        auto* row = new QHBoxLayout;
+        row->setSpacing(10);
+        auto* slider = new GuardedSlider(Qt::Horizontal);
+        slider->setObjectName(QStringLiteral("panelTransparency"));
+        slider->setAccessibleName(tr("Panel transparency"));
+        slider->setToolTip(tr("How much the applet panels show of what is behind them. "
+                              "0% is solid and 100% is clear."));
+        slider->setRange(0, 100);
+        slider->setMinimumWidth(240);
+        row->addWidget(slider, 1);
+        auto* value = new QLabel;
+        value->setObjectName(QStringLiteral("panelTransparencyValue"));
+        value->setAlignment(Qt::AlignRight | Qt::AlignVCenter);
+        value->setMinimumWidth(value->fontMetrics().horizontalAdvance(tr("%1%").arg(100)) + 8);
+        ThemeManager::instance().applyStyleSheet(value,
+            "QLabel { background: transparent; color: {{color.canon.ink}}; }");
+        row->addWidget(value);
+        auto* reset = new QPushButton(tr("Theme default"));
+        reset->setObjectName(QStringLiteral("panelTransparencyReset"));
+        reset->setToolTip(tr("Go back to the transparency this theme was made with"));
+        ThemeManager::instance().applyStyleSheet(reset,
+            "QPushButton { background: {{color.canon.nested}}; color: {{color.canon.ink}};"
+            " border: 1px solid {{color.canon.lineHi}}; border-radius: 6px; padding: 4px 12px; }");
+        row->addWidget(reset);
+        layout->addLayout(row);
+
+        const auto show = [slider, value, reset] {
+            const QSignalBlocker quiet(slider);
+            const bool on = PlasmaPanel::active();
+            slider->setEnabled(on);
+            reset->setEnabled(on);
+            slider->setValue(on ? PlasmaPanel::transparency() : 0);
+            value->setText(tr("%1%").arg(slider->value()));
+        };
+        show();
+        connectSliderSetting(slider, [value](int percent) {
+            value->setText(tr("%1%").arg(percent));
+            PlasmaPanel::previewTransparency(percent);
+        }, [](int) {
+            PlasmaPanel::savePendingTransparency();   // nothing is pending after a reset
+        });
+        connect(reset, &QPushButton::clicked, window, [show] {
+            PlasmaPanel::resetTransparency();
+            show();
+        });
+        connect(&ThemeManager::instance(), &ThemeManager::themeChanged, window, show);
+        // Closed before the slider's delayed save, which goes with it.
+        connect(window, &QObject::destroyed, [] { PlasmaPanel::savePendingTransparency(); });
+    }
+    window->showAndActivate();
 }
 
 void MainWindow::chooseThemeToInstall()
@@ -137,8 +217,8 @@ void MainWindow::installThemes(const QStringList& paths)
                                 .arg(names.size()).arg(names.first()));
         } else if (ThemeManager::instance().isArtworkTheme(names.first())) {
             showThemeNotice(this, tr("Theme installed"),
-                            tr("AetherSDR uses the colors and controls of \"%1\". Its window "
-                               "and panel backgrounds are not drawn yet.").arg(names.first()));
+                            tr("AetherSDR uses the colors, controls and applet panels of "
+                               "\"%1\". Its window backgrounds are not drawn yet.").arg(names.first()));
         }
         if (!self) {
             return;

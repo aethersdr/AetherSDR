@@ -54,6 +54,9 @@ public:
     void drawPanel(QPainter* painter, const QRect& rect, const QPixmap& behind,
                    qreal transparency);
 
+    // `behind` may be null: the panel then stays see-through.
+    bool hasPanel() const;
+
     // The theme's own choice: how much its panel lets through, 0 to 1.
     qreal panelTransparency() const;
 

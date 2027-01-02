@@ -33,7 +33,8 @@ AetherSDR can use the color schemes and Plasma Styles on [store.kde.org](https:/
 
 The theme is applied at once and stays in **View → Theme**. A download that holds several schemes, such as a light and a dark one, installs them all.
 
-- **Plasma Styles** (also called Plasma Themes) change the colors and the controls: buttons, text and number fields, drop-downs, sliders, checkboxes, radio buttons, scroll bars, tabs and progress bars. Their window and panel backgrounds are not drawn yet. A style with no colors of its own gets AetherSDR's dark ones. If a style has no artwork for a control, that control keeps AetherSDR's look.
+- **Plasma Styles** (also called Plasma Themes) change the colors and the controls: buttons, text and number fields, drop-downs, sliders, checkboxes, radio buttons, scroll bars, tabs and progress bars. The applets sit on the style's own panels, and a soft backdrop in the style's colors shows through them. Window backgrounds are not drawn yet. A style with no colors of its own gets AetherSDR's dark ones. If a style has no artwork for a control, that control keeps AetherSDR's look.
+- **Panel transparency is yours to set.** While a Plasma Style is active, choose **View → Theme → Panel Transparency…** and drag the slider: 0% is solid and 100% is clear. The change shows at once and is kept for that style. **Theme default** goes back to what the style's designer chose, which in some styles is solid.
 - **Controls with a meaning keep it.** A button that is green for *on*, amber for a caution or red for transmit takes the style's shape and keeps our color.
 - **The VFO flag and the panels over the spectrum** use a style's colors, never its artwork, so they stay readable over a moving waterfall.
 - **Global Themes, window decorations, icons and cursors** can't be used. AetherSDR tells you if you pick one.

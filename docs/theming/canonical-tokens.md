@@ -426,6 +426,10 @@ While a Plasma Style is active, `ThemeManager` passes every stylesheet through `
 - A button with `border: none` and no fill stays bare. A button with a fixed fill and no text `color` is taken for a color swatch and left alone.
 - Anything inside `SpectrumWidget`, `VfoWidget` or `SpectrumOverlayMenu` keeps our own look.
 
+#### Plasma Styles: applet panels
+
+If a style has panel artwork (`dialogs/background`), `PlasmaPanel` draws it behind each applet and a backdrop behind the whole rail. For these styles `color.tile.clear` is transparent in the `applet` and `canon/applet` scopes, so give an applet's ground `{{color.tile.clear|…}}` and never a solid color, or the panel is hidden. `PlasmaPanel` measures its own drawing and covers it with the window color until `color.text.primary`, `color.text.secondary` and `color.accent` reach 4.5:1. Other text on an applet needs one of those, or a check of its own.
+
 ### Slice indicators
 
 | Token | Canonical | Notes |

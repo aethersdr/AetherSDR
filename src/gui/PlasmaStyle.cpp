@@ -85,8 +85,9 @@ PlasmaStyle::PlasmaStyle(std::shared_ptr<PlasmaArtwork> artwork)
 {
 }
 
-void PlasmaStyle::setArtwork(std::shared_ptr<PlasmaArtwork> artwork)
+void PlasmaStyle::setArtwork(std::shared_ptr<PlasmaArtwork> artwork, const QList<QColor>& backdrop)
 {
+    m_backdrop = backdrop;
     m_artwork = std::move(artwork);
     m_differences.clear();
     m_surfaces.clear();
@@ -153,12 +154,14 @@ QColor PlasmaStyle::themeColor(const char* set, const char* role) const
 QColor PlasmaStyle::window() const { return themeColor("Window", "BackgroundNormal"); }
 QColor PlasmaStyle::text() const { return themeColor("Window", "ForegroundNormal"); }
 
-// What controls sit on: the window, one of our panels, or a group in a panel.
+// What controls sit on: the window, one of our panels, a group in a panel, or
+// what shows through a see-through panel.
 const QList<QColor>& PlasmaStyle::grounds() const
 {
     if (m_grounds.isEmpty()) {
         const QColor panel = kdePanelColor(m_artwork->theme().colors());
         m_grounds = {window(), panel, mix(panel, text(), 0.10)};
+        m_grounds += m_backdrop;
     }
     return m_grounds;
 }

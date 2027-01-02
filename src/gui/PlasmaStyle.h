@@ -35,8 +35,9 @@ public:
 
     // Widgets still need a new stylesheet, or a repaint, to show the change.
     // A new style object instead would make Qt restyle every widget twice.
-    void setArtwork(std::shared_ptr<PlasmaArtwork> artwork);
-    const PlasmaArtwork* artwork() const { return m_artwork.get(); }
+    // `backdrop`: colors controls may sit on besides the theme's own.
+    void setArtwork(std::shared_ptr<PlasmaArtwork> artwork, const QList<QColor>& backdrop = {});
+    PlasmaArtwork* artwork() const { return m_artwork.get(); }
 
     // Gives `root` and everything in it this style and the theme's palette.
     void apply(QWidget* root);
@@ -112,6 +113,7 @@ private:
     void setGround(const QRect& rect, const QList<QColor>& colors) const;
 
     std::shared_ptr<PlasmaArtwork> m_artwork;
+    QList<QColor> m_backdrop;
     mutable QHash<QString, double> m_differences;
     mutable QHash<QString, QList<QColor>> m_surfaces;
     mutable QList<QColor> m_grounds;
