@@ -1,6 +1,7 @@
 #include "PlasmaControls.h"
 
 #include "PlasmaArtwork.h"
+#include "PlasmaPanel.h"
 #include "PlasmaSheet.h"
 #include "PlasmaStyle.h"
 #include "SliceColorManager.h"
@@ -63,7 +64,10 @@ void followTheme()
             return themes.color(token);
         }));
     }
-    s.style->setArtwork(std::make_shared<PlasmaArtwork>(std::move(*theme)));
+    auto artwork = std::make_shared<PlasmaArtwork>(std::move(*theme));
+    const QList<QColor> backdrop =
+        artwork->hasPanel() ? PlasmaPanel::backdropColors() : QList<QColor>();
+    s.style->setArtwork(std::move(artwork), backdrop);
 }
 
 QString filterSheet(const QWidget* widget, const QString& sheet)
@@ -102,6 +106,11 @@ QString filterSheet(const QWidget* widget, const QString& sheet)
 }
 
 } // namespace
+
+PlasmaArtwork* PlasmaControls::artwork()
+{
+    return state().style ? state().style->artwork() : nullptr;
+}
 
 void PlasmaControls::install()
 {

@@ -2020,6 +2020,7 @@ set(GUI_SOURCES
     src/gui/PersistentDialog.cpp
     src/gui/PlasmaArtwork.cpp
     src/gui/PlasmaControls.cpp
+    src/gui/PlasmaPanel.cpp
     src/gui/PlasmaSheet.cpp
     src/gui/PlasmaStyle.cpp
     src/gui/PlasmaThemePreview.cpp

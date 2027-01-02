@@ -462,4 +462,54 @@ QColor kdePanelColor(const PlasmaColorScheme& scheme)
     });
 }
 
+void makeAppletsSeeThrough(QJsonObject* document)
+{
+    QJsonObject scopes = document->value(QLatin1String("scopes")).toObject();
+    QJsonObject root = scopes.value(QLatin1String("root")).toObject();
+    const QJsonObject tokens = root.value(QLatin1String("tokens")).toObject();
+    const auto faded = [&tokens](const char* token, float alpha) {
+        QColor color(tokens.value(QLatin1String(token)).toString());
+        color.setAlphaF(alpha);   // the color itself stays, for contrast checks
+        return color.name(QColor::HexArgb);
+    };
+    // Adds tokens to the area `path` names.
+    const std::function<QJsonObject(QJsonObject, QStringList, const QJsonObject&)> with =
+        [&with](QJsonObject scope, QStringList path, const QJsonObject& added) {
+            const QLatin1String key(path.isEmpty() ? "tokens" : "scopes");
+            QJsonObject inner = scope.value(key).toObject();
+            if (path.isEmpty()) {
+                for (auto it = added.begin(); it != added.end(); ++it) {
+                    inner.insert(it.key(), it.value());
+                }
+            } else {
+                const QString next = path.takeFirst();
+                inner.insert(next, with(inner.value(next).toObject(), path, added));
+            }
+            scope.insert(key, inner);
+            return scope;
+        };
+
+    // The quietest ink and line only just show on the window color, and here more
+    // than that lies behind them.
+    const QJsonObject ground{{QStringLiteral("color.tile.clear"), faded("color.tile.clear", 0.0F)},
+                             {QStringLiteral("color.tile.off"), faded("color.text.secondary", 1.0F)},
+                             {QStringLiteral("color.tile.line"), faded("color.text.primary", 0.25F)}};
+    root = with(root, {QStringLiteral("applet")}, ground);
+    root = with(root, {QStringLiteral("canon"), QStringLiteral("applet")}, ground);
+
+    // An applet's header lies on its panel too.
+    QJsonObject header;
+    for (const char* name : {"gradientTop", "gradientMid", "gradientBottom", "bloom"}) {
+        header.insert(QStringLiteral("color.appletHeader.") + QLatin1String(name),
+                      faded("color.background.app", 0.0F));
+    }
+    for (const char* name : {"hoverTop", "hoverMid", "hoverBottom"}) {
+        header.insert(QStringLiteral("color.appletHeader.") + QLatin1String(name),
+                      faded("color.text.primary", 0.10F));
+    }
+    root = with(root, {QStringLiteral("titlebar"), QStringLiteral("applet")}, header);
+    scopes.insert(QLatin1String("root"), root);
+    document->insert(QLatin1String("scopes"), scopes);
+}
+
 } // namespace AetherSDR

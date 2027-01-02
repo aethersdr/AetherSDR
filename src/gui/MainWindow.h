@@ -2214,6 +2214,7 @@ private:
     // View > Theme (MainWindow_Themes.cpp).
     void buildThemeMenu(QMenu* viewMenu);
     void chooseThemeToInstall();
+    void showPanelTransparency();
     void installThemes(const QStringList& paths);
     void removeTheme(const QString& name);
     std::function<void()> m_rebuildThemeMenu;

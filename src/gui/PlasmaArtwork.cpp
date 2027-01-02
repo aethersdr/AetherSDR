@@ -382,6 +382,11 @@ QString PlasmaArtwork::panelImage(const QString& variant) const
     return hasFrame(image, QString()) ? image : plain;
 }
 
+bool PlasmaArtwork::hasPanel() const
+{
+    return hasFrame(panelImage(QStringLiteral("translucent")), QString());
+}
+
 qreal PlasmaArtwork::panelTransparency() const
 {
     const QString image = panelImage(QStringLiteral("translucent"));
@@ -398,7 +403,7 @@ void PlasmaArtwork::drawPanel(QPainter* painter, const QRect& rect, const QPixma
 {
     const QString glass = panelImage(QStringLiteral("translucent"));
     const QString shadow = QStringLiteral("shadow");
-    if (hasFrame(glass, shadow)) {
+    if (!behind.isNull() && hasFrame(glass, shadow)) {
         const auto reach = [&](const char* side) {
             return elementSize(glass, QStringLiteral("shadow-hint-%1-margin")
                                           .arg(QLatin1String(side)));
@@ -424,11 +429,13 @@ void PlasmaArtwork::drawPanel(QPainter* painter, const QRect& rect, const QPixma
         return base;
     };
 
-    painter->drawPixmap(rect, cutOut(glass, [&](QPainter* cut) {
-        cut->setRenderHint(QPainter::SmoothPixmapTransform);
-        cut->drawPixmap(QRect(-rect.topLeft(), behind.deviceIndependentSize().toSize()),
-                        blurred(behind));
-    }));
+    if (!behind.isNull()) {
+        painter->drawPixmap(rect, cutOut(glass, [&](QPainter* cut) {
+            cut->setRenderHint(QPainter::SmoothPixmapTransform);
+            cut->drawPixmap(QRect(-rect.topLeft(), behind.deviceIndependentSize().toSize()),
+                            blurred(behind));
+        }));
+    }
 
     const qreal own = panelTransparency();
     const qreal before = painter->opacity();

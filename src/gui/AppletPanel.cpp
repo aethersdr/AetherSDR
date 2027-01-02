@@ -3,6 +3,7 @@
 #include "containers/ContainerTitleBar.h"
 #include "containers/ContainerWidget.h"
 #include "GlassGround.h"
+#include "PlasmaPanel.h"
 #include "GuardedSlider.h"
 #include "ComboStyle.h"
 #include "RxApplet.h"
@@ -188,6 +189,9 @@ static void glaze(ContainerWidget* applet)
 {
     theme::setContainer(applet->bodyWidget(), QStringLiteral("applet"));
     new GlassGround(applet->bodyWidget(), applet->bodyWidget(), nullptr);
+    new PlasmaPanel(applet, PlasmaPanel::Kind::Applet);
+    theme::setContainer(applet->titleBar(), QStringLiteral("titlebar/applet"));
+    applet->titleBar()->setAttribute(Qt::WA_OpaquePaintEvent, false);   // may lie on the panel
 }
 
 class AppletDropArea : public QScrollArea {
@@ -323,6 +327,7 @@ AppletPanel::AppletPanel(QWidget* parent) : QWidget(parent)
         this,
         QStringLiteral("QWidget#appletPanel { background: {{color.background.app}}; }"));
     new GlassGround(this, nullptr, nullptr);
+    new PlasmaPanel(this, PlasmaPanel::Kind::Rail);
 
     setFixedWidth(kRailWidth);
 
@@ -506,7 +511,13 @@ AppletPanel::AppletPanel(QWidget* parent) : QWidget(parent)
     container->setObjectName(QStringLiteral("appletStack"));
     m_stack = new QVBoxLayout(container);
     m_stack->setContentsMargins(0, 0, 0, kStackBottomMargin);
-    m_stack->setSpacing(0);
+    const auto spaceApplets = [this, root] {
+        const int gap = PlasmaPanel::active() ? PlasmaPanel::kGap : 0;
+        m_stack->setSpacing(gap);
+        root->setSpacing(gap);
+    };
+    spaceApplets();
+    connect(&ThemeManager::instance(), &ThemeManager::themeChanged, this, spaceApplets);
     // Stretch factor 1 (not the default 0) so all surplus vertical space is
     // routed to this trailing spacer.  With a factor-0 spacer, Qt distributes
     // surplus equally among every item whose expandingDirections() includes
