@@ -39,7 +39,10 @@ QString GlassGround::bodyRules(const QWidget* scope)
         "QLineEdit, QAbstractSpinBox, QComboBox, QPlainTextEdit, QTextEdit, QTextBrowser, QAbstractItemView {"
         " background: {{color.canon.nested}}; color: {{color.canon.ink}};"
         " border: 1px solid {{color.canon.line}}; border-radius: 6px; }"
-        // Lists and trees leave their selection to the palette (Theme.h).
+        "QAbstractItemView::item:selected { background: {{color.canon.tabOn|color.canon.control}};"
+        " color: {{color.canon.aqua}}; }"
+        // These paint the desktop's highlight under that translucent fill.
+        "QTableView, QTreeView { selection-background-color: transparent; }"
         "QLineEdit, QAbstractSpinBox, QPlainTextEdit, QTextEdit, QTextBrowser {"
         " selection-background-color: {{color.canon.cyan}}; selection-color: {{color.canon.onAccent}}; }"
         "QLineEdit:focus, QAbstractSpinBox:focus, QComboBox:focus { border-color: {{color.canon.cyan}}; }"
@@ -139,6 +142,9 @@ void GlassGround::refresh()
         m_bodyTemplate = bodyRules(m_body);
         tm.applyStyleSheet(m_body, m_bodyTemplate);
     }
+    if (m_body && parentWidget()->isWindow()) {
+        m_icons.sync(parentWidget(), on);
+    }
     update();
 }
 
@@ -146,6 +152,10 @@ bool GlassGround::eventFilter(QObject* watched, QEvent* event)
 {
     if (watched == parentWidget() && event->type() == QEvent::Resize) {
         setGeometry(parentWidget()->rect());
+    }
+    // The dialog's own constructor adds the buttons, after this was made.
+    if (m_body && watched == parentWidget() && event->type() == QEvent::Show && parentWidget()->isWindow()) {
+        m_icons.sync(parentWidget(), active(parentWidget()));
     }
     return QWidget::eventFilter(watched, event);
 }

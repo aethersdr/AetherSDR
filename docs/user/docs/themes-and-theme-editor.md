@@ -14,8 +14,8 @@ Every color, font and size in AetherSDR comes from the active **theme**. You can
 
 *The main window in the Default Light theme.*
 
-- **AetherSDR 2027**: the default for new installs — Canon Light title bar and footer lighting, Frosted Obsidian applet and pop-out window headers, a smooth lit 3D view without lines between the traces, Canon light meter faces, glass VFO flags, and Clear Obsidian glass on menus, windows, applets, pop-up messages, the color picker, AetherRX, AetherTX, the stage editors, CWX, the band stack, Copy Assist, the noise reduction pop-ups, the voice keyer, the CW and RTTY decoder strips and the panadapter's button strip and panels. Drop-downs, check boxes and buttons look the same everywhere in the app.
-- **AetherSDR 2026**: the classic flat dark look. Existing installs that used Default Dark stay on AetherSDR 2026 automatically.
+- **AetherSDR 2027**: the default for new installs — Canon Light title bar and footer lighting, Frosted Obsidian applet and pop-out window headers, a smooth lit 3D view without lines between the traces, Canon light meter faces, glass VFO flags, and Clear Obsidian glass on menus, windows, applets, pop-up messages, net reminders, the value shown over a slider, the color picker, AetherRX, AetherTX, the stage editors, CWX, the band stack, Copy Assist, the noise reduction pop-ups, the voice keyer, the Wideband Bandscope's graph, the Net Scheduler's table, AetherMap's status bar, the CW and RTTY decoder strips and the panadapter's button strip and panels. Drop-downs, check boxes and buttons look the same everywhere in the app.
+- **AetherSDR 2026**: the classic flat dark look. Existing installs that used Default Dark stay on AetherSDR 2026 automatically. The OpenStreetMap credit link on maps uses the theme's accent color, so you can read it on the dark background.
 - **Default Light**: a light theme for bright rooms. AetherRX and AetherTX have light glass panes and keys here.
 - Any themes you have created or imported.
 
@@ -103,6 +103,7 @@ Some panels now read their colors from a different scope, so colors a custom the
 | Voice keyer | `panel/dvk` | `applet/dvk` |
 | Station name in the status bar | `statusbar` | `applet/station` |
 | Buttons on messages over the panadapter | `spectrum` | `applet/message` |
+| Wideband Bandscope's graph, only on themes with glass menus | `dialog/bandscope` | `applet/bandscope` |
 
 1. Pick your theme from **View → Theme**, then open **View → Theme Editor…**.
 2. In **Scope**, choose the old scope and note the colors you changed.

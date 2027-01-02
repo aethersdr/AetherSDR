@@ -1405,7 +1405,7 @@ PskReporterMapDialog::PskReporterMapDialog(AudioEngine* audioEngine,
     statusBar->setObjectName(QStringLiteral("pskReporterStatusBar"));
     statusBar->setAccessibleName(tr("PSK Reporter status"));
     ThemeManager::instance().applyStyleSheet(statusBar, QStringLiteral(
-        "QFrame#pskReporterStatusBar { background: {{color.background.1}};"
+        "QFrame#pskReporterStatusBar { background: {{color.canon.glass.clear|color.background.1}};"
         " border-top: 1px solid {{color.border.subtle}}; }"));
     auto* footerLayout = new QVBoxLayout(statusBar);
     footerLayout->setContentsMargins(6, 4, 6, 4);

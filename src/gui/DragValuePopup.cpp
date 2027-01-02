@@ -1,5 +1,8 @@
 #include "DragValuePopup.h"
 
+#include "RoundedMenu.h"
+#include "core/ThemeManager.h"
+
 #include <QGuiApplication>
 #include <QLabel>
 #include <QPainter>
@@ -113,8 +116,14 @@ void DragValuePopup::paintEvent(QPaintEvent*)
     QPainterPath path;
     path.addRoundedRect(r, 5, 5);
 
-    p.fillPath(path, QColor(8, 14, 24, 236));
-    p.setPen(QPen(QColor(0, 180, 216, 210), 1.2));
+    if (glassMenus()) {
+        const auto& theme = ThemeManager::instance();
+        p.fillPath(path, theme.brush(this, QStringLiteral("color.menu.glass"), rect()));
+        p.setPen(QPen(theme.color(this, QStringLiteral("color.menu.edge")), 1.2));
+    } else {
+        p.fillPath(path, QColor(8, 14, 24, 236));
+        p.setPen(QPen(QColor(0, 180, 216, 210), 1.2));
+    }
     p.drawPath(path);
 }
 

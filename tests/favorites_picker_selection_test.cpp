@@ -1,6 +1,7 @@
 // Selection draws from the palette, not as a fixed colour on the theme's
-// accent (follow-up to #6312): the Customize Button Bar lists are rendered and
-// sampled, and no stylesheet in src/ may put a selected item on the accent.
+// accent (follow-up to #6312): the Customize Button Bar lists are rendered on a
+// flat theme and sampled, and no stylesheet in src/ may put a selected item on
+// the accent. Glass themes draw their own selected row (GlassGround::bodyRules).
 #include "TestSettingsProfile.h"
 #include "core/ThemeManager.h"
 #include "gui/FavoritesPickerDialog.h"
@@ -48,6 +49,10 @@ int main(int argc, char** argv)
 {
     TestSettingsProfile profile(QStringLiteral("favorites_picker_selection_test"));
     QApplication app(argc, argv);
+    if (!ThemeManager::instance().setActiveTheme(QStringLiteral("AetherSDR 2026"))) {
+        std::fprintf(stderr, "FAIL: AetherSDR 2026 did not load\n");
+        return 1;
+    }
 
     const QList<FavoritesPickerDialog::Entry> entries{
         {QStringLiteral("a"), QStringLiteral("AAA"), {}},

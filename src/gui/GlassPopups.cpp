@@ -5,6 +5,7 @@
 #include "FramelessResizer.h"
 #include "FramelessWindowTitleBar.h"
 #include "GlassControls.h"
+#include "GlassDialogIcons.h"
 #include "GlassGround.h"
 #include "GlassMenus.h"
 #include "RoundedMenu.h"
@@ -16,17 +17,13 @@
 #include <QCheckBox>
 #include <QColorDialog>
 #include <QComboBox>
-#include <QDialogButtonBox>
 #include <QEvent>
 #include <QFileDialog>
 #include <QFontDialog>
-#include <QIcon>
 #include <QLayout>
-#include <QList>
 #include <QMargins>
 #include <QMenu>
 #include <QMessageBox>
-#include <QPointer>
 #include <QProgressDialog>
 #include <QPushButton>
 #include <QRadioButton>
@@ -157,7 +154,7 @@ private:
             m_dialog->setStyleSheet(glass ? tm.resolveFor(m_dialog, popupRules(m_dialog)) : m_ownSheet);
         }
         m_glass = glass;
-        syncButtonIcons(glass);
+        m_icons.sync(m_dialog, glass);
         if (m_bar && m_frame) {
             m_dialog->setContentsMargins(kSideMarginPx, m_bar->minimumHeight(), kSideMarginPx, kSideMarginPx);
             m_dialog->setMinimumWidth(qMax(m_dialog->minimumWidth(), m_bar->sizeHint().width()));
@@ -231,33 +228,6 @@ private:
         }
     }
 
-    struct ButtonIcon {
-        QPointer<QAbstractButton> button;
-        QIcon icon;
-    };
-
-    void syncButtonIcons(bool glass)
-    {
-        if (!glass) {
-            // A caller may have replaced an icon while glass was active.
-            for (auto it = m_icons.crbegin(); it != m_icons.crend(); ++it) {
-                if (it->button && it->button->icon().isNull()) {
-                    it->button->setIcon(it->icon);
-                }
-            }
-            m_icons.clear();
-            return;
-        }
-        for (auto* box : m_dialog->findChildren<QDialogButtonBox*>()) {
-            for (QAbstractButton* button : box->buttons()) {
-                if (!button->icon().isNull()) {
-                    m_icons.append(ButtonIcon{button, button->icon()});
-                    button->setIcon(QIcon());
-                }
-            }
-        }
-    }
-
     // Glass keys and the glass header are taller than the flat ones, and a few
     // pop-ups fix their height: grow those to what their content needs.
     void fitFixedHeight()
@@ -304,7 +274,7 @@ private:
     bool                     m_frame{false};
     bool                     m_glass{false};
     QString                  m_ownSheet;
-    QList<ButtonIcon>        m_icons;
+    GlassDialogIcons         m_icons;
 };
 
 }  // namespace
