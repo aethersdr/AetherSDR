@@ -240,7 +240,9 @@ void VoiceKeyerController::wireTransmitter()
         if (tx->phase() != GeneratedAudioTransmitter::Phase::WaitingForStream) { return; }
         if (m_route->streamReady()) {
             tx->onStreamReady();
-        } else if (m_radio.noticeDaxTxKeyRefused(QStringLiteral("Voice keyer"), true)) {
+        } else if (m_radio.noticeDaxTxKeyRefused(m_local->status() == VoiceKeyer::Playback
+                                                         ? QStringLiteral("Voice keyer")
+                                                         : QStringLiteral("SEND"), true)) {
             tx->abort(QStringLiteral("The radio's DAX TX stream is not selected."));
         }
     });
@@ -298,6 +300,19 @@ void VoiceKeyerController::reloadLocalSlots()
 bool VoiceKeyerController::isTransmitting() const
 {
     return m_transmitter && m_transmitter->isActive();
+}
+
+bool VoiceKeyerController::canSendRecording(QString& why) const
+{
+    // The radio's keyer may be disabled or not licensed, which is not busy.
+    const DvkModel& dvk = m_radio.dvkModel();
+    const bool radioBusy = dvk.status() == VoiceKeyer::Recording || dvk.status() == VoiceKeyer::Preview
+        || dvk.status() == VoiceKeyer::Playback || dvk.pendingOperation() != VoiceKeyer::Unknown;
+    if (m_local->canStartOperation() && !radioBusy) {
+        return true;
+    }
+    why = QStringLiteral("The voice keyer is busy.");
+    return false;
 }
 
 void VoiceKeyerController::abortTransmission(const QString& reason)

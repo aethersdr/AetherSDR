@@ -1792,6 +1792,7 @@ set(MODEL_SOURCES
     src/models/DiversityModel.cpp
     src/models/EscMemory.cpp
     src/models/OnAirMonitor.cpp
+    src/models/RecordingSender.cpp
     src/models/TxLinearityRun.cpp
     src/models/DaxIqChannelLease.cpp
     src/models/DaxIqModel.cpp

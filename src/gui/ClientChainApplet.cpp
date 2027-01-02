@@ -409,6 +409,12 @@ void ClientChainApplet::applyPlayButtonStyle()
     ThemeManager::instance().applyStyleSheet(m_monPlayBtn, style);
 }
 
+void ClientChainApplet::setMonitorSending(bool sending)
+{
+    m_monSending = sending;
+    updateMonitorButtonEnables();
+}
+
 void ClientChainApplet::updateMonitorButtonEnables()
 {
     // Record: enabled when MIC is ready AND we're not mid-playback.
@@ -418,12 +424,12 @@ void ClientChainApplet::updateMonitorButtonEnables()
     //   - While playing, stays enabled so the user can click to cancel.
     if (m_monRecBtn) {
         const bool en = m_monRecording || m_monWaiting
-            || (m_micReady && !m_monPlaying);
+            || (m_micReady && !m_monPlaying && !m_monSending);
         m_monRecBtn->setEnabled(en);
     }
     if (m_monPlayBtn) {
         const bool en = m_monPlaying
-            || (m_monHasRecording && !m_monRecording);
+            || (m_monHasRecording && !m_monRecording && !m_monSending);
         m_monPlayBtn->setEnabled(en);
     }
 }

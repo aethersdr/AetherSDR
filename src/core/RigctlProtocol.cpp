@@ -1137,6 +1137,9 @@ QString RigctlProtocol::cmdSetPtt(const QString& arg)
         }
         if (!tx) {
             model->noteTxInputReleased(release);
+        } else if (model->playbackTakesKeyDown(&request, TransmitModel::PttSource::Cat)) {
+            (void)model->setProducerTransmit(request, false, TransmitModel::PttSource::Cat);
+            return;
         }
         // Non-split: ensure this protocol's bound slice is the TX slice so the
         // correct slice is used for transmission. Split: leave the split TX slice

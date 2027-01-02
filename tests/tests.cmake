@@ -12191,6 +12191,13 @@ target_include_directories(voice_keyer_radio_test PRIVATE src tests)
 target_link_libraries(voice_keyer_radio_test PRIVATE aethercore Qt6::Core)
 add_test(NAME voice_keyer_radio_test COMMAND voice_keyer_radio_test)
 
+# AetherTX's SEND through the real keyer route and RadioModel: its stops and the
+# operator's PTT taking over. Socket-free; AudioEngine is never started.
+add_executable(recording_sender_test tests/recording_sender_test.cpp)
+target_include_directories(recording_sender_test PRIVATE src tests)
+target_link_libraries(recording_sender_test PRIVATE aethercore Qt6::Core Qt6::Test)
+add_test(NAME recording_sender_test COMMAND recording_sender_test)
+
 # Inject PCM through the backend and capture queued writes in memory.
 add_executable(flex_tx_audio_test tests/flex_tx_audio_test.cpp)
 target_include_directories(flex_tx_audio_test PRIVATE src tests)
@@ -15424,6 +15431,7 @@ set(AETHER_SETTINGS_CONSUMERS
     tx_linearity_picture_test
     tx_linearity_model_test
     on_air_monitor_test
+    recording_sender_test
     tx_linearity_settings_test
     passive_amp_model_test
     passive_amp_gui_test

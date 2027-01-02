@@ -216,11 +216,33 @@ void RadioModel::abortTxProducerInputs(const TxCoordinator::Producer& producer,
     }
 }
 
+bool RadioModel::playbackTakesKeyDown(const TxCoordinator::Request* request,
+                                      TransmitModel::PttSource source)
+{
+    if (!m_playbackOnAir.playing || !m_playbackOnAir.playing(request)
+        || (request && m_txCoordinator.isIndependentRequest(*request))) {
+        return false;
+    }
+    if (source != TransmitModel::PttSource::Dax && source != TransmitModel::PttSource::Wspr) {
+        m_playbackOnAir.stop();
+    }
+    // Ended before it keyed: no transmit edge follows to put back a MOX button
+    // that this press has already toggled.
+    if (!m_transmitModel.isTransmitting()) {
+        emit m_transmitModel.moxChanged(false);
+    }
+    return true;
+}
+
 bool RadioModel::requestProducerPttOn(const TxCoordinator::Request& request,
                                      TransmitModel::PttSource source, TxActivity activity)
 {
     if (QThread::currentThread() != thread()
         || !(static_cast<unsigned>(activity) & kPttActivities)) {
+        return false;
+    }
+    if (playbackTakesKeyDown(&request, source)) {
+        (void)setProducerTransmit(request, false, source);   // retire it: a used-up press keys nothing later
         return false;
     }
     bool engaged = false;

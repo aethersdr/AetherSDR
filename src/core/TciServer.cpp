@@ -3496,6 +3496,13 @@ void TciServer::handleTrxRequest(TciClient* client, const TciProtocol::TrxReques
         }
         return;
     }
+    // A recording that is about to key, before this one moves the transmit slice
+    // or the transmit audio.
+    if (m_model->playbackTakesKeyDown(&txRequest, wantsAudio ? TransmitModel::PttSource::Dax
+                                                            : TransmitModel::PttSource::TciHardware)) {
+        refuse();
+        return;
+    }
 
     // Strict resolution: this path keys the radio, so an unresolvable receiver
     // must decline rather than fall back to slices[0] and transmit on a slice

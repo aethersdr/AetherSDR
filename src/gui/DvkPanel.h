@@ -58,6 +58,9 @@ public:
     bool slotStartable(int id) const;
     void markSelected(int id) { selectSlot(id); }
     void stopOperation() { stopActiveOperation(); }
+    // AetherTX is transmitting a recording. Escape is application-wide here, so
+    // it stops that too: a second such shortcut would make both ambiguous.
+    void setSendingRecording(bool sending);
 
     // Show one line in the panel's status area. For notices the keyer itself
     // does not raise — a source change waiting on the operation in flight.
@@ -97,6 +100,8 @@ signals:
     // The settings button was pressed. MainWindow owns the keyer-source
     // choice, which needs the radio's license state the panel never sees.
     void settingsRequested();
+    // Escape while setSendingRecording().
+    void stopSendingRequested();
 
 protected:
     bool eventFilter(QObject* obj, QEvent* event) override;
@@ -146,6 +151,8 @@ private:
     // (#2464, #2582).
     QVector<QShortcut*> m_shortcuts;
     QShortcut* m_escShortcut{nullptr};
+    bool m_sendingRecording{false};
+    bool canStart() const;
 
 
     // Connect the bound keyer's signals, and drop the previous keyer's.

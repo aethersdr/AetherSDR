@@ -127,6 +127,13 @@ void cancelled()
     Rig u;
     u.onAir.setOnAir(false);
     check(u.onAir.state() == State::Idle, "so does switching ON AIR off");
+    Rig v;
+    v.onAir.setSending(true);
+    v.r.key(true);
+    v.onAir.toggleRecord();
+    check(v.onAir.state() == State::Idle && !v.monitor.isRecording(), "SEND's own transmission is never recorded as the operator's");
+    v.r.key(false);
+    v.onAir.setSending(false);
 }
 
 void tuneIsNotVoice()

@@ -4,7 +4,7 @@
 
 Burndown manifest for the engine/UI decoupling ([RFC](../aetherd-headless-engine-design.md) §2, §10). One row per engine header the UI includes; converting a touchpoint means the UI reaches that surface through the versioned protocol instead of the header.
 
-**Totals:** 364 touchpoint headers (271 core, 93 models) — 364/364 tagged, 0/364 converted.
+**Totals:** 365 touchpoint headers (271 core, 94 models) — 365/365 tagged, 0/365 converted.
 
 | Header | Includers | Tag | Status |
 |---|---:|---|---|
@@ -198,7 +198,7 @@ Burndown manifest for the engine/UI decoupling ([RFC](../aetherd-headless-engine
 | `core/ThemeManager.h` | 264 | ui-support — Qt token-based theming singleton (colors/fonts/QSS, theme files, editor hooks) — pure client GUI plumbing, no radio state. | unconverted |
 | `core/ThreadCpuRing.h` | 2 | ui-support — Short host-thread CPU history used by Runtime Monitor peak and sparkline presentation. Diagnostic UI support, not radio state. | unconverted |
 | `core/TimeFrameVoter.h` | 1 | universal — Shared AetherClock time-frame types plus confidence-weighted cross-frame bit voting over a sliding window. Map-agnostic pure DSP/logic — no Qt, no GUI, no vendor ties. | unconverted |
-| `core/TxKeyingMarker.h` | 21 | ui-support — QWidget property marker guarding TX-keying controls from the automation bridge; GUI-shell plumbing, no radio state. | unconverted |
+| `core/TxKeyingMarker.h` | 22 | ui-support — QWidget property marker guarding TX-keying controls from the automation bridge; GUI-shell plumbing, no radio state. | unconverted |
 | `core/TxOffDelaySettings.h` | 2 | ui-support — Client-side persistence for the phone-mode TX off delay (one nested AppSettings object, Principle V). The radio interlock stores key-on delays only, so there is no radio-owned value to defer to; no wire commands or vendor coupling. | unconverted |
 | `core/TxProcessingOwnerView.h` | 2 | universal — The same owner policy asked for the microphone and for TCI voice, for the operator surfaces (TX proc applet, P/CW Source line, EQ applet, AetherTX window). Pure; no family knowledge. | unconverted |
 | `core/TxProcessingPolicy.h` | 1 | universal — Who runs each transmit voice function (off, the radio's modulator, or the AetherTX strip): a pure, family-neutral policy over strip facts and the operator's wishes. Any backend whose modulator has voice stages of its own uses it unchanged. | unconverted |
@@ -350,6 +350,7 @@ Burndown manifest for the engine/UI decoupling ([RFC](../aetherd-headless-engine
 | `models/RadioSwrValidityFilter.h` | 1 | universal — Trust gate for a radio's SWR stream against instantaneous forward power (attack-immediately/timed-release envelope, low-SWR and below-unity confirmation). Pure value logic, no vendor ties; consumed by the S-meter and by TCI tx_sensors. | unconverted |
 | `models/ReceiveDspActionPolicy.h` | 3 | universal — Pure availability rule for receive-DSP control actions: capability snapshot plus the slice mode in canonical spelling. Radio-family-neutral, no QObject, no I/O, no wire commands. | unconverted |
 | `models/ReceiverSlotCount.h` | 2 | universal — How many receiver letters (A, B, C, ...) the UI offers — the RX applet's slice tabs and the CAT applet's VFO targets — tracked from the connection/capability/slice edges. Family-agnostic: the backend's declared ceiling, floored by the slots live receivers occupy (#5775, #5776). | unconverted |
+| `models/RecordingSender.h` | 2 | universal — AetherTX's SEND: transmits the recording once through the voice keyer's route and transmitter, with its stop rules and the hand-over to the operator's microphone. No radio type | unconverted |
 | `models/Rn2SettingsModel.h` | 1 | universal — Process-wide owner of client-side RN2 configuration as one versioned object (Principle V). Engine DSP configuration; radio-agnostic. | unconverted |
 | `models/RttyRxModel.h` | 2 | universal — Receive RTTY backend facade over generic 24 kHz decoder PCM: tone, baud and REV setters in, text and statistics out; decoder workers remain private. | unconverted |
 | `models/RttyTxModel.h` | 3 | universal — The RTTY pane's transmitter (#7814): typed text and settings in, sent text and state out. Keys through RadioModel's producer request as the RTTY activity; route, modulator and pacing stay private. No widget or vendor dependency. | unconverted |

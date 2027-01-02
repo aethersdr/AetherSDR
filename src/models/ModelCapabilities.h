@@ -53,6 +53,7 @@ struct ModelCapabilities {
     int maxSlices{2};
     // FlexLib v4.2.20 ModelInfo.DaxIqSampleRates: unknown models have no rates.
     int maxDaxIqRateHz{0};
+    int maxDaxIqChannels{2};  // FlexLib ModelInfo.MaxDaxIqChannels, 2 for unknown models too
     QList<int> daxIqSampleRates() const;
 
     // Extended firmware DSP filters (NRL / NRS / RNN / NRF) exist on the

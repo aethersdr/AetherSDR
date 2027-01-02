@@ -18,6 +18,7 @@
 #include "StripTubePanel.h"
 #include "StripWaveformPanel.h"
 #include "StripFinalOutputPanel.h"
+#include "core/TxKeyingMarker.h"
 #include "core/AppSettings.h"
 #include "core/AudioEngine.h"
 #include "core/ClientComp.h"
@@ -304,7 +305,23 @@ AetherialAudioStrip::AetherialAudioStrip(AudioEngine* engine, QWidget* parent)
     });
     m_monRecBtn  = pair.at(0);
     m_monPlayBtn = pair.at(1);
-    // Its own row: three labels do not fit the column.
+    // Rows of their own: three labels do not fit the column.
+    m_monSendBtn = m_tabs->addFooterToggleRow({
+        {tr("SEND"), QStringLiteral("aetherTxMonitorSend"), QString(), StageTabBar::Accent::Red},
+    }).constFirst();
+    // Transmits the recording. Stopping it needs no transmit permission.
+    registerTxKeyingAction(m_monSendBtn,
+        [this](const std::shared_ptr<TxController>& controller, const QString& action,
+               const QString&) -> TxKeyingAction::Prepared {
+            if (action != QLatin1String("click") && action != QLatin1String("toggle")) { return {}; }
+            const TxCoordinator::Request request = controller
+                ? controller->captureProgram(TxController::Activity::Mox).request()
+                : TxCoordinator::Request{};
+            return [this, request, stop = m_monSendBtn->isChecked()] {
+                if (m_monSendBtn->isChecked() == stop) { emit monitorSendRequested(request); }
+            };
+        },
+        [this](const QString&, const QString&) { return !m_monSendBtn->isChecked(); });
     m_monOnAirBtn = m_tabs->addFooterToggle(tr("ON AIR"), QStringLiteral("aetherTxMonitorOnAir"), QString());
     // The short labels fit the row; the spoken names stay whole words
     // (#4896).
@@ -329,11 +346,16 @@ AetherialAudioStrip::AetherialAudioStrip(AudioEngine* engine, QWidget* parent)
         askOnly(m_monOnAirBtn);
         emit monitorOnAirClicked(on);
     });
+    connect(m_monSendBtn, &QPushButton::clicked, this, [this, askOnly]() {
+        askOnly(m_monSendBtn);
+        emit monitorSendClicked();
+    });
     m_monOnAirBtn->setAccessibleName(tr("On air"));
     setMonitorOnAir(false, false, false, false);
     // Nothing recorded yet, and why PLAY is greyed out has to reach the
     // accessible channel too, not just the tooltip (#4896).
     setMonitorHasRecording(false);
+    setMonitorSend(false, false);
 
     m_bypassBtn = m_tabs->addFooterToggle(
         tr("BYPASS"), QStringLiteral("aetherTxBypass"),
@@ -641,6 +663,30 @@ void AetherialAudioStrip::setMonitorHasRecording(bool has)
         has ? tr("Play back the captured audio. Click again to cancel.")
             : tr("Unavailable until something has been recorded. "
                  "Use REC first."));
+}
+
+void AetherialAudioStrip::setMonitorSend(bool can, bool sending)
+{
+    if (!m_monSendBtn) return;
+    const QSignalBlocker block(m_monSendBtn);
+    m_monSendBtn->setChecked(sending);
+    m_monSendBtn->setText(sending ? tr("STOP") : tr("SEND"));
+    m_monSendBtn->setAccessibleName(sending ? tr("Stop sending") : tr("Send"));
+    const QString what = sending
+        ? tr("Stop transmitting the recording. Esc does the same.")
+        : can ? tr("Transmits: puts the recording on the air once, as AetherTX processed it.")
+              : m_monRecBtn->isChecked() ? tr("Unavailable while recording.")
+              : tr("Unavailable until something has been recorded. Use REC first.");
+    m_monSendBtn->setToolTip(what);
+    m_monSendBtn->setEnabled(can || sending);
+    m_monSendBtn->setAccessibleDescription(what);
+    m_monRecBtn->setEnabled(!sending);
+    if (sending) {
+        m_monPlayBtn->setEnabled(false);
+        for (QPushButton* waits : {m_monRecBtn, m_monPlayBtn}) {
+            waits->setAccessibleDescription(tr("Unavailable while a recording is transmitted."));
+        }
+    }
 }
 
 void AetherialAudioStrip::setMonitorOnAir(bool available, bool on, bool waiting, bool ready,

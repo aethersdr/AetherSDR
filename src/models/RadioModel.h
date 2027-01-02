@@ -835,6 +835,21 @@ public:
     };
     void acquireTransmitDax(DaxTxFlagHolder who);
     void releaseTransmitDax(DaxTxFlagHolder who);
+    // While a recording is transmitted (RFC #8355), no other key-down keys. The
+    // operator's PTT, CAT's and the radio's own unkey it; a program with audio of
+    // its own is only refused, as TCI is while the radio transmits (#7970).
+    // `playing` says whether one is on the air that `request` is not the key of
+    // (null = the local operator).
+    struct PlaybackOnAir {
+        std::function<bool(const TxCoordinator::Request* request)> playing;
+        std::function<void()> stop;
+    };
+    void setPlaybackOnAir(PlaybackOnAir playback) { m_playbackOnAir = std::move(playback); }
+    // True when a recording used up this key-down. For an input that changes
+    // the transmit slice before it keys; the key-down itself asks too.
+    bool playbackTakesKeyDown(const TxCoordinator::Request* request, TransmitModel::PttSource source);
+    // Why a voice transmission may not start now, as MOX would say it.
+    QString voiceTransmitRefusal() const { return localPttInterlockMessage(TransmitModel::PttSource::Mox); }
     bool transmitDaxHeldBy(DaxTxFlagHolder who) const;
     bool prepareWsprTransmit(const TxCoordinator::Request& input);
     void releaseWsprTransmit(const TxCoordinator::Request& input);
@@ -1757,6 +1772,8 @@ signals:
     // load deferral, so clients can order dependent radio commands around the
     // real `display pan set ... band=...` write.
     void panBandAboutToDispatch(const QString& panId);
+    // The same for a new center, in MHz as the radio gets it.
+    void panCenterAboutToDispatch(const QString& panId, double centerMhz);
     // Emitted synchronously by removePanadapter() just before the remove
     // command, while the pan can still be written to.
     void panAboutToRemove(const QString& panId);
@@ -1851,6 +1868,12 @@ signals:
     // Accepted local PTT intent, including re-engage during a deferred tail.
     // Not radio readback: never use this to publish observed transmit state.
     void localTransmitEngaged();
+    // The radio says that a PTT wired to it is held: on a Flex while the
+    // transmission is ours, repeated with its reports, on an HL2 once a press.
+    void ownedHardwarePttReported();
+    // MOX was switched off by an input that was not holding it: the operator
+    // ends what something else here is sending.
+    void unheldMoxReleased();
     // A backend's explicit keyed-state readback, including unchanged answers
     // hidden by the change-gated radioTransmittingChanged signal.
     void radioTransmitConfirmed(bool transmitting);
@@ -3220,6 +3243,7 @@ private:
     void publishBackendTransmitEdge(bool tx);
     // Key or release the host for a radioPttObservation backend's own PTT edge.
     void followRadioPtt(bool down);
+    PlaybackOnAir m_playbackOnAir;
     // Command-edge fallback for a backend with no radio TX readback. One that
     // declares RadioCapabilities::hasRadioPttReadback (Icom) waits for the
     // decoded backend edge instead.

@@ -56,6 +56,13 @@ public:
     bool isTransmitting() const;
     void abortTransmission(const QString& reason);
 
+    // AetherTX's SEND goes through the keyer's own route and transmitter, so
+    // one of the two transmits at a time (RecordingSender). Says why not while
+    // a keyer records, plays or previews.
+    GeneratedAudioTransmitter& transmitter() const { return *m_transmitter; }
+    VoiceKeyerTxRoute& route() const { return *m_route; }
+    bool canSendRecording(QString& why) const;
+
     // Re-resolve the binding after a license or capability change. Deferred
     // while the bound keyer is busy, so a swap never lands mid-transmission.
     void refreshBinding();

@@ -63,7 +63,7 @@ When you choose another port than your transmit antenna, the radio's full duplex
 
 The switch takes a moment, so the first instant of each transmission is not measured or recorded. The two-tone test switches first and transmits when the port is heard. If nothing arrives within two seconds, it does not transmit.
 
-The check uses one free DAX IQ channel while the window or the applet is visible, and gives it back when both are closed. If the panadapter is still set to the check's own channel but nothing streams from it, for example after an earlier session, the check clears that setting by itself.
+The check picks a free DAX IQ channel by itself while the window or the applet is visible, and gives it back when both are closed. If the panadapter is still set to a channel but nothing streams from it, for example after an earlier session, the check uses its own channel and puts the setting back afterwards.
 
 While feedback is in use, the radio streams that channel at up to 192 kHz whenever a view is open, which is about 12 Mbit/s. On a slow connection to the radio, close the view when you don't need it. The analysis itself runs only while you transmit and takes about 1 % of one processor core.
 
@@ -226,7 +226,7 @@ Read the line above the picture; it says why. Common reasons:
 ### "Radio's output" never appears
 
 1. Check that the panadapter has no IQ channel of its own: set **IQ Ch** to **None** in its DAX flyout.
-2. Check in the **DAX IQ** applet that at least one of the four channels is free.
+2. Check in the **DAX IQ** applet that at least one channel is free (a radio has two or four, depending on the model).
 3. Choose the **Sampler input** again.
 
 ### The Two-tone test button is dimmed
