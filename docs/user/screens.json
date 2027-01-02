@@ -2160,6 +2160,59 @@
       "alt": "MQTT Settings window with its title in the canon header and a round close button in the top-right corner, and tabs Broker, Subscriptions and Publish Buttons, on Broker. Host is localhost, Port 1883, User and Password are empty, TLS has a Use TLS option and CA cert is optional, blank = system CA bundle with a Browse… button. OK, Cancel and Apply buttons sit at the bottom."
     },
     {
+      "id": "terrain-analysis",
+      "page": "terrain-analysis",
+      "anchor_heading": "Using Terrain Analysis",
+      "radio": "demo",
+      "offscreen": true,
+      "settle": 1.5,
+      "steps": [
+        {
+          "cmd": "invoke",
+          "target": "AetherSDR 2027",
+          "action": "trigger"
+        },
+        {
+          "cmd": "invoke",
+          "target": "Terrain Analysis...",
+          "action": "trigger"
+        },
+        {
+          "wait_visible": "terrainAnalysisWindow"
+        },
+        {
+          "cmd": "invoke",
+          "target": "terrainFeet",
+          "action": "click"
+        },
+        {
+          "cmd": "invoke",
+          "target": "terrainHeight1",
+          "action": "setValue",
+          "value": "35"
+        },
+        {
+          "sleep": 1.5
+        },
+        {
+          "cmd": "invoke",
+          "target": "terrainKeep",
+          "action": "click"
+        },
+        {
+          "cmd": "invoke",
+          "target": "terrainHeight1",
+          "action": "setValue",
+          "value": "70"
+        }
+      ],
+      "grab": {
+        "target": "terrainAnalysisWindow"
+      },
+      "caption": "A dipole at 70 ft compared with the same dipole at 35 ft, over level ground.",
+      "alt": "Terrain Analysis window. At the left, the tabs Level ground, Terrain file and Elevation map. At the top, buttons for the bands from 160m to 6m, Keep curve and Clear kept. The large picture shows the ground with the antenna at its left and its pattern as a lit lobe above it, with the strongest gain and its angle in large figures, and a mast with the antenna's height beside it. Below it, a plot of gain against takeoff angle with two curves, and controls for the antenna, method, frequency, four heights, conductivity, dielectric constant, soil and units."
+    },
+    {
       "id": "callsign-lookup-prefix",
       "page": "callsign-lookup",
       "anchor_heading": "The Callsign Lookup window",

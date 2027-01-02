@@ -398,7 +398,8 @@ Message boxes, text prompts and other plain `QDialog`s are dressed from the
 | `color.canon.keyEdge` | the edge of an AetherVoice mode button |
 | `color.canon.wave`, `.waveRms` | the waveform, until the operator picks a spectrum color, and its average |
 
-AetherRX has the same glass in Default Light, in the scope `canon/aetherRx`.
+AetherRX and Terrain Analysis have the same glass in Default Light, in the
+scopes `canon/aetherRx` and `canon/terrainAnalysis`.
 
 ### Slice indicators
 

@@ -196,6 +196,8 @@ pages do; `StageView` (`src/gui/StageView.h`) is the base class.
   `LightLevelMeter`, `LightLimiterButton` and `LightCombo`. `LightCombo` draws its own
   field and list, so the rule that a canon drop-down list sits on
   `color.canon.nested` (#6764) does not apply to it.
+- **Terrain Analysis** uses the same pictures and controls. It has no audio:
+  its motion is the way from one result to the next.
 
 **The Updates window's** primary action (File → Update..., RFC #5304),
 **Get AetherSDR x**, uses the brand gradient under the same accepted

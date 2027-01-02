@@ -524,13 +524,25 @@ void ClientCompKnob::commitValueEdit()
     if (s_committing) return;
     s_committing = true;
 
-    const QString raw = m_valueEdit->text().trimmed();
+    QString raw = m_valueEdit->text().trimmed();
+    // Enter on the number focus put there is not an edit, though it is rounded.
+    if (raw == QString::number(m_physical, 'f', 3)) {
+        s_committing = false;
+        return;
+    }
+    // These knobs write a decimal point; a comma typed into one means the same.
+    if (locale() == QLocale::c()) {
+        raw.replace(QLatin1Char(','), QLatin1Char('.'));
+    }
     bool ok = false;
     // Locale-aware parse so "12,5" works in comma-decimal locales.
-    double v = QLocale().toDouble(raw, &ok);
+    double v = locale().toDouble(raw, &ok);
     if (!ok) {
         // Fallback: strip everything that isn't digit / sign / dot, then
         // try C-locale parse so "12.5 ms" or "−6 dB" still work.
+        if (locale().decimalPoint() == QLatin1String(",")) {
+            raw.replace(QLatin1Char(','), QLatin1Char('.'));
+        }
         QString cleaned;
         cleaned.reserve(raw.size());
         for (QChar c : raw) {

@@ -72,6 +72,7 @@ See [Profile Management](./profile-management.md).
 | **AetherModem...** | Packet and HF modem workspace. See [AetherModem Packet Radio](./aethermodem-packet-radio.md). |
 | **FT8/FT4...** | Decodes FT8 and FT4 with an installed WSJT-X's `jt9`. See [FT8 and FT4](./ft8-ft4.md). |
 | **Configure KiwiSDR...** | Opens Radio Setup → Antennas. |
+| **Terrain Analysis...** | How strong an antenna is at each takeoff angle over your ground. See [Terrain Analysis](./terrain-analysis.md). |
 | **Start SWR Scan...** | **Transmits.** Runs an SWR sweep. See [AetherSweep](./aethersweep.md). |
 | **Pre-tune ATU Bands...** | **Transmits.** Steps the ATU through your bands. |
 | **Clear ATU Memories...** | Clears the radio's ATU memories after confirmation. |

@@ -42,6 +42,7 @@
 #include "SliceTroubleshootingDialog.h"
 #include "SpectrumWidget.h"
 #include "SupportDialog.h"
+#include "TerrainAnalysisWindow.h"
 #include "TitleBar.h"
 #include "UpdatesWindow.h"
 #include "MidiMappingDialog.h"
@@ -1707,6 +1708,17 @@ void MainWindow::buildMenuBar()
     labAction->setObjectName(QStringLiteral("aetherLabAction"));
     labAction->setStatusTip(tr("Open the Stick Pro analyzer workspace; RF isolation is required"));
     connect(labAction, &QAction::triggered, this, &MainWindow::showAetherLab);
+    auto* terrainAction = toolsMenu->addAction(tr("Terrain Analysis..."));
+    terrainAction->setObjectName(QStringLiteral("terrainAnalysisAction"));
+    terrainAction->setMenuRole(QAction::NoRole);
+    terrainAction->setStatusTip(
+        tr("See how antenna height and the ground around it shape your takeoff angles"));
+    connect(terrainAction, &QAction::triggered, this, [this] {
+        if (!m_terrainAnalysisWindow) {
+            m_terrainAnalysisWindow = new TerrainAnalysisWindow(&m_radioModel, this);
+        }
+        m_terrainAnalysisWindow->showAndActivate();
+    });
 
     auto* swrScanAction = toolsMenu->addAction("Start SWR Scan...");
     m_swrScanAction = swrScanAction;

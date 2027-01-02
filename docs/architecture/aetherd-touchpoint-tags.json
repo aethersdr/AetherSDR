@@ -1493,6 +1493,12 @@
   "split": "",
   "confidence": "high"
  },
+ "models/TerrainAnalysisModel.h": {
+  "tag": "universal",
+  "note": "Terrain Analysis: terrain profile, antenna and calculated patterns; reads the radio's GPS position, sends nothing",
+  "split": "",
+  "confidence": "high"
+ },
  "models/TnfModel.h": {
   "tag": "universal",
   "note": "Tracking notch filter state (freq/width/depth/permanent, global enable) \u2014 generic DSP notch surface; kv parse is transport detail",
