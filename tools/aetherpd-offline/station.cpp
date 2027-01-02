@@ -270,7 +270,7 @@ public:
     {
         m_name = QStringLiteral("AetherPD%1").arg(QDateTime::currentSecsSinceEpoch() % 1000000);
         const Fields ids = fieldsOf(m_radio.must(QStringLiteral(
-            "waveform create name=%1 mode=PD underlying_mode=RAW version=0.0.1").arg(m_name)));
+            "waveform create name=%1 mode=DPD underlying_mode=RAW version=0.0.1").arg(m_name)));
         m_worker.setStreams(ids.value("rx_stream_in_id").toUInt(nullptr, 16),
                             ids.value("tx_stream_in_id").toUInt(nullptr, 16));
         m_registered = true;
@@ -295,7 +295,12 @@ public:
             m_radio.settle(4000);
             const std::lock_guard lock(m_mutex);
             const auto worker = m_worker.status();
-            note("receive", {{"what", what}, {"audioRms", std::sqrt(m_remoteSum / std::max<qint64>(1, m_remoteCount))},
+            QFile audio(m_out.filePath(QStringLiteral("audio%1.f32").arg(m_listened++)));
+            if (audio.open(QIODevice::WriteOnly)) {
+                audio.write(reinterpret_cast<const char*>(m_audioHeard.data()), qint64(m_audioHeard.size() * sizeof(float)));
+            }
+            note("receive", {{"what", what}, {"filterLo", sliceField("filter_lo")}, {"filterHi", sliceField("filter_hi")},
+                             {"audioRms", std::sqrt(m_remoteSum / std::max<qint64>(1, m_remoteCount))},
                              {"audioPackets", m_remotePackets}, {"rxRequests", qint64(worker.rxPackets)},
                              {"iqPackets", m_iqPackets}, {"iqGaps", m_iqGaps}, {"iqWorstGapMs", m_iqWorstMs},
                              {"iqRms", std::sqrt(m_iqSum / std::max<qint64>(1, m_iqCount))}, {"iqPeak", m_iqPeak.load()},
@@ -303,12 +308,16 @@ public:
         };
         listen("the radio's own sideband");
         registerWaveform();
-        setMode("PD");
+        setMode("DPD");
         listen("RAW, answered here");
+        for (const auto& [low, high] : {std::pair{300, 2700}, std::pair{-6000, 6000}}) {
+            m_radio.must(QStringLiteral("filt %1 %2 %3").arg(m_slice).arg(low).arg(high));
+            listen(QStringLiteral("RAW, filter set to %1 to %2").arg(low).arg(high));
+        }
         // Another waveform of this client, as RADE V2 registers at connect.
         const QString second = m_name + "B";
         const auto [code, body] = m_radio.ask(
-            QStringLiteral("waveform create name=%1 mode=PDB underlying_mode=USB version=0.0.1").arg(second));
+            QStringLiteral("waveform create name=%1 mode=DPDB underlying_mode=USB version=0.0.1").arg(second));
         note("second registration", {{"code", code}, {"reply", body}});
         if (code.toInt(nullptr, 16) == 0) {
             listen("with a second waveform registered");
@@ -398,7 +407,7 @@ public:
         if (tx.value("max_power_level").toInt() != kCeilingW) { return "the radio's power limit is not set"; }
         if (tx.value("rfpower").toInt() > kCeilingW) { return "power setting"; }
         if (m_objects["apd"].value("enable") != "0") { return "the radio's own predistortion is on"; }
-        if (sliceField("txant") != "ANT1" || sliceField("tx") != "1" || sliceField("mode") != "PD"
+        if (sliceField("txant") != "ANT1" || sliceField("tx") != "1" || sliceField("mode") != "DPD"
             || std::abs(sliceField("RF_frequency").toDouble() - m_mhz) > 1e-6) {
             return "the transmit slice changed";
         }
@@ -548,6 +557,7 @@ public:
         m_peakW = 0;
         m_worstSwr = 1;
         bool switchTx = false;
+        FlexPdWorker::Status during;
         const qint64 start = nowMs();
         m_worker.key(quint64(++m_session));
         m_radio.send("xmit 1");
@@ -574,6 +584,7 @@ public:
             }
             followSwitch(now);
             switchTx |= m_switchTx;
+            if (!unkeyed) { during = m_worker.status(); }
             m_peakW = std::max(m_peakW, m_watts);
             if (m_watts >= .5) { m_worstSwr = std::max(m_worstSwr, m_swr); }
             if (!askedOff) {
@@ -625,9 +636,10 @@ public:
         note("key", {{"number", number}, {"plan", k}, {"onMs", onAt ? ended - onAt : 0}, {"counted", counted},
             {"clean", clean}, {"why", why}, {"peakW", m_peakW}, {"worstSwr", m_worstSwr}, {"paC", m_paC.load()},
             {"switchTx", switchTx}, {"exposureMs", exposure.exposureMs()}, {"states", states}, {"trace", trace},
-            {"pd", QJsonObject{{"state", int(w.pd.state)}, {"delay", w.pd.delay}, {"coherence", w.pd.coherence},
-                {"residual", w.pd.residual}, {"fits", int(w.pd.fits)}, {"rejected", int(w.pd.rejected)},
-                {"held", w.pd.held}, {"relearned", w.pd.relearned}, {"peakFeedback", w.pd.peakFeedback}}},
+            {"pd", QJsonObject{{"state", int(during.pd.state)}, {"delay", during.pd.delay},
+                {"coherence", during.pd.coherence}, {"residual", during.pd.residual}, {"fits", int(during.pd.fits)},
+                {"rejected", int(during.pd.rejected)}, {"held", during.pd.held}, {"relearned", during.pd.relearned},
+                {"peakFeedback", during.pd.peakFeedback}}},
             {"answered", qint64(w.txPackets)}, {"empty", qint64(w.emptyBlocks)}, {"sendErrors", qint64(w.sendErrors)},
             {"worstAnswerMs", w.worstAnswerMs}, {"worstRequestGapMs", w.worstGapMs}, {"peakDrive", w.peakDrive},
             {"iqGaps", m_iqGaps}, {"iqPeak", m_iqPeak.load()}});
@@ -650,7 +662,7 @@ public:
         m_lastEnd = nowMs();
         prepareStation();
         registerWaveform();
-        setMode("PD");
+        setMode("DPD");
         freshTelemetry();
         note("plan", {{"keys", keys}, {"usedMs", exposure.exposureMs()}});
         for (int i = 0; i < keys.size(); ++i) { key(i + 1, keys[i].toObject(), exposure); }
@@ -869,6 +881,7 @@ private:
             for (int i = 0; i + 4 <= h.payloadBytes; i += 4) {
                 const double x = std::bit_cast<float>(qFromBigEndian<quint32>(p + i));
                 m_remoteSum += x * x;
+                if (!m_transmit && i % 8 == 0) { m_audioHeard.push_back(float(x)); }
                 ++m_remoteCount;
             }
         }
@@ -883,6 +896,7 @@ private:
         m_iqAt = 0;
         m_heard.clear();
         m_drive.clear();
+        m_audioHeard.clear();
         if (m_transmit) {   // not while the radio waits for an answer
             m_heard.reserve(size_t(m_rate) * 2 * 14);
             m_drive.reserve(FlexPdWorker::kRateHz * 14);
@@ -945,7 +959,8 @@ private:
     int m_fwdId{-1}, m_swrId{-1}, m_paId{-1}, m_iqLast{-1};
     qint64 m_iqPackets{0}, m_iqGaps{0}, m_iqCount{0}, m_remotePackets{0}, m_remoteCount{0}, m_iqAt{0};
     double m_iqWorstMs{0}, m_iqSum{0}, m_remoteSum{0};
-    std::vector<float> m_heard;
+    std::vector<float> m_heard, m_audioHeard;
+    int m_listened{0};
     std::vector<std::complex<float>> m_drive;
     Audio m_audio;
     FlexPdWorker m_worker;   // last: its thread uses the rest

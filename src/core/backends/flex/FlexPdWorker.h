@@ -67,6 +67,10 @@ public:
     // while keyed, and without a receiver the audio goes out uncorrected.
     bool configure(const DesktopPd::Live& live);
     void forget();
+    // The operator's comparison: off is the same path without correction.
+    void setLearning(bool on);
+    // Audio frequencies as the radio counts them: both below zero for LSB.
+    void setReceiveFilter(int lowHz, int highHz);
     void key(quint64 session);
     void unkey(bool clean);
 
@@ -110,10 +114,12 @@ private:
     std::atomic<bool> m_clean{false};
     std::atomic<bool> m_forget{false};
     std::atomic<bool> m_gap{false};
+    std::atomic<bool> m_learning{true};
 
     std::mutex m_sending;                // one answer, against unkey()
-    mutable std::mutex m_mutex;          // of the two below
+    mutable std::mutex m_mutex;          // of the three below
     std::optional<DesktopPd::Live> m_wanted;
+    std::optional<std::pair<int, int>> m_wantedFilter;
     Status m_published;
 
     txlin::CaptureRing<Audio> m_audio{32};

@@ -17,35 +17,43 @@ constexpr int kBlock = 512;
 constexpr int kDelay = 9600;
 constexpr int kTrain = 24064;
 constexpr double kPeak = .7;
+// Live speech stops 0.8 dB short of the ceiling: the correction raises the
+// peaks, and clipping those puts back the far products. The curve's top bin, one
+// of 16, has to be reached by speech, or nothing is ever fitted; so its scale
+// ends just above the speech and not at the ceiling.
+constexpr double kSpeechPeak = .64;
+constexpr double kLiveScale = .67;
 constexpr double kFloor = kPeak * kPeak * 1e-4;
 using PairBuffer = std::array<double, 2 * kBlock>;
 
 // Candidate aefb55479 pd_waveform.c analytic filter and feedback decimator.
 constexpr int kTaps = 127;
+constexpr int kLiveTaps = 511;    // live operation follows the operator's TX filter
 constexpr int kRate = 24000;
 typedef struct {
-    double hr[kTaps], hi[kTaps];   // complex taps
-    double z[kTaps];              // real input history
-    int pos;
+    double hr[kLiveTaps], hi[kLiveTaps];   // complex taps
+    double z[kLiveTaps];                   // real input history
+    int pos, taps;
 } Passband;
 
 // Complex band-pass for USB: a low-pass of half-width (hi-lo)/2 shifted to
 // the band's centre. Fed a real signal, it outputs the analytic signal of
 // the band lo..hi, which is upper-sideband I/Q.
-static void initPassband(Passband* f, double lo, double hi)
+static void initPassband(Passband* f, double lo, double hi, int taps = kTaps)
 {
     *f = {};
+    f->taps = taps;
     double fc = (hi - lo) / 2 / kRate, f0 = (hi + lo) / 2 / kRate, sum = 0;
-    double lp[kTaps];
-    for (int n = 0; n < kTaps; n++) {
-        int m = n - (kTaps - 1) / 2;
+    double lp[kLiveTaps];
+    for (int n = 0; n < taps; n++) {
+        int m = n - (taps - 1) / 2;
         double s = m == 0 ? 2 * fc : sin(2 * std::numbers::pi * fc * m) / (std::numbers::pi * m);
-        double w = 0.42 - 0.5 * cos(2 * std::numbers::pi * n / (kTaps - 1)) + 0.08 * cos(4 * std::numbers::pi * n / (kTaps - 1));
+        double w = 0.42 - 0.5 * cos(2 * std::numbers::pi * n / (taps - 1)) + 0.08 * cos(4 * std::numbers::pi * n / (taps - 1));
         lp[n] = s * w;
         sum += lp[n];
     }
-    for (int n = 0; n < kTaps; n++) {
-        int m = n - (kTaps - 1) / 2;
+    for (int n = 0; n < taps; n++) {
+        int m = n - (taps - 1) / 2;
         f->hr[n] = lp[n] / sum * cos(2 * std::numbers::pi * f0 * m);
         f->hi[n] = lp[n] / sum * sin(2 * std::numbers::pi * f0 * m);
     }
@@ -56,16 +64,47 @@ static void stepPassband(Passband* f, double x, double* i, double* q)
     f->z[f->pos] = x;
     double si = 0, sq = 0;
     int k = f->pos;
-    for (int n = 0; n < kTaps; n++) {
+    for (int n = 0; n < f->taps; n++) {
         si += f->hr[n] * f->z[k];
         sq += f->hi[n] * f->z[k];
-        k = k == 0 ? kTaps - 1 : k - 1;
+        k = k == 0 ? f->taps - 1 : k - 1;
     }
-    f->pos = (f->pos + 1) % kTaps;
+    f->pos = (f->pos + 1) % f->taps;
     // The real input's positive-frequency half carries half its amplitude.
     *i = 2 * si;
     *q = 2 * sq;
 }
+
+// Keeps the envelope of the speech under the ceiling. It turns the gain down
+// before a peak arrives and smoothly, where clipping would spread the signal
+// beyond its filter, and nothing after this could take that out again.
+class EnvelopeLimiter {
+public:
+    void step(double* i, double* q)
+    {
+        const double a = std::hypot(*i, *q);
+        m_need[m_at] = a > kSpeechPeak ? kSpeechPeak / a : 1.;
+        m_line[m_at] = {*i, *q};
+        // The least of the last kAhead gains, then their mean: it has reached a
+        // peak's gain by the time the peak leaves the delay line.
+        double least = 1.;
+        for (const double need : m_need) { least = std::min(least, need); }
+        m_sum += least - m_least[m_at];
+        m_least[m_at] = least;
+        m_at = (m_at + 1) % kAhead;
+        const double gain = std::min(1., m_sum / kAhead);
+        *i = m_line[m_at].real() * gain;
+        *q = m_line[m_at].imag() * gain;
+    }
+    EnvelopeLimiter() { m_need.fill(1.); m_least.fill(1.); }
+
+private:
+    static constexpr int kAhead = 96;   // 4 ms
+    std::array<double, kAhead> m_need, m_least;
+    std::array<std::complex<double>, kAhead> m_line{};
+    double m_sum{kAhead};
+    int m_at{};
+};
 
 constexpr int kFeedbackTaps = 505;
 typedef struct {
@@ -128,12 +167,14 @@ static int stepDecimator(Decimator* d, double i, double q, double* oi, double* o
 }
 
 struct DesktopPd::Engine {
-    std::unique_ptr<pd_core, decltype(&pd_core_destroy)> core{pd_core_create(kRate, kBlock, kPeak), pd_core_destroy};
+    explicit Engine(double scale) : core(pd_core_create(kRate, kBlock, scale), pd_core_destroy) { }
+    std::unique_ptr<pd_core, decltype(&pd_core_destroy)> core;
     std::unique_ptr<pd_align, decltype(&pd_align_destroy)> align{pd_align_create(kDelay, kDelay + 2560), pd_align_destroy};
     std::unique_ptr<pd_eq, decltype(&pd_eq_destroy)> eq{pd_eq_create(31), pd_eq_destroy};
     std::unique_ptr<pd_acquire, decltype(&pd_acquire_destroy)> worker{
         pd_acquire_create_with_eq(kDelay, kTrain, kRate, 31), pd_acquire_destroy};
     Passband mod{};
+    EnvelopeLimiter limiter;
     LossPolicy policy{LossPolicy::BenchAbort};
     std::complex<double> ratio{1, 0};
     int fadeLeft{};
@@ -358,7 +399,7 @@ bool DesktopPd::start(std::uint64_t session, bool lower, double shift, bool lear
         return false;
     }
     m_lastSession = session;
-    m_engine = std::make_unique<Engine>();
+    m_engine = std::make_unique<Engine>(kPeak);
     Engine& e = *m_engine;
     if (!e.core || !e.align || !e.worker || !e.eq || !pd_align_set_reference_floor(e.align.get(), kFloor)) {
         stop();
@@ -415,6 +456,7 @@ bool DesktopPd::process(std::uint64_t session, std::int64_t arrivalNs, const Aud
         }
         double x, y;
         stepPassband(&e.mod, mic[i], &x, &y);
+        if (e.live) { e.limiter.step(&x, &y); }
         const double scale = kPeak / std::max(kPeak, std::hypot(x, y));
         iq[i * 2] = x * scale;
         iq[i * 2 + 1] = y * scale;
@@ -480,6 +522,7 @@ bool DesktopPd::process(std::uint64_t session, std::int64_t arrivalNs, const Aud
 bool DesktopPd::startLive(const Live& live)
 {
     if (m_engine || !std::isfinite(live.txMinusCenterHz)
+        || live.lowHz < 0 || live.highHz < live.lowHz + 100 || live.highHz > 10000
         || (live.feedbackRateHz != 48000 && live.feedbackRateHz != 96000 && live.feedbackRateHz != 192000)
         || std::abs(live.txMinusCenterHz) > live.feedbackRateHz / 2. - 10000) {
         return false;
@@ -487,7 +530,7 @@ bool DesktopPd::startLive(const Live& live)
     if (channelOwned.test_and_set()) {
         return false;
     }
-    m_engine = std::make_unique<Engine>();
+    m_engine = std::make_unique<Engine>(kLiveScale);
     Engine& e = *m_engine;
     if (!e.core || !e.align || !e.worker || !e.eq || !pd_align_set_reference_floor(e.align.get(), kFloor)) {
         stop();
@@ -497,6 +540,20 @@ bool DesktopPd::startLive(const Live& live)
     e.config = live;
     e.policy = LossPolicy::AudioBypass;
     return true;
+}
+
+void DesktopPd::setLearning(bool on)
+{
+    if (!m_engine || !m_engine->live || m_engine->config.learn == on) { return; }
+    Engine& e = *m_engine;
+    e.config.learn = on;
+    if (!e.keyed) { return; }
+    if (!on) {
+        e.degrade();   // fades, and then stays uncorrected
+    } else if (e.state == State::Bypass) {
+        pd_core_set_keyed(e.core.get(), 1);
+        e.restart();
+    }
 }
 
 void DesktopPd::forget()
@@ -515,7 +572,9 @@ bool DesktopPd::beginKey(std::uint64_t session)
     Engine& e = *m_engine;
     m_lastSession = e.key = session;
     m_visible.store(session);
-    initPassband(&e.mod, e.config.lower ? -2800 : 200, e.config.lower ? -200 : 2800);
+    initPassband(&e.mod, e.config.lower ? -e.config.highHz : e.config.lowHz,
+                 e.config.lower ? -e.config.lowHz : e.config.highHz, kLiveTaps);
+    e.limiter = {};
     initDecimator(&e.decimator, e.config.feedbackRateHz, e.config.txMinusCenterHz);
     e.sent = 0;
     e.ratio = {1, 0};

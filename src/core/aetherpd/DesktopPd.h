@@ -34,6 +34,7 @@ public:
         double txMinusCenterHz{};
         int feedbackRateHz{48000};   // 48, 96 or 192 kHz
         bool learn{true};
+        int lowHz{200}, highHz{2800};   // of the audio that is transmitted
     };
 
     // Single processing worker, single key lifetime. No device or PTT authority.
@@ -54,6 +55,8 @@ public:
     bool startLive(const Live& live);
     // The path changed (frequency, antenna, power, slice): nothing learned holds.
     void forget();
+    // Off: the audio goes out uncorrected, after a fade. On: learns anew.
+    void setLearning(bool on);
     bool beginKey(std::uint64_t session);
     void endKey(bool clean);
     // Full scale 1.0, in the order received. `gap`: samples are missing before it.

@@ -40,19 +40,18 @@ constexpr int kReceiveBufferBytes = 1 << 20;   // §7.1 X10
 } // namespace
 
 // RAW hands over both sidebands of the slice as I/Q and expects audio back. One
-// side of it, picked by a complex band-pass, is what USB or LSB would play.
+// side of it, picked by a complex band-pass, is what USB or LSB would play. The
+// radio leaves the slice's filter to the waveform: it ignores `filt` here.
 struct FlexPdWorker::Receiver {
-    static constexpr int kTaps = 129;
-    static constexpr double kLowHz = 50;
-    static constexpr double kHighHz = 6000;
+    static constexpr int kTaps = 511;
     std::array<std::complex<float>, kTaps> taps{};
     std::array<std::complex<float>, kTaps> history{};
     int at{0};
 
-    explicit Receiver(bool lower)
+    Receiver(int lowHz, int highHz)
     {
-        const double half = (kHighHz - kLowHz) / 2 / kRateHz;
-        const double center = (lower ? -1 : 1) * (kHighHz + kLowHz) / 2 / kRateHz;
+        const double half = double(highHz - lowHz) / 2 / kRateHz;
+        const double center = double(highHz + lowHz) / 2 / kRateHz;
         const double turn = 2 * std::numbers::pi;
         double sum = 0;
         std::array<double, kTaps> low{};
@@ -119,6 +118,16 @@ bool FlexPdWorker::configure(const DesktopPd::Live& live)
 }
 
 void FlexPdWorker::forget() { m_forget = true; }
+void FlexPdWorker::setLearning(bool on) { m_learning = on; }
+
+void FlexPdWorker::setReceiveFilter(int lowHz, int highHz)
+{
+    constexpr int kMost = kRateHz / 2 - 200;
+    lowHz = std::clamp(lowHz, -kMost, kMost - 50);
+    highHz = std::clamp(highHz, lowHz + 50, kMost);
+    const std::lock_guard lock(m_mutex);
+    m_wantedFilter = {lowHz, highHz};
+}
 
 void FlexPdWorker::key(quint64 session)
 {
@@ -184,7 +193,7 @@ void FlexPdWorker::run(QHostAddress radio, QHostAddress local, quint16 wanted)
         qCWarning(lcProtocol) << "AetherPD: no UDP port:" << socket.errorString();
     }
     m_radio = radio;
-    m_receiver = std::make_unique<Receiver>(false);
+    m_receiver = std::make_unique<Receiver>(100, 2800);
     m_port = bound ? socket.localPort() : 0;
     m_port.notify_one();
     std::array<char, 4096> buffer;
@@ -218,16 +227,22 @@ void FlexPdWorker::run(QHostAddress radio, QHostAddress local, quint16 wanted)
 
 void FlexPdWorker::applyConfiguration()
 {
-    if (m_session) { return; }
     std::optional<DesktopPd::Live> wanted;
+    std::optional<std::pair<int, int>> filter;
     {
         const std::lock_guard lock(m_mutex);
-        wanted = std::exchange(m_wanted, {});
+        filter = std::exchange(m_wantedFilter, {});
+        if (!m_session) { wanted = std::exchange(m_wanted, {}); }
+    }
+    if (filter) {
+        auto next = std::make_unique<Receiver>(filter->first, filter->second);
+        next->history = m_receiver->history;
+        next->at = m_receiver->at;
+        m_receiver = std::move(next);
     }
     if (!wanted) { return; }
     m_pd.stop();
     m_live = *wanted;
-    m_receiver = std::make_unique<Receiver>(m_live.lower);
     m_open = m_pd.startLive(m_live);
     if (!m_open && m_live.learn) {
         // The modulator is needed whether or not anything can be corrected.
@@ -241,6 +256,7 @@ void FlexPdWorker::applyConfiguration()
 void FlexPdWorker::followKey()
 {
     if (m_forget.exchange(false)) { m_pd.forget(); }
+    m_pd.setLearning(m_live.learn && m_learning.load());
     const quint64 key = m_key.load();
     if (key == m_session) { return; }
     if (m_session) {
