@@ -107,6 +107,17 @@ QJsonObject RemoteDisplaySession::handle(const ProtocolRequest& request)
     if (previous) {
         m_bindings.removeOne(previous);
     }
+    // Wake on the first observation of a turn. Encoding in the producer's
+    // signal would block its other consumers. A timer still services pending
+    // rate limits, backpressure and retirement without another observation.
+    b->notification = connect(b->feed.get(), &DisplayFeed::available, this, [this] {
+        if (m_queued) { return; }
+        m_queued = true;
+        QMetaObject::invokeMethod(this, [this] {
+            m_queued = false;
+            flush();
+        }, Qt::QueuedConnection);
+    });
     m_bindings.append(b);
     if (!m_timer.isActive()) {
         m_timer.start();
@@ -198,6 +209,7 @@ bool RemoteDisplaySession::deliver(Binding& b, int i, const ResourceSnapshot& re
     }
     const QPointer<RemoteDisplaySession> guard(this);
     const auto write = m_transport.write;
+    const qint64 observedNs = slot.observedNs;
     static const bool trace = qEnvironmentVariableIntValue("AETHERSDR_REMOTE_DISPLAY_TRACE") == 1;
     const quint16 inputCheck = trace ? qChecksum(QByteArrayView(
         reinterpret_cast<const char*>(slot.frame.data.binsDbm.constData()), slot.frame.original * 4)) : 0;
@@ -213,7 +225,8 @@ bool RemoteDisplaySession::deliver(Binding& b, int i, const ResourceSnapshot& re
         qCInfo(lcProtocol) << "display.send" << b.alias << i << f.ordinal << f.source
                            << f.original << n << inputCheck << qChecksum(QByteArrayView(payload).last(n * 4))
                            << bytes << backlog << m_credit.bytes() << plane.skipped
-                           << (f.data.emittedNs > 0 ? PerfTelemetry::nowNs() - f.data.emittedNs : -1);
+                           << (f.data.emittedNs > 0 ? PerfTelemetry::nowNs() - f.data.emittedNs : -1)
+                           << PerfTelemetry::nowNs() - observedNs;
     }
     const qint64 period = 1000000000LL / hz;
     plane.due = std::max(now - period / 2, plane.due) + period;

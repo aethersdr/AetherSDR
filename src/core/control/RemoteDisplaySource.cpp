@@ -1,5 +1,6 @@
 #include "RemoteDisplaySession.h"
 
+#include "core/PerfTelemetry.h"
 #include "models/PanadapterModel.h"
 #include "models/RadioModel.h"
 #include <QPointer>
@@ -8,23 +9,26 @@
 
 namespace AetherSDR::control {
 
-void DisplayFeed::Slot::offer(RemoteDisplayFrame next, std::function<bool()> valid)
+void DisplayFeed::offer(RemoteDisplayFrame next, std::function<bool()> valid)
 {
-    next.source = frame.source + 1;
-    projections.clear();
-    error.clear();
+    Slot& slot = planes[next.waterfall];
+    slot.observedNs = PerfTelemetry::nowNs();
+    next.source = slot.frame.source + 1;
+    slot.projections.clear();
+    slot.error.clear();
     const auto& samples = next.data.binsDbm;
     if (samples.isEmpty() || samples.size() > 65535) {
-        error = QStringLiteral("oversize");
+        slot.error = QStringLiteral("oversize");
     } else if (!std::ranges::all_of(samples, [](float x) { return std::isfinite(x); })) {
-        error = QStringLiteral("invalid");
+        slot.error = QStringLiteral("invalid");
     }
-    if (!error.isEmpty()) {
+    if (!slot.error.isEmpty()) {
         next.data.binsDbm = {};
     }
     next.original = quint32(next.data.binsDbm.size());
-    frame = std::move(next);
-    current = std::move(valid);
+    slot.frame = std::move(next);
+    slot.current = std::move(valid);
+    emit available();
 }
 
 namespace {
@@ -73,7 +77,7 @@ std::shared_ptr<DisplayFeed> attach(QPointer<RadioModel> model, const QString& i
             if (caps.panAmplitude && (!scale.generation || f.height)) {
                 f.flags |= caps.dbmAxisIsCalibrated() ? Frame::Calibrated : Frame::Relative;
             }
-            target->planes[0].offer(std::move(f), [delivery] { return delivery.current(); });
+            target->offer(std::move(f), [delivery] { return delivery.current(); });
         });
     QObject::connect(model, &RadioModel::panFeedWaterfallRowReady, feed.get(),
         [pan, target = feed.get()](quint32 stream, const QVector<float>& bins,
@@ -93,7 +97,7 @@ std::shared_ptr<DisplayFeed> attach(QPointer<RadioModel> model, const QString& i
                 f.flags |= Frame::Black;
                 f.black = *delivery.black;
             }
-            target->planes[1].offer(std::move(f), [pan, version = pan->waterfallRevision(), delivery] {
+            target->offer(std::move(f), [pan, version = pan->waterfallRevision(), delivery] {
                 return pan && version == pan->waterfallRevision() && delivery.current();
             });
         });

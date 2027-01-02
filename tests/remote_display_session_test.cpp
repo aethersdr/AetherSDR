@@ -80,7 +80,7 @@ void run(ControlCredentials::Role role)
         frame.low = -0.001;
         frame.high = 0.01;
         frame.epoch = epoch;
-        feed->planes[row].offer(frame, [] { return true; });
+        feed->offer(frame, [] { return true; });
     };
     publish();
     check(result(open())["binding"] == "1" && sent.isEmpty(), "open before delivery");

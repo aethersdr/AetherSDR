@@ -109,7 +109,7 @@ int lifecycle(RemoteControlServer& server, const QString& pin, DisplayFeed& feed
     auto publish = [&](int n) {
         f.data.binsDbm.fill(-105.f, n);
         f.data.binsDbm.last() = -19.f;
-        feed.planes[0].offer(f, [] { return true; });
+        feed.offer(f, [] { return true; });
     };
     publish(50);
     if (!until([&] { return width == 50; }, "no synthetic padding")) { return 1; }
@@ -281,7 +281,7 @@ int exercise(RemoteControlServer& server, const QString& pin,
             const int mark = frames % 999 + 1;
             f.data.binsDbm[0] = float(frames - 120);
             f.data.binsDbm[(mark * 17) % 2046 + 2] = 1000;
-            feed.planes[0].offer(f, [] { return true; });
+            feed.offer(f, [] { return true; });
             eligible += tick >= warmup * 30 / 1000;
             if (!(tick % 2)) {
                 f.waterfall = true;
@@ -291,7 +291,7 @@ int exercise(RemoteControlServer& server, const QString& pin,
                 f.timecode = quint32(frames);
                 f.data.binsDbm.fill(123.f, 2460);
                 f.data.binsDbm[12] = float(frames);
-                feed.planes[1].offer(f, [] { return true; });
+                feed.offer(f, [] { return true; });
                 rows += tick >= warmup * 30 / 1000;
             }
         }

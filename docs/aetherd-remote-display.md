@@ -129,7 +129,8 @@ one record per publication. A plane is 0 for spectrum and 1 for waterfall.
 - `display.send` records alias, plane, delivery ordinal, source ordinal,
   native and sent widths, input and output checksums, message bytes, queued
   socket bytes before writing, unacknowledged bytes, replaced snapshots and
-  elapsed nanoseconds since source emission (−1 if absent).
+  elapsed nanoseconds since source emission (−1 if absent), then elapsed
+  nanoseconds since the model offered the observation.
 - `display.receive` records the first six identifiers and widths in the same
   order, then the decoded checksum, message bytes, skipped source observations
   and most recently confirmed credit ordinal. A skipped observation includes

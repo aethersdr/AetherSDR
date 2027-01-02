@@ -16,16 +16,21 @@ namespace AetherSDR::control {
 // One model-thread tap per observed pan, shared by viewers. No backlog.
 // Each slot records the child's lifetime at ingress, including queued rows.
 struct DisplayFeed final : QObject {
+    Q_OBJECT
+public:
     struct Slot {
         RemoteDisplayFrame frame;
         std::function<bool()> current;
         QHash<int, QVector<float>> projections;
         QString error;
-        void offer(RemoteDisplayFrame next, std::function<bool()> valid);
+        qint64 observedNs = 0;
     };
     std::array<Slot, 2> planes;
     std::function<bool()> current;
     std::function<quint64()> geometry;
+    void offer(RemoteDisplayFrame next, std::function<bool()> valid);
+signals:
+    void available();
 };
 using DisplayProvider = std::function<std::shared_ptr<DisplayFeed>(const QString&)>;
 DisplayProvider modelDisplayProvider(RadioModel* model);
@@ -59,6 +64,8 @@ private:
         RemoteView view;
         std::array<Plane, 2> planes;
         SpectrumFrameTap tap;
+        QMetaObject::Connection notification;
+        ~Binding() { QObject::disconnect(notification); }
     };
     QJsonObject handle(const ProtocolRequest& request);
     void state(Binding& binding, int index, const QString& name);
@@ -74,6 +81,7 @@ private:
     QList<std::shared_ptr<Binding>> m_bindings;
     int m_cursor = 0;
     bool m_flushing = false;
+    bool m_queued = false;
 };
 
 } // namespace AetherSDR::control
