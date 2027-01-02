@@ -1452,6 +1452,12 @@ QStringList ThemeManager::installTheme(const QString& filePath, QString* errorMe
     }
     QDir().mkpath(kdeThemesDir());
     QStringList installed;
+    QStringList added;   // all of a download is installed, or none of it
+    const auto undo = [this, &added] {
+        for (const QString& name : std::as_const(added)) {
+            QFile::remove(m_themePaths.take(name));
+        }
+    };
     for (const KdeThemeFile& theme : themes) {
         const QString wanted = installableName(theme.name);
         const QLatin1StringView suffix = theme.hasArtwork ? kStyleSuffix : kSchemeSuffix;
@@ -1472,17 +1478,24 @@ QStringList ThemeManager::installTheme(const QString& filePath, QString* errorMe
         }
         if (!present) {
             QSaveFile out(path);
-            if (!out.open(QIODevice::WriteOnly) || out.write(theme.source) < 0
-                || !out.commit()) {
-                error = tr("The theme could not be saved: %1").arg(out.errorString());
-                break;
+            const qint64 written =
+                out.open(QIODevice::WriteOnly) ? out.write(theme.source) : -1;
+            if (written != theme.source.size() || !out.commit()) {
+                error = written >= 0 && written < theme.source.size()
+                    ? tr("The theme could not be saved: only part of it was written. "
+                         "The disk may be full.")
+                    : tr("The theme could not be saved: %1").arg(out.errorString());
+                undo();
+                return {};
             }
             m_themePaths.insert(name, path);
+            added.append(name);
         }
         installed.append(name);
     }
     if (!installed.isEmpty() && !setActiveTheme(installed.first())) {
-        error = tr("The theme was installed but could not be applied.");
+        undo();
+        error = tr("The theme could not be applied.");
         return {};
     }
     return installed;
