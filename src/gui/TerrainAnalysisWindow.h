@@ -44,6 +44,7 @@ private:
         // changing those must not round the antenna to another height.
         double feet{0.0};
         LightKnob* knob{nullptr};
+        QString keys; // the knob's own description of its keys
         QPushButton* reversed{nullptr};  // none for the first
         bool isReversed() const { return reversed && reversed->isChecked(); }
     };

@@ -641,6 +641,7 @@ QLayout* TerrainAnalysisWindow::makeControls()
                            [this](float v) { return std::cbrt(v / static_cast<float>(kTerrainMaxElementFt * perFoot())); });
         height.knob->setLabelFormat([this](float v) { return v > 0.0f ? heightText(v) : tr("None"); });
         height.knob->setPhysicalStep(1.0f);
+        height.keys = height.knob->accessibleDescription();
         height.feet = i > 0 ? 0.0 : m_metric ? 15.0 / kMetersPerFoot : 50.0;
         connect(height.knob, &ClientCompKnob::valueChanged, this, [this, i](float shown) {
             // Leaving the number as it was is not an edit, though it is rounded.
@@ -890,10 +891,12 @@ void TerrainAnalysisWindow::pushStation()
         const bool up = isUp(i);
         height.knob->setLit(up);
         height.knob->setEnabled(takesHeight(i));
-        height.knob->setToolTip(!takesHeight(i)
+        const QString note = !takesHeight(i)
             ? i == 0 ? tr("This vertical stands on the ground.") : tr("Verticals are not stacked.")
-            : vertical ? tr("Height of the radials above ground") : height.knob->accessibleName());
-        height.knob->setAccessibleDescription(height.knob->toolTip());
+            : vertical ? tr("Height of the radials above ground.") : QString();
+        height.knob->setToolTip(note.isEmpty() ? height.knob->accessibleName() : note);
+        height.knob->setAccessibleDescription(!takesHeight(i) ? note
+            : note.isEmpty() ? height.keys : note + QLatin1Char(' ') + height.keys);
         if (height.reversed) {
             height.reversed->setEnabled(up);
             const QString why = up ? tr("Fed the other way round from antenna 1.")

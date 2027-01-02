@@ -193,7 +193,9 @@ int main(int argc, char** argv)
 
         source.setDownloadsEnabled(false);
         network.urls.clear();
-        const Outcome kept = run(source, kLatitudeB, kLongitudeB, 10.0);
+        // A new source, since the first one still holds these tiles in memory.
+        TerrainElevationSource fresh(&network, dir.filePath(QStringLiteral("a")));
+        const Outcome kept = run(fresh, kLatitudeB, kLongitudeB, 10.0);
         check(!kept.profile.empty() && network.urls.isEmpty(),
               "tiles on disk still work with downloads off");
     }

@@ -119,9 +119,9 @@ sometimes better.
 |---|---|
 | `FullWave` against LU5DX's JavaScript: 16 cases | Equal to 8 digits |
 | The same, vertical polarization over average soil: 22 cases | Equal to 8 digits |
-| Verticals over level ground from 0 to 5 S/m, dielectric 2 to 81, 1.8 to 50.1 MHz, against the sources and their Fresnel reflection, 1 to 35 degrees | Within 0.5 dB within 12 dB of the peak; within 0.35 dB from a dielectric of 3 |
+| `FullWave`, level ground, against the sources and their Fresnel reflection: 1,040 cases with a dipole at 35 to 1,000 ft, a vertical on the ground or a raised one at 1 to 1,000 ft, over eight soils from 0 to 5 S/m with dielectric 2 to 81, 1.8 to 50.1 MHz, 1 to 35 degrees | Within 0.6 dB near the peak; within 0.2 dB over average soil |
+| The same at 14.2 MHz only, 408 cases: every antenna and stacks, 0.1 to 2 wavelengths up, over average, poor and very good soil and the sea, 4 to 35 degrees | Within 0.2 dB near the peak |
 | `FullWave`, vertical polarization, over five terrains with average soil, against LU5DX's boundary-integral solver, 5 to 35 degrees | 0.04 to 0.36 dB rms, worst 0.8 dB |
-| `FullWave`, level ground, against the sources and their Fresnel reflection, both polarizations, 4 to 35 degrees | Within 0.1 dB near the peak |
 | `FullWave`, level ground, against NEC-2 (Sommerfeld ground), dipole at 35 to 100 ft | Within 0.7 dB near the peak |
 | The same, 3-element Yagi, pattern shape only | Within 0.1 dB near the peak |
 | `FullWave`, one conducting wedge, 5 shapes, against the exact series | Median 0.03 to 1.1 dB, worst 7.9 dB near the peak |
