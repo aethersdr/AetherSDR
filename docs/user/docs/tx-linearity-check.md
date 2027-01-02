@@ -23,7 +23,7 @@ The picture has two views:
 
 The other controls in the window:
 
-- **APD** turns the radio's predistortion (SmartSignal) on and off. It reads **APD active** while the radio is correcting your signal, and **APD on** while it is on but not correcting yet. It is dimmed when the radio offers none on this band.
+- **APD** turns the radio's predistortion (SmartSignal) on and off. It reads **APD active** while the radio is correcting your signal, and **APD on** while it is on but not correcting yet. It is dimmed when the radio offers none on this band. Desktop AetherPD is an offline experiment. This button controls SmartSignal only.
 - **Run A** and **Run B** record what you transmit, so that you can compare two settings. See [Compare two runs](#compare-two-runs).
 - **Report** opens every figure, and the two runs side by side. The window stays open and follows the measurement. It is dimmed until something is measured.
 - **Clear** forgets both runs, the two-tone result and the live figures, and ends a recording.

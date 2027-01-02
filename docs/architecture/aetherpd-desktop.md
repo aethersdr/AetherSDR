@@ -120,3 +120,74 @@ on missing or unfinished history. Polling uses injected monotonic milliseconds.
 The stop verdict still needs an independent watchdog and verified radio timeout.
 Energy covers observed samples only. The synthetic trip thresholds in the test
 have no standing on the bench. Never substitute configured power for a bound.
+
+## Receiver, safety and hardware matrix
+
+The offline PdFeedback fixture requires an unoccupied channel, proven simultaneous
+receive, 48 kHz support, an independently available receiver or explicit permission
+to borrow, and a sample after any amplifier. It rejects SmartSignal, native PD and
+waveform contention. A view consumes copies through PdMonitorReader into the
+existing IQ capture, LiveMonitor and optional recording. The worker cannot wait
+for that view. Closing it leaves correction running. Restore only after cessation
+and only fields still equal to the requested state of the same receiver and channel.
+These tests exercise proposed state transitions. TxLinearityModel remains the
+sole live owner. Before integration, arbitrate its lease and crash recovery with
+this session and fence pan, slice and client generations including same-ID reuse.
+
+Every desktop RF cell is unqualified. Unknown includes firmware, waveform mic and
+RAW support, simultaneous TX sampling, available receivers, rate, FDX, input and
+recovery unless specifically recorded. M variants need their own measurements.
+
+| Model | Recorded evidence | Desktop RX / exciter / amplifier |
+| --- | --- | --- |
+| 6300 | RAD2 precedent only. [Receive-only kit](../../tools/aetherpd-offline/flex6300/README.md). Verify XVTR and single-SCU borrowing. | pending / pending / pending |
+| 6400, 6400M | No AetherPD hardware data | pending / pending / pending |
+| 6500 | No AetherPD hardware data | pending / pending / pending |
+| 6600, 6600M | Verify independent receiver availability | pending / pending / pending |
+| 6700 | RAD2 precedent only | pending / pending / pending |
+| 8400, 8400M | No AetherPD hardware data | pending / pending / pending |
+| 8600 | Historical native 4.3.16.42034 only, see above | pending / pending / pending |
+| 8600M | No AetherPD hardware data | pending / pending / pending |
+
+Do not use model names to grant capabilities. Simulation of single and dual SCU
+resources qualifies neither radio family. Recheck all resources on every session.
+Historical DSP API-loss release demonstrated unkey but failed desktop completion.
+The later receive-only release check cannot establish keyed completion.
+
+### Local operator gate
+
+There is no permission for station changes or RF. The next physical evidence
+would be an authorized receive-only inventory, checking ordinary slice 0 and
+other clients before and after. Confirm the actual AG input, exclusive Port 5
+load path, PGXL standby/bypass, TGXL and automation state, RX protection,
+gain and sampler attenuation. ANT1→RX_A and ANT2→RX_B are intended PGXL
+sampler paths. Verify each separately, including in bypass. The Port 1 LP-100A
+cannot be presumed to measure Port 5. AntennaGeniusModel, PgxlConnection,
+TgxlConnection and LpMeterConnection are available sources, without proof of
+fresh readings at the load. Do not tune or switch under power.
+
+Any future local transmission needs separate per-sequence approval of frequency,
+mode, limits, route, key count, cooling, duty and abort criteria plus positive
+operator TX gate action on every key. Require a verified cold DXE-DL1500U on
+Port 5, no antennas, ≤54 MHz, independent shutdown and verified radio timeout,
+credible power bound and station-specific trip limits. Initial 5 W setting,
+10 W comparison, 15 W absolute initial bound, ≤10 s including shutdown,
+≥30 s after confirmed cessation and ≤60 s total per batch. Require thermal
+review and positive cooling confirmation before another batch. Never infer
+temperature from elapsed time or joules. No automatic retry. Unknown route,
+telemetry, feedback or interlock, unsafe heat or operator abort must stop output
+and request unkey. No restoration while RF is possible. Amplifier operation
+requires separate approval and measured downstream power and protection.
+
+### Outstanding integration
+
+There is no live TX producer or radio registration in this milestone. RAW uses
+the candidate type-1 offline fixture, not a demonstrated network profile. A
+20.652852 ms simulated stall initially returned stale output. The regression
+now closes the stream at one missed 128/24000 s slot. Validate real arrival,
+dispatch and timestamp behavior before wiring a transport. The return format,
+upstream microphone processing, stop semantics, drift, latency distribution,
+speech quality, independent shutdown and hardware routing remain open. Never
+fall back to duplicated audio for complex output. If measured RAW is filtered,
+compare its passband against the needed cancellation products. Retain analysis
+only for unsupported paths. Native operation remains on its separate branch.

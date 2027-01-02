@@ -66,10 +66,13 @@ public:
         return true;
     }
 
-    bool rawReturn(const DesktopPd::SampleBlock& drive, quint32 seconds, quint64 picos, Packet& out)
+    bool rawReturn(const DesktopPd::SampleBlock& drive, quint32 seconds, quint64 picos, Packet& out, qint64 dispatchNs)
     {
         out = {};
+        // Never catch up a missed RAW slot by sending old drive into the next one.
+        constexpr qint64 kSlotNs = 128LL * 1000000000 / FlexWaveformStream::kRxSampleRateHz;
         if (!m_open || !m_pending || drive.session != m_tx.generation || drive.index != m_returns
+            || dispatchNs < m_tx.last_arrival_ns || dispatchNs - m_tx.last_arrival_ns >= kSlotNs
             || picos >= 1000000000000ULL || drive.arrivalNs != m_tx.last_arrival_ns) {
             return fault();
         }

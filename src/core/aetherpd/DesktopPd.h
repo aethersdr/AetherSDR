@@ -33,9 +33,9 @@ public:
     bool feedback(const SampleBlock& raw);
     void stop();
     Status status() const;
-    bool readMonitor(SampleBlock& out)
+    bool readMonitor(std::uint64_t session, SampleBlock& out)
     {
-        while (m_monitor.pop(out)) {
+        while (session && m_visible.load() == session && m_monitor.pop(out)) {
             if (out.session == m_visible.load()) {
                 return true;
             }

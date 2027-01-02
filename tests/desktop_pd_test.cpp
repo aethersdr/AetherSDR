@@ -1,5 +1,6 @@
 #include "core/backends/flex/FlexPdPackets.h"
 #include "core/txlinearity/ImdAnalyzer.h"
+#include "core/aetherpd/PdFeedback.h"
 #include <algorithm>
 #include <array>
 #include <bit>
@@ -45,6 +46,68 @@ Packet packet(int index, bool iq)
     return data;
 }
 
+void ownership()
+{
+    for (bool independent : {false, true}) {
+        PdFeedback owner;
+        PdFeedback::Path path{7, 2, 3, 0, independent, false, true, true};
+        const PdFeedback::Receiver original{10, 1, 15, 0, 192000, false, false};
+        if (!independent) {
+            check(!owner.prepare(path, original));
+            path.borrowAllowed = true;
+        }
+        path.externalAmp = true;
+        check(!owner.prepare(path, original));
+        path.postAmp = true;
+        path.nativeActive = true;
+        check(!owner.prepare(path, original));
+        path.nativeActive = false;
+        path.smartSignalActive = true;
+        check(!owner.prepare(path, original));
+        path.smartSignalActive = false;
+        const auto wanted = owner.prepare(path, original);
+        check(wanted && !owner.ready(7, original) && owner.ready(7, *wanted));
+        check(!owner.prepare(path, original));
+        check(!owner.release(6, *wanted, true));
+        check(!owner.release(7, *wanted, false));
+        auto changed = *wanted;
+        changed.gain = 20;
+        auto expected = original;
+        expected.gain = 20;
+        check(owner.release(7, changed, true) == expected);
+    }
+
+    DesktopPd engine;
+    check(engine.start(1, false, 0, false));
+    DesktopPd::SampleBlock block;
+    check(engine.process(1, 0, {}, block));
+    DesktopPd::SampleBlock raw{1, 0, 10};
+    raw.iq.fill({.5f, -.25f});
+    check(engine.feedback(raw));
+    {
+        IqStreamCapture capture(2, "synthetic");
+        LiveMonitor live;
+        live.setStepped();
+        live.setRunning(true);
+        OnAirRecorder recorder;
+        PdMonitorReader reader(1, 2, {LiveMode::Voice, 0, 200, 2800});
+        int frames = 0;
+        capture.setFrameCallback([&](const CaptureFrame& frame) {
+            check(frame.feedback.front() == std::complex<float>(.25f, -.125f));
+            check(frame.sampleRateHz == 48000 && frame.centerFreqHz == 7150000);
+            ++frames;
+        });
+        check(capture.start({48000, 128, 7150000}));
+        capture.setGateOpen(true);
+        check(reader.drain(engine, capture, live, recorder) == 1 && frames == 1);
+    }
+    raw.index = 1;
+    check(engine.feedback(raw));
+    engine.stop();
+    check(!engine.readMonitor(1, block));
+    check(!engine.start(1, false, 0, false));
+}
+
 void faults()
 {
     DesktopPd::Audio audio{};
@@ -56,12 +119,16 @@ void faults()
         check(!wire.feedback(1, packet(index, true), 2, 0, block));
         check(!wire.microphone(1, packet(0, false), 3, 0, audio));
     }
+    FlexPdPackets paused(1, kTx, kIq);
+    check(paused.microphone(1, packet(0, false), 1000, 0, audio));
+    check(!paused.rawReturn({1, 0, 1000}, 10, 20652852000, result, 20653852));
+    check(!paused.microphone(1, packet(1, false), 20653853, 0, audio));
     FlexPdPackets stale(1, kTx, kIq);
     check(!stale.microphone(1, packet(0, false), 1, 25000001, audio));
     FlexPdPackets wire(1, kTx, kIq);
     check(wire.microphone(1, packet(0, false), 1, 0, audio));
     wire.close();
-    check(!wire.rawReturn({1, 0, 1}, 10, 0, result));
+    check(!wire.rawReturn({1, 0, 1}, 10, 0, result, 10));
     DesktopPd first, other;
     check(first.start(1, false, 0, true));
     check(!other.start(2, false, 0, true));
@@ -115,7 +182,7 @@ LinearityResult simulate(bool lower, bool learn, bool brief)
         check(wire.microphone(42, mic, now, 1000, samples));
         check(engine.process(42, now, samples, drive));
         Packet returned{};
-        check(wire.rawReturn(drive, 100 + now / 1000000000, (now % 1000000000) * 1000, returned));
+        check(wire.rawReturn(drive, 100 + now / 1000000000, (now % 1000000000) * 1000, returned, now + 100000));
         check(qFromBigEndian<quint32>(returned.data() + 4) == kTx);
         for (int half = 0; half < 2; ++half) {
             Packet feedback = packet(index * 2 + half, true);
@@ -187,6 +254,7 @@ LinearityResult simulate(bool lower, bool learn, bool brief)
 int main(int argc, char**)
 {
     const bool brief = argc > 1;
+    ownership();
     faults();
     for (bool lower : {false, true}) {
         const auto before = simulate(lower, false, brief);
