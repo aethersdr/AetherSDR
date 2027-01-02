@@ -44,7 +44,7 @@ inline QString ampPillStyle(AmpPillState state)
 inline QString ampActiveBtnStyle(const QString& bg, const QString& border)
 {
     return QStringLiteral(
-        "QPushButton { background: %1; border: 1px solid %2; border-radius: 3px; "
+        "QPushButton { background: %1; border: 1px solid %2; border-radius: {{sizing.key.radius|3}}px; "
         "color: {{color.text.primary}}; font-size: 10px; font-weight: bold; } "
         "QPushButton:hover { background: %1; }").arg(bg, border);
 }
@@ -71,7 +71,7 @@ inline QString ampStandbyBtnStyle()
 {
     return QStringLiteral(
         "QPushButton { background: {{color.tile.warn|color.accessory.key.standby.background}}; "
-        "border: 1px solid {{color.tile.warnEdge|color.accessory.key.standby.foreground}}; border-radius: 3px; "
+        "border: 1px solid {{color.tile.warnEdge|color.accessory.key.standby.foreground}}; border-radius: {{sizing.key.radius|3}}px; "
         "color: {{color.tile.warnInk|color.accessory.key.standby.foreground}}; font-size: 10px; font-weight: bold; }"
         "QPushButton:hover { background: {{color.tile.keyHover|color.background.1}}; }");
 }

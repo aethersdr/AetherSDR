@@ -2593,8 +2593,8 @@ SpectrumWidget::SpectrumWidget(QWidget* parent)
         " border-color: {{color.spectrum.zoomButton.disabled.border}};"
         " color: {{color.spectrum.zoomButton.disabled.text}}; }";
     // On glass themes, the keys of the button strip beside them (PanMenuGlass.h).
-    const auto zoomStyle = [] {
-        return glassMenus() ? panmenu::keySheet(11) + QStringLiteral(
+    const auto zoomStyle = [this] {
+        return glassMenus() ? panmenu::floatingKeySheet(this, 11) + QStringLiteral(
                                   "QPushButton { margin: 0; min-width: 0; }")
                             : kZoomBtnStyle;
     };

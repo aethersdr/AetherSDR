@@ -110,7 +110,7 @@ void drawField(QPainter& p, const Palette& c, const QSize& size, const Field& fi
     }
     const QRectF text(left + lead, 0.0, size.width() - left - lead - gap - kChevron - right + 1.0, size.height());
     p.setFont(field.font);
-    p.setPen(on && !field.quiet ? c.ink : c.muted);
+    p.setPen(!on || field.quiet ? c.muted : field.ink.isValid() ? field.ink : c.ink);
     p.drawText(text, Qt::AlignLeft | Qt::AlignVCenter,
                metrics.elidedText(field.text, Qt::ElideRight, text.width()));
     drawChevron(p, QPointF(size.width() - right - 0.5 * kChevron, 0.5 * size.height()), field.open,
@@ -204,14 +204,26 @@ QFont rowFont(QFont field, bool chosen)
 QRect listGeometry(const QComboBox* combo, const QSize& content, bool scrolls)
 {
     const int around = 2 * (kHalo + kInside);
-    const QSize size(std::max(combo->width() + 2 * kHalo, content.width() + 26 + around + (scrolls ? 12 : 0)),
-                     content.height() + around);
+    const auto sized = [&](int height, bool scrolling) {
+        return QSize(std::max(combo->width() + 2 * kHalo, content.width() + 26 + around + (scrolling ? 12 : 0)), height);
+    };
+    QSize size = sized(content.height() + around, scrolls);
     QPoint at = combo->mapToGlobal(QPoint(-kHalo, combo->height() + kDrop - kHalo));
     if (const QScreen* screen = combo->screen()) {
         const QRect room = screen->availableGeometry();
-        const int above = combo->mapToGlobal(QPoint(0, -kDrop + kHalo)).y() - size.height();
-        if (at.y() + size.height() - kHalo > room.bottom() && above + kHalo >= room.top()) {
-            at.setY(above);
+        const int foot = combo->mapToGlobal(QPoint(0, -kDrop + kHalo)).y();
+        // For the whole window, whose halo may leave the screen.
+        const int below = room.bottom() + kHalo - at.y();
+        const int above = foot + kHalo - room.top();
+        if (size.height() > below) {
+            const bool up = size.height() <= above || above > below;
+            if (size.height() > above) {
+                const int most = std::max(up ? above : below, kRowHeight + around);
+                size = sized(around + (most - around) / kRowHeight * kRowHeight, true);
+            }
+            if (up) {
+                at.setY(foot - size.height());
+            }
         }
         at.setX(std::max(room.left() - kHalo, std::min(at.x(), room.right() + kHalo - size.width())));
     }

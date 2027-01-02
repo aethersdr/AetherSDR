@@ -1,5 +1,4 @@
 #include "Kxpa100Applet.h"
-#include "RoundedMenu.h"
 #include "CanonIndicators.h"
 #include "CanonWindow.h"
 #include "HGauge.h"
@@ -139,9 +138,6 @@ QString checkRules()
 {
     auto& theme = ThemeManager::instance();
     QString rules = canonIndicatorRules();
-    if (glassMenus()) {
-        return rules;   // the app's own boxes
-    }
     for (bool enabled : {true, false}) {
         for (bool checked : {false, true}) {
             const bool active = enabled && checked;

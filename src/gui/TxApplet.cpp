@@ -623,7 +623,7 @@ void TxApplet::setTransmitModel(TransmitModel* model)
     connect(m_model, &TransmitModel::tuneChanged, this, [this](bool tuning) {
         if (tuning) {
             AetherSDR::ThemeManager::instance().applyStyleSheet(m_tuneBtn, "QPushButton { background: {{color.tile.danger|#cc2222}}; border: 1px solid {{color.tile.dangerEdge|color.accent.danger}}; "
-                "border-radius: 3px; color: {{color.tile.dangerInk|color.text.primary}}; font-size: 10px; font-weight: bold; "
+                "border-radius: {{sizing.key.radius|3}}px; color: {{color.tile.dangerInk|color.text.primary}}; font-size: 10px; font-weight: bold; "
                 "padding: 2px; }");
             m_tuneBtn->setText("TUNING...");
         } else {
@@ -646,7 +646,7 @@ void TxApplet::setTransmitModel(TransmitModel* model)
         if (tx) {
             AetherSDR::ThemeManager::instance().applyStyleSheet(m_moxBtn,
                 "QPushButton { background: {{color.tile.danger|#cc2222}}; border: 1px solid {{color.tile.dangerEdge|#ff4444}}; "
-                "border-radius: 3px; color: {{color.tile.dangerInk|#ffffff}}; font-size: 10px; font-weight: bold; "
+                "border-radius: {{sizing.key.radius|3}}px; color: {{color.tile.dangerInk|#ffffff}}; font-size: 10px; font-weight: bold; "
                 "padding: 2px; }");
         } else {
             AetherSDR::ThemeManager::instance().applyStyleSheet(m_moxBtn, kMoxIdleStyle);

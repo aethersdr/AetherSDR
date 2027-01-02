@@ -4,6 +4,7 @@
 #include "Ft8Window.h"
 
 #include "CanonIndicators.h"
+#include "GlassControls.h"
 #include "GlassGround.h"
 #include "CanonMessageBox.h"
 #include "CanonScrollBarStyle.h"
@@ -1120,6 +1121,7 @@ void Ft8Window::updateBandOffList()
     const bool off = m_band->currentData().toInt() < 0;
     if (m_band->property("offList").toBool() != off) {
         m_band->setProperty("offList", off);
+        m_band->setProperty(glasscontrol::kCueInkProperty, off ? QStringLiteral("color.accent.danger") : QString());
         m_band->style()->unpolish(m_band);
         m_band->style()->polish(m_band);
         m_band->update();

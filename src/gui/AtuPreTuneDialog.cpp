@@ -40,7 +40,8 @@ namespace AetherSDR {
 
 namespace {
 
-// The sheet of a key that starts tuning (green) or stops it (red).
+// The sheet of a key that starts tuning or stops it: green and red on the flat
+// themes, a lit key's color and red on glass.
 QString keyStyle(bool go)
 {
     if (glassMenus()) {
@@ -469,7 +470,7 @@ void AtuPreTuneDialog::buildSweepPage()
     markTxKeying(m_continueAfterFailBtn);   // resumes tuning after a failed point → keys TX (#3646)
     m_continueAfterFailBtn->setVisible(false);
     m_abortBtn = new QPushButton("ABORT", m_sweepPage);
-    setAbortButtonAbortMode();
+    applyCanonSheet(m_abortBtn, [this] { return abortButtonSheet(); });
     row->addWidget(m_tuneBtn);
     row->addWidget(m_skipBtn);
     row->addWidget(m_continueAfterFailBtn);
@@ -1037,18 +1038,25 @@ void AtuPreTuneDialog::setStepControlsEnabled(bool enabled)
     if (m_skipBtn) m_skipBtn->setEnabled(enabled);
 }
 
+QString AtuPreTuneDialog::abortButtonSheet() const
+{
+    return m_abortCloses ? QString() : keyStyle(false);
+}
+
 void AtuPreTuneDialog::setAbortButtonAbortMode()
 {
     if (!m_abortBtn) return;
+    m_abortCloses = false;
     m_abortBtn->setText("ABORT");
-    AetherSDR::ThemeManager::instance().applyStyleSheet(m_abortBtn, keyStyle(false));
+    ThemeManager::instance().applyStyleSheet(m_abortBtn, abortButtonSheet());
 }
 
 void AtuPreTuneDialog::setAbortButtonCloseMode()
 {
     if (!m_abortBtn) return;
+    m_abortCloses = true;
     m_abortBtn->setText("Close");
-    m_abortBtn->setStyleSheet(QString());
+    ThemeManager::instance().applyStyleSheet(m_abortBtn, abortButtonSheet());
 }
 
 void AtuPreTuneDialog::finishSweep(const QString& summaryExtra)

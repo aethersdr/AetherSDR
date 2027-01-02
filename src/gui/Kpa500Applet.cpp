@@ -1,5 +1,4 @@
 #include "Kpa500Applet.h"
-#include "RoundedMenu.h"
 #include "CanonIndicators.h"
 #include "GuardedSlider.h"
 #include "HGauge.h"
@@ -79,9 +78,6 @@ bool routineDiagnostic(const QString& line)
 
 QString accessoryCheckRules()
 {
-    if (glassMenus()) {
-        return {};   // the app's own boxes
-    }
     auto& theme = ThemeManager::instance();
     QString rules;
     for (bool enabled : {true, false}) {

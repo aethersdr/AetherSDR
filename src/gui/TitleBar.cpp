@@ -104,15 +104,20 @@ protected:
 
         const bool on = isChecked();
         const bool hovered = isEnabled() && underMouse();
+        // A theme made from 2027 before it had these tokens keeps its green.
+        const auto keyToken = [&](const QString& name, const QString& before) {
+            return tm.isOverriddenAt(QString(), name)
+                || tm.isOverriddenAt(tm.containerPathFor(this), name) ? name : before;
+        };
         const QBrush fill = tm.brush(
-            this, on ? QStringLiteral("color.key.on")
+            this, on ? keyToken(QStringLiteral("color.key.on"), QStringLiteral("color.background.success"))
                      : (hovered ? QStringLiteral("color.background.2")
                                 : QStringLiteral("color.background.1")), rect());
         const QColor border = tm.color(
-            this, on ? QStringLiteral("color.key.onEdge")
+            this, on ? keyToken(QStringLiteral("color.key.onEdge"), QStringLiteral("color.accent.success"))
                      : QStringLiteral("color.border.strong"));
         const QColor textColor = tm.color(
-            this, on ? QStringLiteral("color.key.onInk")
+            this, on ? keyToken(QStringLiteral("color.key.onInk"), QStringLiteral("color.text.primary"))
                      : QStringLiteral("color.text.secondary"));
 
         p.setPen(Qt::NoPen);

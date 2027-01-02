@@ -110,6 +110,41 @@ QString keySheet(int fontPx, Lit lit, const QString& padding)
              green ? QStringLiteral("keyGreenEdge") : QStringLiteral("lightHot"));
 }
 
+QString floatingKeySheet(const QWidget* scope, int fontPx)
+{
+    const auto& theme = ThemeManager::instance();
+    QColor ground = theme.color(scope, QStringLiteral("color.spectrum.zoomButton.disabled.background"));
+    ground.setAlpha(180);
+    const auto onGround = [&](const QString& token) {
+        ThemeGradient glass = theme.gradient(scope, token);
+        if (glass.stops.isEmpty()) {
+            const QColor flat = theme.color(scope, token);
+            glass.stops = {{0.0, flat}, {1.0, flat}};
+        }
+        QString css = QStringLiteral("qlineargradient(x1:0, y1:0, x2:0, y2:1");
+        for (const auto& stop : glass.stops) {
+            const double over = stop.color.alphaF();
+            const double alpha = over + ground.alphaF() * (1.0 - over);
+            const auto part = [&](double top, double under) {
+                return alpha <= 0.0 ? 0
+                    : qRound(255.0 * (top * over + under * ground.alphaF() * (1.0 - over)) / alpha);
+            };
+            css += QStringLiteral(", stop:%1 rgba(%2, %3, %4, %5)").arg(stop.at)
+                       .arg(part(stop.color.redF(), ground.redF()))
+                       .arg(part(stop.color.greenF(), ground.greenF()))
+                       .arg(part(stop.color.blueF(), ground.blueF()))
+                       .arg(qRound(255.0 * alpha));
+        }
+        return css + QLatin1Char(')');
+    };
+    QString sheet = keySheet(fontPx);
+    for (const char* name : {"key", "keyHover", "keyBlue", "keyOff"}) {
+        const QString token = QStringLiteral("color.vfoFlag.") + QLatin1String(name);
+        sheet.replace(QStringLiteral("background: {{%1}}").arg(token), QStringLiteral("background: ") + onGround(token));
+    }
+    return sheet;
+}
+
 QString bandKeySheet()
 {
     // The current band has a heavier edge, as on the flat themes.

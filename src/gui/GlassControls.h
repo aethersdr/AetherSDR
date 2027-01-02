@@ -13,6 +13,9 @@ namespace AetherSDR::glasscontrol {
 // with its keys, its signals and its view(). An item delegate that isn't Qt's
 // keeps its rows.
 void dress(QComboBox* combo);
+// Names the color token that a sheet gives the field's text for a reason, such
+// as an unsent change. Shown in bold. Repaint the combo after setting it.
+inline constexpr const char* kCueInkProperty = "aetherCueInk";
 // The window Qt makes around a drop-down's list.
 void dressList(QWidget* box);
 

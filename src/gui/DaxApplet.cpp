@@ -190,7 +190,7 @@ void DaxApplet::buildBridgeUI(QVBoxLayout* outer)
     m_daxEnable->setFixedSize(96, 22);
     ThemeManager::instance().applyStyleSheet(m_daxEnable, QStringLiteral(
         "QPushButton { background: {{color.canon.control}};"
-        " border: 1px solid {{color.canon.lineHi}}; border-radius: 3px;"
+        " border: 1px solid {{color.canon.lineHi}}; border-radius: {{sizing.key.radius|3}}px;"
         " color: {{color.canon.inkSoft}}; font-size: 11px; font-weight: bold; padding: 2px 4px; }"
         "QPushButton:hover { background: {{color.canon.nested}}; }"
         "QPushButton:checked { background: {{color.key.on|color.toggle.success.background.checked}};"
@@ -239,7 +239,7 @@ void DaxApplet::buildOwnershipUI(QVBoxLayout* outer)
         " border: 1px solid {{color.canon.line}}; }"
         "QLabel { color: {{color.canon.inkSoft}}; font-size: 11px; }"
         "QPushButton { background: {{color.canon.control}};"
-        " border: 1px solid {{color.canon.lineHi}}; border-radius: 3px;"
+        " border: 1px solid {{color.canon.lineHi}}; border-radius: {{sizing.key.radius|3}}px;"
         " padding: 2px 4px; font-size: 11px; font-weight: bold;"
         " color: {{color.canon.inkSoft}}; }"
         "QPushButton:hover { background: {{color.canon.nested}}; }"

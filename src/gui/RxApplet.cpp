@@ -1385,7 +1385,7 @@ void RxApplet::applySqlModeVisuals()
         m_sqlBtn->setText("SQL");
         ThemeManager::instance().applyStyleSheet(m_sqlBtn,
             "QPushButton { background: {{color.tile.good|#006040}}; color: {{color.tile.goodInk|#00ff88}}; "
-            "border: 1px solid {{color.tile.goodEdge|#00a060}}; border-radius: 3px; "
+            "border: 1px solid {{color.tile.goodEdge|#00a060}}; border-radius: {{sizing.key.radius|3}}px; "
             "font-size: 10px; font-weight: bold; padding: 1px 2px; }"
             "QPushButton:hover { background: {{color.tile.goodHover|#007050}}; }"
             + kDisabledBtn);
@@ -1394,7 +1394,7 @@ void RxApplet::applySqlModeVisuals()
         m_sqlBtn->setText("AUTO");
         ThemeManager::instance().applyStyleSheet(m_sqlBtn,
             "QPushButton { background: {{color.tile.warn|#604000}}; color: {{color.tile.warnInk|#ffb800}}; "
-            "border: 1px solid {{color.tile.warnEdge|#906000}}; border-radius: 3px; "
+            "border: 1px solid {{color.tile.warnEdge|#906000}}; border-radius: {{sizing.key.radius|3}}px; "
             "font-size: 10px; font-weight: bold; padding: 1px 2px; }"
             "QPushButton:hover { background: {{color.tile.warnHover|#705000}}; }"
             + kDisabledBtn);
@@ -2867,7 +2867,7 @@ void RxApplet::connectSlice(SliceModel* s)
     auto updateTxBadge = [this](bool tx) {
         ThemeManager::instance().applyStyleSheet(m_txBadge, tx
             ? "QPushButton { background: {{color.tile.danger|#c03030}}; color: {{color.tile.dangerInk|#ffffff}}; "
-              "border-radius: 3px; border: none; font-weight: bold; font-size: 10px;"
+              "border-radius: {{sizing.key.radius|3}}px; border: none; font-weight: bold; font-size: 10px;"
               " padding: 0px; margin: 0px; }"
               "QPushButton:hover { background: {{color.tile.dangerHover|#d04040}}; }"
             : "QPushButton { background: {{color.tile.key|#405060}}; color: {{color.tile.keyInk|#ffffff}}; "

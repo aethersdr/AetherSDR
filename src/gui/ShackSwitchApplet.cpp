@@ -39,7 +39,7 @@ static const QString kABtnNeutral =
     "QPushButton:hover { background: {{color.tile.keyHover|#0e1a2e}}; }";
 
 static const QString kABtnActive =
-    "QPushButton { background: {{color.tile.on|#041e2a}}; border: 1px solid {{color.tile.onEdge|#00d8ef}}; border-radius: 3px; "
+    "QPushButton { background: {{color.tile.on|#041e2a}}; border: 1px solid {{color.tile.onEdge|#00d8ef}}; border-radius: {{sizing.key.radius|3}}px; "
     "padding: 3px 6px; font-size: 10px; font-weight: bold; color: {{color.tile.onInk|#00d8ef}}; min-width: 18px; }";
 
 static const QString kBBtnNeutral =
@@ -48,12 +48,12 @@ static const QString kBBtnNeutral =
     "QPushButton:hover { background: {{color.tile.keyHover|#0e1a2e}}; }";
 
 static const QString kBBtnActive =
-    "QPushButton { background: {{color.tile.warn|#1e0e00}}; border: 1px solid {{color.tile.warnEdge|#f97316}}; border-radius: 3px; "
+    "QPushButton { background: {{color.tile.warn|#1e0e00}}; border: 1px solid {{color.tile.warnEdge|#f97316}}; border-radius: {{sizing.key.radius|3}}px; "
     "padding: 3px 6px; font-size: 10px; font-weight: bold; color: {{color.tile.warnInk|#f97316}}; min-width: 18px; }";
 
 // Amber: B button blinking on the antenna where a conflict exists (B "wants" to go there)
 static const QString kBBtnConflict =
-    "QPushButton { background: {{color.tile.warn|#1e1200}}; border: 1px solid {{color.tile.warnEdge|#ffaa00}}; border-radius: 3px; "
+    "QPushButton { background: {{color.tile.warn|#1e1200}}; border: 1px solid {{color.tile.warnEdge|#ffaa00}}; border-radius: {{sizing.key.radius|3}}px; "
     "padding: 3px 6px; font-size: 10px; font-weight: bold; color: {{color.tile.warnInk|#ffaa00}}; min-width: 18px; }";
 
 // Dim orange: dummy load row B button when B is parked there (blink between this and active orange)

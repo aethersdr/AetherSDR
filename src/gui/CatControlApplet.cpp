@@ -68,13 +68,11 @@ const char* kSepStyle =
 // the dark applet background, so users miss that each CAT port has its own
 // enable toggle (#cat-port-enable). Give it a high-contrast border and a filled
 // accent when checked so the on/off state reads at a glance.
-// With glass tiles GlassControls draws the box, and this one stays clear.
 const char* kEnableCheck =
     "QCheckBox::indicator { width: 15px; height: 15px; border-radius: 3px;"
-    " border: 1px solid {{color.tile.clear|color.text.secondary}}; background: {{color.tile.clear|color.background.0}}; }"
-    "QCheckBox::indicator:hover { border-color: {{color.tile.clear|color.accent}}; }"
-    "QCheckBox::indicator:checked { border: 1px solid {{color.tile.clear|color.accent}};"
-    " background: {{color.tile.clear|color.accent}}; }"
+    " border: 1px solid {{color.text.secondary}}; background: {{color.background.0}}; }"
+    "QCheckBox::indicator:hover { border-color: {{color.accent}}; }"
+    "QCheckBox::indicator:checked { border: 1px solid {{color.accent}}; background: {{color.accent}}; }"
     "QCheckBox::indicator:disabled { border-color: {{color.border.subtle}}; background: {{color.background.1}}; }";
 
 constexpr int kMinPort = 1024;

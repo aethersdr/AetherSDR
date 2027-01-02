@@ -96,7 +96,7 @@ constexpr const char* kBtnStyle =
     "QPushButton:disabled { color: {{color.tile.off|color.text.secondary}}; }";
 constexpr const char* kFaultStyle =
     "QPushButton { background: {{color.tile.danger|color.accent.danger}}; border: 1px solid {{color.tile.dangerEdge|color.accent.danger}}; "
-    "border-radius: 3px; color: {{color.tile.dangerInk|color.background.0}}; font-size: 10px; font-weight: bold; }";
+    "border-radius: {{sizing.key.radius|3}}px; color: {{color.tile.dangerInk|color.background.0}}; font-size: 10px; font-weight: bold; }";
 // The rail's three controls (MEffA, fan and operate) share one height, so
 // the row reads as a set whichever mix of them is showing.
 constexpr int kRailControlHeight = 22;
@@ -106,7 +106,7 @@ constexpr int kRailControlHeight = 22;
 constexpr const char* kOperateStyle =
     "QPushButton { background: {{color.tile.good|color.accessory.key.meffa.active.background}}; "
     "border: 1px solid {{color.tile.goodEdge|color.accessory.key.meffa.active.border}}; "
-    "border-radius: 3px; color: {{color.tile.goodInk|color.accessory.key.meffa.active.foreground}}; "
+    "border-radius: {{sizing.key.radius|3}}px; color: {{color.tile.goodInk|color.accessory.key.meffa.active.foreground}}; "
     "font-size: 10px; font-weight: bold; }"
     "QPushButton:hover { background: {{color.tile.goodHover|color.accessory.key.meffa.active.hover}}; }";
 
@@ -123,7 +123,7 @@ constexpr const char* kPanelKeyIdleStyle =
 constexpr const char* kPanelKeyMeffaActiveStyle =
     "QPushButton { background: {{color.tile.good|color.accessory.key.meffa.active.background}}; "
     "border: 1px solid {{color.tile.goodEdge|color.accessory.key.meffa.active.border}}; "
-    "border-radius: 3px; color: {{color.tile.goodInk|color.accessory.key.meffa.active.foreground}}; "
+    "border-radius: {{sizing.key.radius|3}}px; color: {{color.tile.goodInk|color.accessory.key.meffa.active.foreground}}; "
     "font-weight: bold; }"
     "QPushButton:hover { background: {{color.tile.goodHover|color.accessory.key.meffa.active.hover}}; }"
     // Inert until the `setup` group is known. Without an explicit :disabled
@@ -138,14 +138,14 @@ constexpr const char* kPanelKeyMeffaActiveStyle =
 constexpr const char* kPanelKeyMeffaStandbyStyle =
     "QPushButton { background: transparent; "
     "border: 1px solid {{color.accessory.key.meffa.standby.foreground}}; "
-    "border-radius: 3px; color: {{color.accessory.key.meffa.standby.foreground}}; "
+    "border-radius: {{sizing.key.radius|3}}px; color: {{color.accessory.key.meffa.standby.foreground}}; "
     "font-weight: bold; }"
     "QPushButton:hover { background: {{color.tile.keyHover|color.background.1}}; }"
     "QPushButton:disabled { border: 1px solid {{color.tile.line|color.background.2}}; "
     "color: {{color.tile.off|color.text.secondary}}; }";
 constexpr const char* kPanelKeyStandbyStyle =
     "QPushButton { background: {{color.tile.warn|color.accessory.key.standby.background}}; "
-    "border: 1px solid {{color.tile.warnEdge|color.accessory.key.standby.foreground}}; border-radius: 3px; "
+    "border: 1px solid {{color.tile.warnEdge|color.accessory.key.standby.foreground}}; border-radius: {{sizing.key.radius|3}}px; "
     "color: {{color.tile.warnInk|color.accessory.key.standby.foreground}}; font-weight: bold; }";
 
 constexpr const char* kAmpAppletSettingsKey = "AmpApplet";

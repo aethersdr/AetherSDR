@@ -39,7 +39,7 @@ constexpr const char* kDimLabel =
 
 const QString kIqBtnOn =
     "QPushButton { background: {{color.tile.on|#00b4d8}}; color: {{color.tile.onInk|#0f0f1a}}; font-weight: bold; "
-    "border: 1px solid {{color.tile.onEdge|#008ba8}}; padding: 2px 8px; border-radius: 3px; font-size: 10px; }";
+    "border: 1px solid {{color.tile.onEdge|#008ba8}}; padding: 2px 8px; border-radius: {{sizing.key.radius|3}}px; font-size: 10px; }";
 
 const QString kIqBtnOff =
     "QPushButton { background: {{color.tile.key|#1a2a3a}}; color: {{color.tile.muted|#8090a0}}; "

@@ -2,6 +2,7 @@
 
 #include "StageLight.h"
 
+#include <QColor>
 #include <QFont>
 #include <QGradient>
 #include <QIcon>
@@ -16,7 +17,7 @@ class QPainter;
 class QStyleOptionViewItem;
 
 // How an AetherTX drop-down looks: its field, the list that opens from it and
-// the lines in that list. LightCombo draws itself with this, and GlassCombos
+// the lines in that list. LightCombo draws itself with this, and GlassControls
 // draws every other drop-down of the app with it on a theme with glass.
 namespace AetherSDR::lightcombo {
 
@@ -29,6 +30,7 @@ constexpr int kOpenMs = 140;
 struct Field {
     QFont          font;
     QString        text;
+    QColor         ink;             // the text's, if the sheet means something by it
     QIcon          icon;
     QGradientStops key;             // the glass; empty without
     bool           enabled{true};
@@ -55,7 +57,8 @@ void drawRow(QPainter& p, const stagelight::Palette& c, const QStyleOptionViewIt
              const QModelIndex& index, const Row& row);
 
 [[nodiscard]] QFont rowFont(QFont field, bool chosen);
-// Where the list's window goes: below the field, or above it if there is no room.
+// Where the list's window goes: below the field, or above it if there is no
+// room. With too little on both sides it is cut to the larger and scrolls.
 [[nodiscard]] QRect listGeometry(const QComboBox* combo, const QSize& content, bool scrolls);
 
 } // namespace AetherSDR::lightcombo

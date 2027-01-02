@@ -27,6 +27,7 @@
 #include <QVariantAnimation>
 
 #include <algorithm>
+#include <typeinfo>
 
 namespace AetherSDR::glasscontrol {
 
@@ -171,6 +172,12 @@ private:
             field.icon = m_combo->itemIcon(m_combo->currentIndex());
         }
         field.enabled = m_combo->isEnabled();
+        const QString cue = m_combo->property(kCueInkProperty).toString();
+        if (!cue.isEmpty()) {
+            field.ink = GlassGround::active(m_combo) ? ThemeManager::instance().color(m_combo, cue)
+                                                     : ThemeManager::instance().colorAt(QStringLiteral("dialog"), cue);
+            field.font.setWeight(QFont::Bold);
+        }
         field.open = m_box && m_box->isVisible();
         field.pointed = m_combo->underMouse();
         field.focused = m_combo->hasFocus();
@@ -244,7 +251,8 @@ private:
     {
         const QAbstractItemDelegate* rows = m_list->itemDelegate();
         return rows == m_rows || rows->inherits("QComboBoxDelegate") || rows->inherits("QComboMenuDelegate")
-            || qstrcmp(rows->metaObject()->className(), "QStyledItemDelegate") == 0;
+            // Not by class name: a delegate without Q_OBJECT has Qt's.
+            || typeid(*rows) == typeid(QStyledItemDelegate);
     }
 
     // Qt has sized and placed the window for its own rows: do it again for ours.
@@ -306,6 +314,7 @@ private:
         m_box->layout()->setSpacing(0);
         m_box->layout()->activate();
         m_list->doItemsLayout();
+        m_list->scrollTo(m_list->currentIndex());
         const bool still = QGuiApplication::styleHints()->accessibility()->motionPreference()
             == Qt::MotionPreference::ReducedMotion;
         m_progress = still ? 1.0 : 0.0;
@@ -336,33 +345,54 @@ public:
 protected:
     bool eventFilter(QObject* watched, QEvent* event) override
     {
-        if (event->type() != QEvent::Paint || m_painting || !glassMenus()) {
-            return QObject::eventFilter(watched, event);
+        if (event->type() == QEvent::Paint && glassMenus() && paintButton()) {
+            return true;
         }
-        // The button paints itself first: its text, focus and own box.
-        m_painting = true;
-        watched->event(event);
-        m_painting = false;
-        paintIndicator();
-        return true;
+        return QObject::eventFilter(watched, event);
     }
 
 private:
-    void paintIndicator()
+    // As Qt paints it, but with our box in place of its own. False: as Qt does.
+    bool paintButton()
     {
         const bool radio = qobject_cast<QRadioButton*>(m_button);
+        const auto* check = qobject_cast<QCheckBox*>(m_button);
+        if (check && check->checkState() == Qt::PartiallyChecked) {
+            return false;
+        }
         QStyleOptionButton option;
         option.initFrom(m_button);
         option.text = m_button->text();
         option.icon = m_button->icon();
         option.iconSize = m_button->iconSize();
-        const QRect box = m_button->style()->subElementRect(
-            radio ? QStyle::SE_RadioButtonIndicator : QStyle::SE_CheckBoxIndicator, &option, m_button);
-        const int side = std::min(box.width(), box.height());
-        // No box, or already the shared picture (canonIndicatorRules()).
-        if (side < 6 || side == 18) {
-            return;
+        if (m_button->isDown()) {
+            option.state |= QStyle::State_Sunken;
         }
+        const auto boxIn = [&] {
+            return m_button->style()->subElementRect(
+                radio ? QStyle::SE_RadioButtonIndicator : QStyle::SE_CheckBoxIndicator, &option, m_button);
+        };
+        // At rest: a sheet can give a checked or focused box a wider border.
+        const QStyle::State state = option.state;
+        option.state &= QStyle::State_Enabled | QStyle::State_Active | QStyle::State_Raised;
+        option.state |= QStyle::State_Off;
+        const QRect box = boxIn();
+        option.state = state | (m_button->isChecked() ? QStyle::State_On : QStyle::State_Off);
+        const int side = std::min(box.width(), box.height());
+        if (side < 6) {
+            return false;
+        }
+        QPainter p(m_button);
+        p.save();
+        p.setClipRegion(QRegion(m_button->rect()) - boxIn().united(box));
+        m_button->style()->drawControl(radio ? QStyle::CE_RadioButton : QStyle::CE_CheckBox, &option, &p, m_button);
+        p.restore();
+        paintIndicator(p, box, side, radio);
+        return true;
+    }
+
+    void paintIndicator(QPainter& p, const QRect& box, int side, bool radio) const
+    {
         const bool scoped = GlassGround::active(m_button);
         const auto color = [&](const char* name) {
             const QString token = QLatin1String("color.canon.") + QLatin1String(name);
@@ -376,10 +406,10 @@ private:
         const QColor cyan = color("cyan");
         const QColor muted = color("muted");
         const QColor edge = !on ? color("line") : pointed ? cyan : color("lineHi");
-        QPainter p(m_button);
         p.setRenderHint(QPainter::Antialiasing);
-        // The drawing leaves one of its 18 parts free all around.
-        const double scale = side / 16.0;
+        // The drawing leaves one of its 18 parts free all around. At 18 it is
+        // the shared picture's size (canonIndicatorRules()).
+        const double scale = side == 18 ? 1.0 : side / 16.0;
         p.translate(box.center().x() + 0.5 - 9.0 * scale, box.center().y() + 0.5 - 9.0 * scale);
         p.scale(scale, scale);
         if (radio) {
@@ -391,10 +421,18 @@ private:
         } else {
             detail::drawCanonCheck(p, control, edge, nullptr);
         }
+        if (m_button->hasFocus()) {
+            p.setPen(QPen(color("ink"), 2.0));
+            p.setBrush(Qt::NoBrush);
+            if (radio) {
+                p.drawEllipse(QRectF(2.0, 2.0, 14.0, 14.0));
+            } else {
+                p.drawRoundedRect(QRectF(2.0, 2.0, 14.0, 14.0), 3.0, 3.0);
+            }
+        }
     }
 
     QAbstractButton* m_button;
-    bool             m_painting{false};
 };
 
 constexpr const char* kDressName = "aetherControlDress";
