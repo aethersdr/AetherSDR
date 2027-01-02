@@ -7,7 +7,7 @@ as direction changes.
 
 For *what shipped*, see [`CHANGELOG.md`](CHANGELOG.md).
 
-## Current cycle: post-v26.12.4
+## Current cycle: post-v27.1.1
 
 ### In flight
 
@@ -73,7 +73,11 @@ For *what shipped*, see [`CHANGELOG.md`](CHANGELOG.md).
   accounts and Flex WAN sessions into the engine, so `aetherd` can connect to a
   saved SmartLink radio chosen at startup; froze radio-family checks above the
   seam in Static checks; and added a spectrum buffer and a proposed binary frame
-  for the data plane, which nothing uses yet. These are
+  for the data plane, which nothing uses yet. v27.1.1 moved Flex receive audio,
+  DAX audio and IQ, transmit audio, receive-stream management, typed status,
+  receiver topology, TX state and digital voice controls into the backend,
+  retired the legacy Flex command plane in favor of per-operation
+  capabilities, and gave the Demo radio its own session. These are
   scoped M4 increments, not completion of the daemon or the thin UI. Remaining:
   per-client propagation, transmit for SmartLink and the other families,
   transmit audio transport, and a replacement thin UI client — UI code still
@@ -123,7 +127,11 @@ For *what shipped*, see [`CHANGELOG.md`](CHANGELOG.md).
   the IC-9700's SUB scope on its own band. v26.12.4 runs the network session on its
   own thread with paced CI-V reads, keeps a radio's host name across address
   changes, shows a repeater duplex left on outside FM, adds Enter standby on
-  Disconnect on the IC-9700 and reads the IC-7851's memories. Remaining: transmit confirmation on additional Icom
+  Disconnect on the IC-9700 and reads the IC-7851's memories. v27.1.1 switches
+  the modulation inputs to LAN or WLAN on connect and back on disconnect, adds
+  DPD on the IC-7610 and IC-7760 (not yet run on either), plays the radio's CW
+  memories M1–M8 from CWK, round-trips AM-D and native RTTY, and lets a client
+  transverter transmit under a Max Power cap. Remaining: transmit confirmation on additional Icom
   models, the per-model SET-menu item numbers the MOD Input check needs, audio
   gain/mute/pan, an automation verb making the modulation
   sources assertable without parsing Radio Health text, and the once-a-second
@@ -159,7 +167,8 @@ For *what shipped*, see [`CHANGELOG.md`](CHANGELOG.md).
   reduction, RIT, the step attenuator as RF gain and the radio's own speaker.
   v26.11.4 bounds FM receive audio with WDSP's FM limiter. v26.12.1 added the
   second receiver, RX2 on DDC3 with its own slice and panadapter, opened and
-  closed without rebuilding the session. Remaining is transmit.
+  closed without rebuilding the session. v27.1.1 draws DX spots client-side and
+  accepts NR from TCI, rigctl, shortcuts and controllers. Remaining is transmit.
 - **RTL-SDR — experimental, receive-only** — `librtlsdr` discovery with one
   panadapter and one host-demodulated slice (AM, FM, SSB, CW) on builds carrying
   the libraries, from v26.9.2. v26.9.3 added a bounded receiver lifecycle
@@ -179,6 +188,7 @@ For *what shipped*, see [`CHANGELOG.md`](CHANGELOG.md).
   official package now bundles the backend. v26.10.3 adds SSB/CW and AM/SAM
   reception with accepted filter/DSP state and selected-receiver CW/Copy Assist
   audio. v26.12.4 restores a saved capture at no more than 2.4 MS/s.
+  v27.1.1 receives from a dongle on another computer through stock `rtl_tcp`.
   The normal launch still opens one receiver. Remaining: production multi-receiver capacity qualification.
 - **Workspace canvas — experimental** — landed complete in v26.8.3,
   all seven phases: pans and applets as freely placed, resizable, layered items
@@ -257,7 +267,10 @@ For *what shipped*, see [`CHANGELOG.md`](CHANGELOG.md).
   nothing stored; opens a second receiver for SPLIT; and makes TXA the only
   modulator. v26.12.4 offers the AK4951 board's microphone as a transmit source,
   sends the CW delay to its keyer as the hang time (neither keyed on hardware
-  yet), and adds a per-radio receive level calibration.
+  yet), and adds a per-radio receive level calibration. v27.1.1 stops 384 kHz
+  receive replaying stale blocks, brings RTTY back as a receive-only mode,
+  offers the AK4951's +20 dB mic boost, connects on a UDP port other than 1024,
+  and can limit drive to protect a passive amplifier's input.
   **The Hermes-Lite 2 is now Supported**:
   board id 6 over Ethernet / openHPSDR Protocol 1, gateware 74, in the desktop
   application. aetherd, other gateware, other boards and the wider Hermes-Lite
@@ -271,22 +284,6 @@ For *what shipped*, see [`CHANGELOG.md`](CHANGELOG.md).
   keeps linear phase, at 4096 taps (85 ms onset) until a notch or a narrow
   passband needs 8192, and the 0.6–1.1 s pan-bandwidth rebuild is off the audio
   path but still a wait.
-- **AetherSDR style guide — the visual canon** — the canon is written down in
-  `docs/style/aethersdr-style-guide.md` with its own `color.canon.*` tokens,
-  and v26.10.2 moved the first surfaces onto it: the About window, AetherRX,
-  AetherTX, AetherModem, AetherMap, AetherGPS, Connect to Radio, AGC-T
-  Calibration, the DVK panel and the panadapter header, through `CanonWindow`
-  and the new in-window `CanonSurface` classes. v26.10.3 adds SpotHub, Radio
-  Setup and AetherControl to the migrated workspaces, and v26.10.4 the multiFLEX
-  Dashboard, TX Band Settings, Icom RC-28 Button Mapping, NR2's FFTW Wisdom
-  window and the CTR2 window's message boxes. v26.11.1 adds Callsign Lookup,
-  FreeDV Reporter, Net Scheduler and Memory Channels as workspaces, and MQTT
-  Settings, Keyboard Shortcuts, Ulanzi Dial — Control Mapping and the Reset
-  Settings confirmation as dialogs, and v26.11.2 Theme Editor, Support &
-  Diagnostics and the Help guides, and v26.11.3 Runtime Monitor, What's New,
-  Radio Health, Profile Manager, Import/Export Profiles, MIDI Controller
-  Mapping and Settings Browser. Remaining: the other surfaces,
-  one PR at a time, then a single flip of the base tokens to canon values.
 - **AppSettings nested-JSON refactor** — ~460 flat call sites today;
   the new pattern is one nested-JSON value per feature (Principle V).
   The storage layer moved to SQLite and the scoped feature-document store,
@@ -319,100 +316,33 @@ duplicated in this file so lists do not go stale:
 
 ### Recently shipped
 
-Highlights from the current cycle (v26.12.x). Earlier releases and the
+Highlights from the current cycle (v27.1.x). Earlier releases and the
 complete list are in [`CHANGELOG.md`](CHANGELOG.md).
 
-- **AetherModem packet** — stronger 1200 and 300 baud decoding with frame
-  repair, steadier connected links and a direct-typing ANSI-BBS Terminal
-  (v26.12.4).
-- **Screen-reader and keyboard access** — live gauge and scope values, spoken
-  tuner, amplifier and antenna switch status, and 22 4O3A shortcuts (v26.12.4).
-- **LP-500 and LP-700 wattmeters** — power, SWR, range and channel over USB
-  (v26.12.4).
-- **SmartLink in the engine** — the desktop and aetherd share one path for
-  accounts, certificates and remote sessions (v26.12.4).
-- **Hermes-Lite 2 microphone and meter** — the AK4951 board's microphone as a
-  transmit source, and a receive level calibration (v26.12.4).
-- **GCC 16 builds** — CI, both AppImages and source builds with GNU compilers
-  use GCC 16; the x86_64 AppImage still runs on Ubuntu 22.04 (v26.12.4).
-- **Advanced DSP for FlexRadio** — the radio's own NR, NRL, NRF, ANF, ANFL and
-  ANFT parameters in one window, on SmartSDR 4.3.16 or later (v26.12.3).
-- **RTTY tuning indicator** — the VFO flag shows each tone against its line
-  (v26.12.3).
-- **Hermes-Lite 2 voice stages** — WDSP's phase rotator, EQ, leveler, CFC and
-  compressor in the modulator, off by default, with a MIC slider that works as
-  a Flex's PC mic gain (v26.12.3).
-- **TCI over the CTR2's USB cable** — a USB controller reaches whichever radio
-  AetherSDR is connected to (v26.12.3).
-- **Memory channels and net reminders through Orbit** — list, create, edit and
-  delete them from an assistant or the automation CLI (v26.12.3).
-- **CW zero-beat indicator** — the active VFO flag shows which way to tune to center a CW signal (v26.12.2).
-- **Networked Icom transverters** — single-receiver models can tune receive-only transverters in RF frequencies (v26.12.2).
-- **Amplifier controls** — the main-panel KPA500 indicator switches Operate and Standby, and the RF-KIT panel shows tuner state and faults (v26.12.2).
-- **AetherFT8** — an experimental receive-only decoder runs on a FlexRadio
-  and feeds decoded stations to SpotHub and the panadapter (v26.12.1).
-- **Icom IC-705** — promoted to Supported in the networked Icom chooser
-  (v26.12.1).
-- **Station antenna switching** — RX ANT and TX ANT menus can select ports
-  on external switches, starting with the microHAM Trio (v26.12.1).
-- **Panadapter Lock view** — hold the displayed frequency range while
-  tuning (v26.12.1).
-- **Receive-only remote aetherd engines** — a desktop can discover and pair
-  with a remote engine over the LAN (v26.12.1).
-
-#### November highlights
-
-- **PureSignal on the Hermes-Lite 2** — WDSP's adaptive predistortion, with an
-  applet and a warning when the feedback attenuation runs out (v26.11.4).
-- **A host transmit time-out** — on by default at 180 s, it bounds this
-  station's transmissions, whatever keyed them, and latches until every input
-  lets go (v26.11.4).
-- **WSJT-X Rx/Tx markers** — each WSJT-X instance's receive and transmit
-  offsets as live brackets on the panadapter and waterfall (v26.11.4).
-- **Copy Assist live preview** — provisional text while the model decodes
-  (v26.11.4).
-- **TCI IQ from the HL2 and an AetherSDR extension set** — opt-in controls for
-  RF gain, antennas, span, the TX passband and HL2 hardware (v26.11.4).
-- **Radio connection workspace** — Locations, operator profiles and SmartLink
-  accounts in one workspace, two recent-radio shortcuts with a drawer for the
-  rest, and a confirmed handoff between radios (v26.11.3).
-- **Keyboard and MIDI actions from one registry** — dozens of new slice,
-  panadapter, memory, antenna, filter and transmit actions on a key or MIDI
-  control, without moving a saved binding (v26.11.3).
-- **The Hermes-Lite 2 is Supported** in the desktop application, board id 6 on
-  gateware 74, with ANT or RF1 transmit output (v26.11.3).
-- **IC-7610, IC-7760 and IC-7851** — experimental shared dual-receiver support
-  (v26.11.3).
-- **AetherTX leads with Tube** — the TX gate and de-esser retired, RN2 on the
-  Tube page, and a look-ahead brickwall limiter on by default (v26.11.3).
-- **Updates from updates.aethersdr.com** — the updater reads manifest-v2 and
-  accepts payloads from the project's own server (v26.11.3).
-- **AetherWSPR** — a receive-only WSPR receiver that runs on the radio, with
-  spots in SpotHub, on the panadapter and on AetherMap, and optional WSPRnet
-  upload; Remote Access shim 0.5.2 carries it to a remote AetherSDR (v26.11.2).
-- **NTP time sources** — the radio's SmartSDR 4.3.16 NTP sources, managed from
-  Radio Setup → Radio → Time on FLEX-8000, Aurora, ML and CL radios (v26.11.2).
-- **OTRSP and TCI Line Out** — two-slice RX focus and TX selection for contest
-  loggers, Line Out recording for TCI clients, and more TCI replies in 2.1's
-  units (v26.11.2).
-- **Hermes-Lite 2 controls that refuse instead of pretending** — MON, VOX, Two
-  Tone and supply telemetry dimmed with a reason on every route, and keying
-  only inside a running session (v26.11.2).
-- **Install update on Windows, macOS and Linux** — the Updates window downloads
-  the newest release and swaps it in as AetherSDR exits, with Restart to update,
-  rollback and signed release tarballs; Linux installs through
-  `AetherSDR --install` or Install for updates (v26.11.1).
-- **Remote Access on FLEX-6000 radios, with QR sign-in** — scan a code to put
-  the radio on a tailnet, the FLEX-6000 as a legacy waveform (not yet run end to
-  end from AetherSDR), and Update for an older install (v26.11.1).
-- **Container environments and radio health tools** — edit a SmartSDR 4.3
-  container's variables and recreate it, and see the radio's free storage,
-  memory and CPU in the Waveforms window (v26.11.1).
-- **AetherLab** — an experimental vector network analyzer workspace for the
-  RigExpert Stick Pro (v26.11.1).
-- **Eight more canon windows and TCI 2.1** — Callsign Lookup, FreeDV Reporter,
-  Net Scheduler, Memory Channels and four dialogs on the canon; TCI sample
-  types, squelch in dB, split, RIT/XIT and AGC events (v26.11.1).
+- **AetherSDR 2027** — the new default theme for fresh installs, with Clear
+  Obsidian glass across its menus, windows, applets and dialogs, a smooth lit
+  3D panadapter, and the style guide's canon carried to the whole app;
+  AetherSDR 2026 keeps the previous look (v27.1.1).
+- **FT8 and FT4** — a receive window on the active slice through an installed
+  WSJT-X's `jt9`, with highlighting, filters and alerts (v27.1.1).
+- **RTTY** — keyboard-to-air transmit from the RTTY pane on a Flex, and fldigi's
+  receiver and DeepRTTY beside the built-in decoder (v27.1.1).
+- **RADE V2** — RAD2 as a client-hosted Flex waveform, interoperable with
+  FreeDV 3.0.0 (v27.1.1).
+- **AetherTX** — AetherVoice, CFC and Multiband stages, ON AIR recording and
+  SEND; TX Linearity as a tool of its own (v27.1.1).
+- **AetherRX** — an AGC page with AetherAGC, and a Diversity page with Auto ESC
+  and Auto Level (v27.1.1).
+- **4O3A Genius setup** — the Antenna Genius, Tuner Genius XL and Power Genius
+  XL configured without the Windows utility (v27.1.1).
+- **Terrain Analysis** — takeoff angles over real terrain for 20 antenna types,
+  experimental (v27.1.1).
+- **AGWPE for Pat** — Winlink's Pat runs connected-mode AX.25 through
+  AetherModem directly (v27.1.1).
+- **RTL-SDR over the network** — a dongle on another computer through
+  `rtl_tcp`, experimental (v27.1.1).
+- **C-QUAM AM stereo** — from a Flex through DAX IQ or from a KiwiSDR
+  (v27.1.1).
 
 ## How to influence the roadmap
 
