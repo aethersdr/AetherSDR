@@ -26,38 +26,51 @@ It works with no radio connected, and it never transmits or controls the radio.
 
 Open it from **Tools → Terrain Analysis...**. It starts with a dipole over level ground.
 
-<img src="/img/screens/terrain-analysis.png" width="1120" alt="Terrain Analysis window. Controls on the left: Terrain with Level ground and Open .PRO file..., Terrain from elevation maps with a position field, Bearing and Allow elevation downloads, and Antenna with Frequency 14.200 MHz, Type Dipole, Units Feet and four heights. On the right, a plot of gain against takeoff angle with two curves, a readout of the strongest angle, Keep curve and Clear kept buttons, and a plot of the ground with the antenna at its left edge." />
+<img src="/img/screens/terrain-analysis.png" width="1160" alt="Terrain Analysis window. At the left, the tabs Level ground, Terrain file and Elevation map. At the top, buttons for the bands from 160m to 6m, Keep curve and Clear kept. The large picture shows the ground with the antenna at its left and its pattern as a lit lobe above it, with the strongest gain and its angle in large figures, and a mast with the antenna's height beside it. Below it, a plot of gain against takeoff angle with two curves, and controls for the antenna, method, frequency, four heights, conductivity, dielectric constant, soil and units." />
 
 *A dipole at 70 ft compared with the same dipole at 35 ft, over level ground.*
 
-1. Set **Frequency**, **Type** and **Height 1**. For a stack, set **Height 2** to **Height 4** too, and tick **Out of phase** for an antenna fed opposite to the first.
-2. Choose the terrain, as described below.
-3. Pick your **Soil**.
+1. Pick a band at the top, or set the exact frequency with the **MHz** knob.
+2. Choose the **Horizontal antenna** and set **Height 1**. For a stack, set **Height 2** to **Height 4** too, and press **Reversed** under an antenna fed opposite to the first.
+3. Choose the terrain at the left, as described below. A lit dot marks the one in use.
+4. Pick your **Soil**.
 
-The results follow every change. The upper plot shows gain against takeoff angle, with level ground as a dashed line for comparison. The lower plot shows the ground, with the antennas at the left edge.
+The pictures follow every change. You can also drag an antenna up and down the **Mast**, and click a knob's number to type a value.
 
-Point at the upper plot to read the gain at an angle. With the keyboard, tab to the plot and use the arrow keys, **Page Up**, **Page Down**, **Home** and **End**.
+### Reading the pictures
+
+The large picture is the ground in front of the antenna, with the antenna's light over it:
+
+- The bright outline reaches further out at the angles where you are stronger. The gold dot is the strongest.
+- Bright ground is in the antenna's sight. Dull ground lies behind a hill.
+- The figures at the top right are the strongest gain and how much of it you owe to the terrain: the difference from level ground at the same angle.
+- Heights are usually drawn larger than distances, so that you can see them. The angles are stretched with them, so a hill blocks the same angles here as it does outside. The words beside the terrain's name say by how much.
+
+The plot below it shows the same gain against takeoff angle, to read and compare exactly. Level ground is a dashed line in both.
+
+Point at either picture to read the gain at an angle. With the keyboard, tab to one and use the arrow keys, **Page Up**, **Page Down**, **Home** and **End**.
 
 Closing the window keeps the terrain and the kept curves until you quit AetherSDR.
 
 ### Comparing heights, bands or directions
 
-Press **Keep curve** to leave the current curve on the plot, then change something. Up to four curves can be kept, each labeled with its settings. **Clear kept** removes them.
+Press **Keep curve** to leave the current curve in the pictures, then change something. Up to four curves can be kept, each labeled with its settings. **Clear kept** removes them.
 
 ### Terrain from a file
 
-Press **Open .PRO file...**. If the file doesn't say whether it is in feet or meters, AetherSDR asks you.
+Select **Terrain file** and press **Open .PRO file...**. If the file doesn't say whether it is in feet or meters, AetherSDR asks you.
 
 ### Terrain from elevation maps
 
 AetherSDR can make the profile from public elevation data, 4.4 km (2.7 miles) out from the antenna.
 
-1. Type the antenna's latitude and longitude in decimal degrees, or press **Use radio's GPS position**.
-2. Set the **Bearing**, in degrees from true north.
-3. Tick **Allow elevation downloads**.
-4. Press **Get terrain**.
+1. Select **Elevation map**.
+2. Type the antenna's latitude and longitude in decimal degrees, or press **Use radio's GPS position**.
+3. Turn the compass to the direction to look at, or type the bearing in its middle, in degrees from true north.
+4. Tick **Allow elevation downloads**.
+5. Press **Get terrain**.
 
-After that, changing **Bearing** turns the terrain at once.
+After that, turning the compass turns the terrain with it.
 
 :::note[What a download shows]
 
@@ -72,9 +85,9 @@ The map squares stay on your computer, so the same area works again without a do
 | Control | Meaning |
 |---|---|
 | **Level ground** | Goes back to flat ground. |
-| **Units** | Feet or meters, for heights and plots. Remembered. |
-| **Height 1** to **Height 4** | Antenna heights above the ground at the antenna, up to 1,000 ft (304 m). |
-| **Soil** | Sets **Conductivity** and **Dielectric**. Changing either one yourself selects **Custom**. |
+| **Units** | Feet or meters, for heights and pictures. Remembered. |
+| **Height 1** to **Height 4** | Antenna heights above the ground at the antenna, up to 1,000 ft (304.8 m). |
+| **Soil** | Sets **Conduct.** (conductivity in siemens per meter) and **Dielectric** (the dielectric constant). Changing either one yourself selects **Custom**. |
 | **Method** | **Full wave** is the more accurate on most terrain. **Rays** can be better where the ground falls away steeply, by about 8 degrees or more. |
 
 ### Limits

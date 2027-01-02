@@ -527,7 +527,7 @@ void ClientCompKnob::commitValueEdit()
     const QString raw = m_valueEdit->text().trimmed();
     bool ok = false;
     // Locale-aware parse so "12,5" works in comma-decimal locales.
-    double v = QLocale().toDouble(raw, &ok);
+    double v = locale().toDouble(raw, &ok);
     if (!ok) {
         // Fallback: strip everything that isn't digit / sign / dot, then
         // try C-locale parse so "12.5 ms" or "−6 dB" still work.

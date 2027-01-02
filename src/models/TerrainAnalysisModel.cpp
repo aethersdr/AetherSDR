@@ -105,6 +105,7 @@ void TerrainAnalysisModel::setMapDownloads(bool enabled)
 
 bool TerrainAnalysisModel::clearMapData()
 {
+    m_fetching = false;  // it cancels a download without a word
     return m_elevation.clearCache();
 }
 

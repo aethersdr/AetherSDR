@@ -10,7 +10,11 @@ The operator's window is **Tools → Terrain Analysis...**
 (`src/gui/TerrainAnalysisWindow.cpp`, user guide in
 `docs/user/docs/terrain-analysis.md`). It reaches the engine only through
 `TerrainAnalysisModel`, which calculates on the thread pool, drops out-of-date
-results and keeps positions for the session only.
+results and keeps positions for the session only. Its pictures are `StageView`s
+like AetherTX's: `TerrainSceneView` draws the ground and the pattern in one
+affine space, so a stretch of the heights bends the angles with them and a ray
+meets the hill it meets outside; `TerrainGainView` is the same pattern against
+the angle. They move from one result to the next, and not with reduced motion.
 
 ## Models
 

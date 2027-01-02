@@ -1977,7 +1977,9 @@ set(GUI_SOURCES
     src/gui/CallsignCard.cpp
     src/gui/CallsignLookupDialog.cpp
     src/gui/TerrainAnalysisWindow.cpp
-    src/gui/TerrainPlot.cpp
+    src/gui/TerrainGainView.cpp
+    src/gui/TerrainInstruments.cpp
+    src/gui/TerrainSceneView.cpp
     src/gui/CwxPanel.cpp
     src/gui/BandStackPanel.cpp
     src/gui/BandscopeDialog.cpp

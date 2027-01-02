@@ -2169,6 +2169,11 @@
       "steps": [
         {
           "cmd": "invoke",
+          "target": "AetherSDR 2027",
+          "action": "trigger"
+        },
+        {
+          "cmd": "invoke",
           "target": "Terrain Analysis...",
           "action": "trigger"
         },
@@ -2177,9 +2182,8 @@
         },
         {
           "cmd": "invoke",
-          "target": "terrainUnits",
-          "action": "setCurrentText",
-          "value": "Feet"
+          "target": "terrainFeet",
+          "action": "click"
         },
         {
           "cmd": "invoke",
@@ -2206,7 +2210,7 @@
         "target": "terrainAnalysisWindow"
       },
       "caption": "A dipole at 70 ft compared with the same dipole at 35 ft, over level ground.",
-      "alt": "Terrain Analysis window. Controls on the left: Terrain with Level ground and Open .PRO file..., Terrain from elevation maps with a position field, Bearing and Allow elevation downloads, and Antenna with Frequency 14.200 MHz, Type Dipole, Units Feet and four heights. On the right, a plot of gain against takeoff angle with two curves, a readout of the strongest angle, Keep curve and Clear kept buttons, and a plot of the ground with the antenna at its left edge."
+      "alt": "Terrain Analysis window. At the left, the tabs Level ground, Terrain file and Elevation map. At the top, buttons for the bands from 160m to 6m, Keep curve and Clear kept. The large picture shows the ground with the antenna at its left and its pattern as a lit lobe above it, with the strongest gain and its angle in large figures, and a mast with the antenna's height beside it. Below it, a plot of gain against takeoff angle with two curves, and controls for the antenna, method, frequency, four heights, conductivity, dielectric constant, soil and units."
     },
     {
       "id": "callsign-lookup-prefix",

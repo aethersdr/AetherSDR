@@ -4,26 +4,33 @@
 #include "models/TerrainAnalysisModel.h"
 
 #include <QList>
+#include <QPushButton>
+#include <QTimer>
 
 #include <array>
 
+class QButtonGroup;
 class QCheckBox;
-class QComboBox;
-class QDoubleSpinBox;
-class QGroupBox;
 class QLabel;
+class QLayout;
 class QLineEdit;
-class QPushButton;
 class QSpinBox;
+class QStackedWidget;
 
 namespace AetherSDR {
 
-class TerrainPlot;
+class LightCombo;
+class LightKnob;
+class TerrainGainView;
+class TerrainMast;
+class TerrainSceneView;
 
 // Tools → Terrain Analysis...: how strong an antenna is at each takeoff angle
-// over the ground in front of it, and that ground's profile. It never transmits
-// or controls the radio. MainWindow keeps the window after it closes, so the
-// terrain and the kept curves last for the session.
+// over the ground in front of it, drawn as light over that ground. It is made
+// like AetherTX: where the signal comes from at the left, a live picture, and
+// its controls below. It never transmits or controls the radio. MainWindow keeps
+// the window after it closes, so the terrain and the kept curves last for the
+// session.
 class TerrainAnalysisWindow : public CanonWindow {
     Q_OBJECT
 
@@ -32,22 +39,34 @@ public:
 
 private:
     struct Height {
-        QDoubleSpinBox* spin{nullptr};
-        QCheckBox* reversed{nullptr};
+        // What is calculated with. The knob shows it in the chosen units, and
+        // changing those must not round the antenna to another height.
+        double feet{0.0};
+        LightKnob* knob{nullptr};
+        QPushButton* reversed{nullptr};  // none for the first
+        bool isReversed() const { return reversed && reversed->isChecked(); }
+    };
+    struct Band {
+        QPushButton* chip{nullptr};
+        double low{0.0};
+        double high{0.0};
     };
     struct Kept {
         QString name;
         TerrainPattern pattern;
     };
 
-    QGroupBox* makeTerrainGroup();
-    QGroupBox* makeMapGroup();
-    QGroupBox* makeAntennaGroup();
-    QGroupBox* makeGroundGroup();
+    QWidget* makeSourceColumn();
+    QWidget* makeMapPage();
+    QLayout* makeToolbar();
+    QLayout* makeControls();
 
     void openFile();
-    void fetchMap();
+    // `turning` the terrain on show says nothing unless it fails.
+    void fetchMap(bool turning);
     void setMapStatus(const QString& text, bool warning);
+    void showSource(TerrainAnalysisModel::Source source);
+    void setMetric(bool metric);
     void showUnits();
     void pushStation();
     void showTerrain();
@@ -57,16 +76,23 @@ private:
 
     double perFoot() const;
     QString heightUnit() const;
+    QString heightText(double shown) const;  // in the units shown
+    void setHeight(std::size_t index, double feet);
     QString curveName() const;
 
     TerrainAnalysisModel* m_model;
     bool m_metric{false};
     bool m_loading{true};  // while controls are being set, not operated
+    bool m_waiting{false};  // for a result that takes long enough to say so
+    QTimer m_wait;
+    QTimer m_turn;
+    QString m_terrainName;
     QString m_fileName;
     QString m_fetchedPosition;  // as typed
     QList<Kept> m_kept;
 
-    QLabel* m_terrainName{nullptr};
+    QButtonGroup* m_sources{nullptr};
+    QStackedWidget* m_pages{nullptr};
     QLineEdit* m_position{nullptr};
     QPushButton* m_useRadio{nullptr};
     QSpinBox* m_bearing{nullptr};
@@ -76,19 +102,18 @@ private:
     QLabel* m_attribution{nullptr};
     QLabel* m_credit{nullptr};
 
-    QDoubleSpinBox* m_frequency{nullptr};
-    QComboBox* m_antenna{nullptr};
+    QList<Band> m_bands;
+    LightKnob* m_frequency{nullptr};
+    LightCombo* m_antenna{nullptr};
     std::array<Height, kTerrainMaxElements> m_heights;
-    QComboBox* m_units{nullptr};
+    LightCombo* m_soil{nullptr};
+    LightKnob* m_conductivity{nullptr};
+    LightKnob* m_permittivity{nullptr};
+    LightCombo* m_method{nullptr};
 
-    QComboBox* m_soil{nullptr};
-    QDoubleSpinBox* m_conductivity{nullptr};
-    QDoubleSpinBox* m_permittivity{nullptr};
-    QComboBox* m_method{nullptr};
-
-    TerrainPlot* m_gainPlot{nullptr};
-    TerrainPlot* m_profilePlot{nullptr};
-    QLabel* m_peak{nullptr};
+    TerrainSceneView* m_scene{nullptr};
+    TerrainMast* m_mast{nullptr};
+    TerrainGainView* m_gain{nullptr};
     QLabel* m_readout{nullptr};
     QPushButton* m_keep{nullptr};
     QPushButton* m_clearKept{nullptr};
