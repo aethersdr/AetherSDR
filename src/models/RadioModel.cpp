@@ -6428,8 +6428,15 @@ void RadioModel::followRadioPtt(bool down)
 
 void RadioModel::setTransmit(bool tx, TransmitModel::PttSource source)
 {
-    if (tx && QThread::currentThread() == thread() && stopPlaybackForPtt(source)) {
-        return;
+    if (QThread::currentThread() == thread()) {
+        if (tx && playbackTakesKeyDown(nullptr, source)) {
+            return;
+        }
+        // A MOX toggle with no input of its own, a MIDI button for one.
+        if (!tx && source == TransmitModel::PttSource::Mox
+            && !holdsPtt(m_localTxIntents.value(TxActivity::Mox))) {
+            emit unheldMoxReleased();
+        }
     }
     (void)setTransmitImpl(tx, source, nullptr);
 }
@@ -6440,7 +6447,10 @@ bool RadioModel::setProducerTransmit(const TxCoordinator::Request& request, bool
     if (!tx) {
         noteTxTimeoutRelease(request);
     }
-    const bool accepted = setTransmitImpl(tx, source, &request);
+    // CAT, TCI and the radio's own PTT key here without requestProducerPttOn().
+    const bool accepted = !(tx && QThread::currentThread() == thread()
+                            && playbackTakesKeyDown(&request, source))
+        && setTransmitImpl(tx, source, &request);
     if (tx && !accepted) {
         // Synchronous notifications may refuse after admission. Retire the
         // original request too, not only its optimistic state. A retry needs

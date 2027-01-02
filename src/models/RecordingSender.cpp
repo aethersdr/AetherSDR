@@ -39,11 +39,11 @@ RecordingSender::RecordingSender(RadioModel& radio, ClientPuduMonitor& monitor,
         onFinished(outcome == GeneratedAudioTransmitter::Outcome::Failed, reason);
     });
     connect(&m_radio, &RadioModel::localTransmitEngaged, this, &RecordingSender::onOperatorKeyed);
-    m_radio.setPttStopsPlayback([this] {
-        const bool was = m_sending;
-        stop();
-        return was;
-    });
+    m_radio.setPlaybackOnAir({
+        [this](const TxCoordinator::Request* request) {
+            return m_sending && !(request && m_keyer.route().keysWith(*request));
+        },
+        [this] { stop(); }});
     // After the radio's report is done with.
     connect(&m_radio, &RadioModel::ownedHardwarePttReported, this, [this] { stop(); },
             Qt::QueuedConnection);
@@ -62,7 +62,7 @@ RecordingSender::RecordingSender(RadioModel& radio, ClientPuduMonitor& monitor,
 
 RecordingSender::~RecordingSender()
 {
-    m_radio.setPttStopsPlayback({});
+    m_radio.setPlaybackOnAir({});
     blockSignals(true);   // whoever listens may hold this by the pointer being cleared
     stop();
 }

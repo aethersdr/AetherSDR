@@ -835,10 +835,19 @@ public:
     };
     void acquireTransmitDax(DaxTxFlagHolder who);
     void releaseTransmitDax(DaxTxFlagHolder who);
-    // While a recording is transmitted, the operator's PTT unkeys instead of
-    // keying (RFC #8355). `stop` ends the recording and returns true when there
-    // was one; the press is then used up and never puts the microphone on the air.
-    void setPttStopsPlayback(std::function<bool()> stop) { m_pttStopsPlayback = std::move(stop); }
+    // While a recording is transmitted (RFC #8355), no other key-down keys. The
+    // operator's PTT, CAT's and the radio's own unkey it; a program with audio of
+    // its own is only refused, as TCI is while the radio transmits (#7970).
+    // `playing` says whether one is on the air that `request` is not the key of
+    // (null = the local operator).
+    struct PlaybackOnAir {
+        std::function<bool(const TxCoordinator::Request* request)> playing;
+        std::function<void()> stop;
+    };
+    void setPlaybackOnAir(PlaybackOnAir playback) { m_playbackOnAir = std::move(playback); }
+    // True when a recording used up this key-down. For an input that changes
+    // the transmit slice before it keys; the key-down itself asks too.
+    bool playbackTakesKeyDown(const TxCoordinator::Request* request, TransmitModel::PttSource source);
     // Why a voice transmission may not start now, as MOX would say it.
     QString voiceTransmitRefusal() const { return localPttInterlockMessage(TransmitModel::PttSource::Mox); }
     bool transmitDaxHeldBy(DaxTxFlagHolder who) const;
@@ -3232,8 +3241,7 @@ private:
     void publishBackendTransmitEdge(bool tx);
     // Key or release the host for a radioPttObservation backend's own PTT edge.
     void followRadioPtt(bool down);
-    bool stopPlaybackForPtt(TransmitModel::PttSource source) const;
-    std::function<bool()> m_pttStopsPlayback;
+    PlaybackOnAir m_playbackOnAir;
     // Command-edge fallback for a backend with no radio TX readback. One that
     // declares RadioCapabilities::hasRadioPttReadback (Icom) waits for the
     // decoded backend edge instead.

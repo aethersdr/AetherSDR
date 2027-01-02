@@ -41,11 +41,13 @@ public:
     QStringList wire;
     bool connected{false};
     bool hostModulates{true};
+    bool reportsPtt{false};
     RadioCapabilities capabilities() const override
     {
         RadioCapabilities caps;
         caps.canTransmit = true;
         caps.hostModulates = hostModulates;
+        if (reportsPtt) { caps.radioPttObservation.emplace(); }
         return caps;
     }
     bool isConnected() const override { return connected; }
@@ -196,6 +198,68 @@ int main(int argc, char** argv)
         d.radioPtt = true;
         b.radio.applyBackendTransmitDeltaForTest(d);
         check(on && b.over(), "an HL2's PTT line ends it", b.state());
+    }
+    // Every other way to key goes by whose key it is, before SEND has keyed, too.
+    for (const bool keyedFirst : {true, false}) {
+        const QString when = keyedFirst ? QStringLiteral("on the air") : QStringLiteral("before it keyed");
+        const int keys = keyedFirst ? 1 : 0;
+        const auto begin = [&](Bench& b) {
+            if (keyedFirst) { return b.onAir(); }
+            b.sender->toggle();
+            return b.sender->sending();
+        };
+        const auto quiet = [&](Bench& b) {
+            QTest::qWaitFor([&] { return !b.sender->sending() && !b.keyed(); }, 5000);
+            QTest::qWait(400);
+            return !b.sender->sending() && !b.keyed() && !b.audio.isDaxTxMode()
+                && b.backend->wire.count(QStringLiteral("key")) == keys;
+        };
+        {
+            Bench b;
+            const TxCoordinator::Producer cat = b.radio.registerTxProducer();
+            const TxCoordinator::Request press = cat.request();
+            const bool on = begin(b);
+            const bool keyed = b.radio.setProducerTransmit(press, true, TransmitModel::PttSource::Cat);
+            check(on && !keyed && quiet(b), qPrintable("CAT's PTT unkeys, " + when), b.state());
+            const TxCoordinator::Request next = cat.request();
+            check(b.radio.setProducerTransmit(next, true, TransmitModel::PttSource::Cat) && b.keyed(),
+                  "CAT's next one keys", b.state());
+            (void)b.radio.setProducerTransmit(next, false, TransmitModel::PttSource::Cat);
+        }
+        {
+            Bench b;
+            b.backend->reportsPtt = true;
+            const bool on = begin(b);
+            TransmitDelta d;
+            d.radioPtt = true;
+            b.radio.applyBackendTransmitDeltaForTest(d);
+            check(on && quiet(b), qPrintable("the radio's PTT line unkeys, " + when), b.state());
+        }
+        {
+            Bench b;
+            int resynced = 0;
+            const bool on = begin(b);
+            QObject::connect(&b.radio.transmitModel(), &TransmitModel::moxChanged, &b.radio,
+                             [&](bool mox) { resynced += mox ? 0 : 1; });
+            b.radio.setTransmit(true);
+            check(on && quiet(b) && resynced > 0, qPrintable("a MIDI MOX press unkeys and puts the button back, " + when), b.state());
+        }
+        {
+            Bench b;
+            const bool on = begin(b);
+            b.radio.setTransmit(false);
+            check(on && quiet(b), qPrintable("a MIDI MOX switched off ends it, " + when), b.state());
+        }
+        {   // A program with its own audio: refused, and the recording goes on.
+            Bench b;
+            const TxCoordinator::Producer program = b.radio.registerTxProducer();
+            const bool on = begin(b);
+            const bool keyed = b.radio.setProducerTransmit(program.request(), true, TransmitModel::PttSource::Dax)
+                || b.radio.requestProducerPttOn(program.request(), TransmitModel::PttSource::Dax);
+            const bool still = QTest::qWaitFor([&] { return b.keyed(); }, 5000) && b.sender->sending();
+            b.sender->stop();
+            check(on && !keyed && still && b.over(), qPrintable("a program's audio is not mixed in, " + when), b.state());
+        }
     }
     {
         Bench b;

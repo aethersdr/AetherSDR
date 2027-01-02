@@ -24,6 +24,7 @@
     "noteDaxTxInput",
     "noteTxInputReleased",
     "noteTxKeyDownRefused",
+    "playbackTakesKeyDown",
     "prepareTciDaxTxStream",
     "prepareWsprTransmit",
     "producerCwPaddleHeld",
@@ -117,6 +118,7 @@
       "calls": [
         "abortProducerCwx",
         "noteTxInputReleased",
+        "playbackTakesKeyDown",
         "requestProducerCwx",
         "setProducerTransmit",
         "setVoxEnable"
@@ -186,6 +188,7 @@
         "noteDaxTxInput",
         "noteTxInputReleased",
         "noteTxKeyDownRefused",
+        "playbackTakesKeyDown",
         "prepareTciDaxTxStream",
         "producerRequestHasWork",
         "requestProducerCwx",
@@ -613,6 +616,7 @@
       "calls": [
         "beginLocalTxActivity",
         "captureDaxTxMedia",
+        "playbackTakesKeyDown",
         "releaseWsprTransmit",
         "requestProducerCw",
         "requestTransmitStop",
@@ -674,6 +678,7 @@
         "abortProducerPtt",
         "captureTxMedia",
         "noteTxInputReleased",
+        "playbackTakesKeyDown",
         "producerCwPaddleHeld",
         "producerRequestHasWork",
         "requestProducerAtu",
