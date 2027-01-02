@@ -102,6 +102,7 @@ Some panels now read their colors from a different scope, so colors a custom the
 | Band stack | `panel/bandStack` | `applet/bandStack` |
 | Voice keyer | `panel/dvk` | `applet/dvk` |
 | Station name in the status bar | `statusbar` | `applet/station` |
+| Radios list (the **⋯** button in the title bar), on a theme with glass menus | `titlebar` | `applet/radios` |
 | Buttons on messages over the panadapter | `spectrum` | `applet/message` |
 
 1. Pick your theme from **View → Theme**, then open **View → Theme Editor…**.
