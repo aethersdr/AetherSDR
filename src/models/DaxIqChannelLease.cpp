@@ -16,6 +16,11 @@ DaxIqChannelLease::~DaxIqChannelLease()
     release();
 }
 
+std::shared_ptr<DaxIqChannelLease> DaxIqChannelLease::shared(RadioModel& radio, int channel)
+{
+    return {new DaxIqChannelLease(radio, channel), [](DaxIqChannelLease* lease) { lease->deleteLater(); }};
+}
+
 bool DaxIqChannelLease::acquire(const QString& panId, PanBinder binder)
 {
     release();

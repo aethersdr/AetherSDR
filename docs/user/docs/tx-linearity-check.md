@@ -63,7 +63,7 @@ When you choose another port than your transmit antenna, the radio's full duplex
 
 The switch takes a moment, so the first instant of each transmission is not measured or recorded. The two-tone test switches first and transmits when the port is heard. If nothing arrives within two seconds, it does not transmit.
 
-The check picks a free DAX IQ channel by itself while the window or the applet is visible, and gives it back when both are closed. If the panadapter is still set to a channel but nothing streams from it, for example after an earlier session, the check uses its own channel and puts the setting back afterwards.
+The check picks a free DAX IQ channel by itself while the window or the applet is visible, and gives it back when both are closed. If the panadapter is still set to a channel but nothing streams from it, for example after an earlier session, the check uses its own channel and puts the setting back afterwards. With [Auto ESC](./diversity-and-esc.md#auto-esc) on the same panadapter, both share one channel. If Auto ESC was on first, the check uses its sample rate, usually 48 kHz, so the picture is narrower. For the full width, turn Auto ESC off, open the check, and turn Auto ESC on again.
 
 While feedback is in use, the radio streams that channel at up to 192 kHz whenever a view is open, which is about 12 Mbit/s. On a slow connection to the radio, close the view when you don't need it. The analysis itself runs only while you transmit and takes about 1 % of one processor core.
 

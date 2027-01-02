@@ -39,6 +39,7 @@ constexpr qint64 kPairMs = 500;         // two S-meter readings of one moment, a
 constexpr qint64 kLevelEveryMs = 50;
 constexpr double kSameSpotMhz = 0.01;   // further away it is another station
 constexpr qint64 kMovingMs = 300;       // until both panadapters are where they were sent
+constexpr qint64 kMovingWanMs = 1000;
 constexpr int kLeftoversMs = 4000;      // after connecting, until the radio has restored its panadapters
 const QString kFeature = QStringLiteral("AutoEsc");
 constexpr int kSchema = 1;
@@ -257,6 +258,9 @@ QString DiversityModel::antenna(bool second) const
 {
     const SliceModel* main = slice();
     const SliceModel* heard = main && second ? partner(*main) : main;
+    if (main && !second && m_awayFrom) {
+        if (const auto own = m_awayFrom(main->panId())) { return *own; }
+    }
     return heard ? heard->rxAntenna() : QString();
 }
 
@@ -457,6 +461,10 @@ void DiversityModel::noteLevel(int sliceId, float dbm)
 {
     SliceModel* second = linkedSlice();
     SliceModel* main = second ? slice() : nullptr;
+    if (main && isAway(main->panId())) {  // that isn't its antenna
+        m_firstLevel.reset();
+        return;
+    }
     followPair(main, second);
     // With ESC on the main slice is both antennas, or muted for the other.
     if (!main || m_on || main->escEnabled() || m_radio.isRadioTransmitting()) {
@@ -614,7 +622,50 @@ QString DiversityModel::reasonAgainstPairing() const
 
 bool DiversityModel::isProfileLoading() const
 {
-    return m_held && !m_radio.isRadioTransmitting();
+    return m_held && !m_lent && !m_radio.isRadioTransmitting();
+}
+
+bool DiversityModel::isReceiverLent() const
+{
+    return m_held && m_lent && !m_radio.isRadioTransmitting();
+}
+
+void DiversityModel::setLinearity(LeaseSource lease, std::function<std::optional<QString>(const QString&)> awayFrom)
+{
+    m_otherLease = std::move(lease);
+    m_awayFrom = std::move(awayFrom);
+}
+
+std::shared_ptr<DaxIqChannelLease> DiversityModel::lease(const QString& panId) const
+{
+    return m_on && m_pan && m_pan->panId() == panId && m_leases[0] && m_leases[0]->isHeld() ? m_leases[0] : nullptr;
+}
+
+bool DiversityModel::isAway(const QString& panId)
+{
+    const qint64 now = m_clock.elapsed();
+    if (m_awayFrom && m_awayFrom(panId)) {
+        m_awayPan = panId;
+        // The samples from there are still on their way then.
+        m_awayUntilMs = now + (m_radio.isWan() ? kMovingWanMs : kMovingMs);
+    }
+    return m_awayPan == panId && now < m_awayUntilMs;
+}
+
+bool DiversityModel::away()
+{
+    return m_pan && isAway(m_pan->panId());
+}
+
+void DiversityModel::setRate(int rate)
+{
+    m_rate = rate;
+    DaxIqModel& iq = m_radio.daxIqModel();
+    for (const auto& lease : m_leases) {
+        if (!lease) { continue; }
+        lease->rates.set = rate;
+        if (iq.requestedSampleRate(lease->channel()) != rate) { iq.setSampleRate(lease->channel(), rate); }
+    }
 }
 
 QString DiversityModel::reasonFor(const SliceModel* slice) const
@@ -632,14 +683,18 @@ QString DiversityModel::reasonFor(const SliceModel* slice) const
     const PanadapterModel* pan = m_radio.panadapter(slice->panId());
     if (!pan) { return tr("The slice has no panadapter."); }
     if (externalReceiverOn(slice->panId())) { return tr("A KiwiSDR plays on this panadapter."); }
-    if (pan->rxAntenna() == second->rxAntenna()) { return tr("Both receivers are on %1.").arg(pan->rxAntenna()); }
+    const QString own = (m_awayFrom ? m_awayFrom(pan->panId()) : std::nullopt).value_or(pan->rxAntenna());
+    if (own == second->rxAntenna()) { return tr("Both receivers are on %1.").arg(own); }
+    const bool shared = m_otherLease && m_otherLease(pan->panId());
     // The radio sends a panadapter's IQ on one channel only. One that is set but
     // that nobody receives is free.
-    if (const int channel = pan->daxiqChannel(); channel != 0
+    if (const int channel = pan->daxiqChannel(); channel != 0 && !shared
         && (!freeChannels().contains(channel) || m_radio.panHasIqStream(pan->panId(), channel))) {
         return tr("This panadapter's IQ is already received on DAX IQ %1.").arg(channel);
     }
-    if (freeChannels().size() < 2) { return tr("Two free DAX IQ channels are needed."); }
+    if (freeChannels().size() < (shared ? 1 : 2)) {
+        return shared ? tr("A free DAX IQ channel is needed.") : tr("Two free DAX IQ channels are needed.");
+    }
     if (m_radio.panadapters().size() >= m_radio.maxPanadapters()
         || m_radio.slices().size() >= m_radio.maxSlices()) {
         return tr("Close a panadapter or slice: the radio needs one free.");
@@ -689,8 +744,11 @@ void DiversityModel::start(SliceModel* slice)
     m_second = partner(*slice);
     m_pan = m_radio.panadapter(slice->panId());
     m_centerMhz = m_pan->centerMhz();
-    m_panChannel = m_pan->daxiqChannel();
-    m_mainAntenna = slice->rxAntenna();
+    const std::optional<QString> own = m_awayFrom ? m_awayFrom(m_pan->panId()) : std::nullopt;
+    m_mainAntenna = own.value_or(slice->rxAntenna());
+    m_panAntenna = own.value_or(m_pan->rxAntenna());
+    m_panGain = m_pan->rfGain();
+    m_stayedAway = own.has_value();
     m_secondAntenna = m_second->rxAntenna();
     m_tooFar = false;
     m_testing = false;
@@ -709,19 +767,29 @@ void DiversityModel::start(SliceModel* slice)
         m_tooFar = true;
         m_rate = 48000;
     }
+    DaxIqModel& iq = m_radio.daxIqModel();
+    m_leases[0] = m_otherLease ? m_otherLease(m_pan->panId()) : nullptr;
+    if (m_leases[0]) {
+        m_rate = std::max(m_rate, iq.requestedSampleRate(m_leases[0]->channel()));
+    }
     const int run = m_run;
     QMetaObject::invokeMethod(m_worker, [worker = m_worker, run] { worker->start(run); });
 
+    const bool joined = m_leases[0] != nullptr;
     QList<int> free = freeChannels();
     // The one set already, or the second antenna's could get the same.
     if (const auto set = free.indexOf(m_pan->daxiqChannel()); set > 0) { free.move(set, 0); }
-    DaxIqModel& iq = m_radio.daxIqModel();
+    const int panChannel = m_pan->daxiqChannel();
     for (int i = 0; i < 2; ++i) {
-        m_channels[i] = free[i];
-        m_previousRates[i] = iq.requestedSampleRate(free[i]);
-        iq.setSampleRate(free[i], m_rate);
+        m_channels[i] = m_leases[i] ? m_leases[i]->channel() : free.takeFirst();
+        if (!m_leases[i]) {
+            m_leases[i] = DaxIqChannelLease::shared(m_radio, m_channels[i]);
+            m_leases[i]->rates.before = iq.requestedSampleRate(m_channels[i]);
+        }
         m_heardMs[i] = m_clock.elapsed();
     }
+    if (!joined) { m_leases[0]->panChannel = panChannel; }
+    setRate(m_rate);
 
     m_wasShown = false;
     m_scope = m_radio.settingsScope();
@@ -757,17 +825,23 @@ void DiversityModel::start(SliceModel* slice)
         if (m_pan && m_pan->centerMhz() != m_centerMhz) { spotChanged(); }
     });
     // An antenna or its gain changes the phase between the two.
-    connect(m_pan, &PanadapterModel::rxAntennaChanged, m_links, [this] {
+    connect(m_pan, &PanadapterModel::rxAntennaChanged, m_links, [this](const QString& antenna) {
+        // TX Linearity borrows the receiver, and brings it back as it was.
+        if (away() || std::exchange(m_panAntenna, antenna) == antenna) { return; }
         if (m_pan && m_second && m_pan->rxAntenna() == m_second->rxAntenna()) {
             letGo(tr("Both receivers are on %1.").arg(m_pan->rxAntenna()));
         } else {
             beginSpot();
         }
     });
-    connect(m_pan, &PanadapterModel::rfGainChanged, m_links, [this] { beginSpot(); });
+    connect(m_pan, &PanadapterModel::rfGainChanged, m_links, [this] {
+        if (away()) { return; }  // the radio keeps one per antenna; tick() looks afterwards
+        m_panGain = m_pan->rfGain();
+        beginSpot();
+    });
     // It may follow its panadapter's later, and what was learned goes by it.
     connect(slice, &SliceModel::rxAntennaChanged, m_links, [this](const QString& antenna) {
-        if (std::exchange(m_mainAntenna, antenna) != antenna) { beginSpot(); }
+        if (!away() && std::exchange(m_mainAntenna, antenna) != antenna) { beginSpot(); }
     });
     const auto again = [this] {
         // Its IQ would still come from the old one, or with the old gain.
@@ -796,7 +870,7 @@ void DiversityModel::start(SliceModel* slice)
         if (m_second) { m_second->setAudioPan(pan); }
     });
     connect(&m_radio.meterModel(), &MeterModel::escLevelChanged, m_links, [this](int index, float dbm) {
-        if (m_slice && index == m_slice->sliceId() && !m_held && !m_secondAlone) {
+        if (m_slice && index == m_slice->sliceId() && !m_held && !m_secondAlone && !away()) {
             QMetaObject::invokeMethod(m_worker, [worker = m_worker, run = m_run, dbm] { worker->level(run, dbm); });
         }
     });
@@ -807,13 +881,12 @@ void DiversityModel::start(SliceModel* slice)
 
     const RadioControlSession session = m_radio.controlSession();
     const QPointer<PanadapterModel> pan = m_pan;
-    const auto bind = [this, session, pan](const QString& id, int channel) {
-        return pan && pan->panId() == id && m_radio.controlSessionCurrent(session)
-            && m_radio.requestPanIqBinding(pan, channel) != ReceiveDispatch::Unsupported;
+    const auto bind = [&radio = m_radio, session, pan](const QString& id, int channel) {
+        return pan && pan->panId() == id && radio.controlSessionCurrent(session)
+            && radio.requestPanIqBinding(pan, channel) != ReceiveDispatch::Unsupported;
     };
     // The second one's panadapter was bound when it was made.
     for (int i = 0; i < 2; ++i) {
-        m_leases[i] = std::make_unique<DaxIqChannelLease>(m_radio, m_channels[i]);
         connect(m_leases[i].get(), &DaxIqChannelLease::iqSamples, m_links,
                 [this, i](const QVector<float>& iq, int rate, qint64 timeNs) {
             if (timeNs <= 0 || rate != m_rate) {  // tick() lets go if it stays so
@@ -822,7 +895,7 @@ void DiversityModel::start(SliceModel* slice)
                 return;
             }
             m_heardMs[i] = m_clock.elapsed();
-            if (m_held || m_heardMs[i] < m_feedFromMs) { return; }
+            if (m_held || m_heardMs[i] < m_feedFromMs || away()) { return; }
             QMetaObject::invokeMethod(m_worker, [worker = m_worker, run = m_run, sentMs = steadyMs(), i, timeNs, rate, iq] {
                 worker->feed(run, sentMs, i, timeNs, rate, iq);
             });
@@ -831,7 +904,7 @@ void DiversityModel::start(SliceModel* slice)
                 [this] { letGo(tr("The radio ended a DAX IQ stream.")); }, Qt::QueuedConnection);
     }
     m_tick.start();
-    if (!m_leases[0]->acquire(m_pan->panId(), bind)) {
+    if (!joined && !m_leases[0]->acquire(m_pan->panId(), bind)) {
         letGo(tr("DAX IQ %1 could not be started.").arg(m_channels[0]));
         return;
     }
@@ -902,7 +975,8 @@ void DiversityModel::spotChanged()
         return;
     }
     if (!followCenter(m_pan->centerMhz())) { return; }
-    const int rate = rateFor(widestHz());
+    int rate = rateFor(widestHz());
+    if (rate != 0 && m_leases[0].use_count() > 1) { rate = std::max(rate, m_rate); }  // TX Linearity is on it
     if ((rate == 0) != m_tooFar) {
         m_tooFar = rate == 0;
         emit changed();
@@ -910,7 +984,7 @@ void DiversityModel::spotChanged()
     if (rate != 0 && rate != m_rate) {
         m_rate = rate;
         m_heardMs[0] = m_heardMs[1] = m_clock.elapsed();
-        for (const int channel : m_channels) { m_radio.daxIqModel().setSampleRate(channel, rate); }
+        setRate(rate);
     }
     beginSpot();
 }
@@ -920,7 +994,7 @@ void DiversityModel::beginSpot(std::optional<EscAutopilot::Setting> start)
     // Without the linked slice the next tick lets go.
     if (!m_on || !m_secondHeld || !m_slice || !m_second) { return; }
     // Then nothing is set or recalled yet, and it begins again afterwards.
-    m_stale = m_held || m_radio.profileLoadRadioStateWritesHeld() || m_radio.isRadioTransmitting();
+    m_stale = m_held || away() || m_radio.profileLoadRadioStateWritesHeld() || m_radio.isRadioTransmitting();
     m_feedFromMs = m_clock.elapsed() + kMovingMs;
     // After a test setting the worker still knows what to go back to.
     EscAutopilot::Setting current = m_testing
@@ -964,8 +1038,23 @@ void DiversityModel::tick()
         return;
     }
     const bool writesHeld = m_radio.profileLoadRadioStateWritesHeld();
-    const bool hold = writesHeld || m_radio.isRadioTransmitting();
+    m_lent = away();
+    const bool hold = writesHeld || m_lent || m_radio.isRadioTransmitting();
     m_stale = m_stale || writesHeld;
+    m_stayedAway = m_stayedAway || m_lent;
+    if (!hold && std::exchange(m_stayedAway, false)
+        && (m_panGain != m_pan->rfGain() || m_mainAntenna != m_slice->rxAntenna()
+            || m_panAntenna != m_pan->rxAntenna())) {
+        // It came back otherwise than it was.
+        m_panGain = m_pan->rfGain();
+        m_mainAntenna = m_slice->rxAntenna();
+        m_panAntenna = m_pan->rxAntenna();
+        if (m_panAntenna == m_second->rxAntenna()) {
+            letGo(tr("Both receivers are on %1.").arg(m_panAntenna));
+            return;
+        }
+        m_stale = true;
+    }
     if (hold != m_held || (!hold && m_stale && m_secondHeld)) {  // or held only between two ticks
         m_held = hold;
         if (!hold && m_stale) {
@@ -1151,7 +1240,7 @@ void DiversityModel::keepSound()
 {
     // Turning ESC off, the radio sets mute, level and pan of both. Once that
     // has settled, a change is the operator's.
-    if (m_writing || !m_on || !m_secondAlone || !m_slice || !m_second) { return; }
+    if (m_writing || !m_on || !m_secondAlone || !m_slice || !m_second || away()) { return; }
     const QPointer<SliceModel> main = m_slice;
     const QPointer<SliceModel> second = m_second;
     if (externalReceiverOn(main->panId())) { return; }  // the next tick lets go
@@ -1225,10 +1314,11 @@ void DiversityModel::escChangedByHand()
 void DiversityModel::stop(bool escStaysOff)
 {
     if (!m_on) { return; }
+    const int panChannel = m_leases[0] ? m_leases[0]->panChannel : 0;
     // While a profile loads the radio would be told nothing.
     const bool later = m_radio.isConnected() && m_radio.profileLoadRadioStateWritesHeld();
     if (later) {
-        m_owed = Owed{m_slice, m_second, nullptr, m_channels[0], m_panChannel, m_secondAlone, escStaysOff, m_testing && m_slice,
+        m_owed = Owed{m_slice, m_second, nullptr, m_channels[0], panChannel, m_secondAlone, escStaysOff, m_testing && m_slice,
                       static_cast<float>(m_phase.wanted()), static_cast<float>(m_gain.wanted()), m_kept};
         m_secondAlone = false;
         m_payBack.start();
@@ -1250,20 +1340,22 @@ void DiversityModel::stop(bool escStaysOff)
     m_tick.stop();
     delete std::exchange(m_links, nullptr);
     // Unless the operator has put it on another channel meanwhile.
-    const bool oursOnPan = m_pan && (m_pan->daxiqChannel() == 0 || m_pan->daxiqChannel() == m_channels[0]);
+    // TX Linearity goes on with it, unless the radio has ended it.
+    const bool shared = m_leases[0].use_count() > 1 && m_leases[0]->isHeld();
+    const bool oursOnPan = !shared && m_pan && (m_pan->daxiqChannel() == 0 || m_pan->daxiqChannel() == m_channels[0]);
     for (int i = 0; i < 2; ++i) {
-        if (m_leases[i]) {
+        if (m_leases[i].use_count() == 1) {
             m_leases[i]->release();
-            m_leases[i].release()->deleteLater();  // it may be the one calling
+            m_radio.daxIqModel().setSampleRate(m_channels[i], m_leases[i]->rates.before);
         }
-        if (m_channels[i] != 0) { m_radio.daxIqModel().setSampleRate(m_channels[i], m_previousRates[i]); }
+        m_leases[i].reset();
         m_channels[i] = 0;
     }
     if (m_radio.backend()) { m_radio.backend()->releaseAntennaIq(); }
     if (later) {
         if (oursOnPan) { m_owed->pan = m_pan; }
     } else if (oursOnPan && m_radio.isConnected()) {
-        m_radio.requestPanIqBinding(m_pan, m_panChannel);
+        m_radio.requestPanIqBinding(m_pan, panChannel);
     }
     // Cut off, nothing went back: the note stays for the next connection.
     if (m_radio.isConnected() && !later) { forgetBorrowed(); }
@@ -1294,9 +1386,11 @@ std::optional<double> DiversityModel::heading() const
 std::optional<EscAutopilot::Setting> DiversityModel::recall()
 {
     // Only on coming to another band: within one, what is set now is newer.
-    const QString place = EscMemory::place(m_slice->frequency(), m_slice->rxAntenna(), m_second->rxAntenna());
+    const QString place = EscMemory::place(m_slice->frequency(), m_mainAntenna, m_second->rxAntenna());
     if (place == m_place) { return std::nullopt; }
-    if (m_held || m_radio.profileLoadRadioStateWritesHeld() || m_radio.isRadioTransmitting()) { return std::nullopt; }
+    if (m_held || away() || m_radio.profileLoadRadioStateWritesHeld() || m_radio.isRadioTransmitting()) {
+        return std::nullopt;
+    }
     storeLearned();
     m_place = place;
     m_beam = heading();
@@ -1378,8 +1472,8 @@ QJsonObject DiversityModel::borrowed() const
 {
     return {{QStringLiteral("antenna"), m_second->rxAntenna()}, {QStringLiteral("centerMhz"), m_centerMhz},
             {QStringLiteral("iqChannel"), m_channels[1]}, {QStringLiteral("mainIqChannel"), m_channels[0]},
-            {QStringLiteral("mainPanAntenna"), m_pan->rxAntenna()},
-            {QStringLiteral("mainAntenna"), m_slice->rxAntenna()},
+            {QStringLiteral("mainPanAntenna"), m_panAntenna},
+            {QStringLiteral("mainAntenna"), m_mainAntenna},
             {QStringLiteral("mainMhz"), m_slice->frequency()},
             {QStringLiteral("mainMuted"), m_secondAlone && !m_soundMuted},
             {QStringLiteral("anyWidth"), m_wasShown}};

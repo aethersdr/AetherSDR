@@ -218,6 +218,7 @@ class UpdatesWindow;
 class TxBandDialog;
 class BandscopeDialog;
 class AetherAgcController;
+class DaxIqChannelLease;
 class DiversityModel;
 class MqttRotorHeading;
 class AetherRxDialog;
@@ -2741,6 +2742,7 @@ private:
     void refreshMonitorButtons();
     QString m_onAirNotice;
     void wireTxLinearity();
+    std::shared_ptr<DaxIqChannelLease> autoEscLease(const QString& panId) const;
     void showTxLinearityWindow();   // Tools menu, and the LIN applet's gear
     void wireTxLinearityPower();
     std::unique_ptr<CquamModel> m_cquam;   // C-QUAM AM stereo (#176)
