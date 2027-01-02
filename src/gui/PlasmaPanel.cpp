@@ -1,5 +1,6 @@
 #include "PlasmaPanel.h"
 
+#include "GroundContrast.h"
 #include "PlasmaArtwork.h"
 #include "PlasmaControls.h"
 #include "core/AppSettings.h"
@@ -16,6 +17,7 @@
 #include <QRadialGradient>
 
 #include <algorithm>
+#include <optional>
 
 namespace AetherSDR {
 namespace {
@@ -24,10 +26,13 @@ const QString kSettingsKey = QStringLiteral("PlasmaPanels");
 const QString kTransparency = QStringLiteral("transparency");
 constexpr double kTextContrast = 4.55;   // 4.5 in docs/a11y.md, and rounding
 
+constexpr QMargins kNoText(6, 6, 6, 6);   // a panel's border
+
 struct State {
     QList<QPointer<PlasmaPanel>> panels;
     QString theme;        // what `percent` belongs to
     int percent{-1};
+    bool unsaved{false};
 };
 
 State& state()
@@ -40,6 +45,22 @@ QJsonObject settings()
 {
     return QJsonDocument::fromJson(
                AppSettings::instance().value(kSettingsKey).toString().toUtf8()).object();
+}
+
+// No value goes back to the style's own.
+void storeTransparency(const QString& theme, std::optional<int> percent)
+{
+    QJsonObject all = settings();
+    QJsonObject each = all.value(kTransparency).toObject();
+    if (percent) {
+        each.insert(theme, *percent);
+    } else {
+        each.remove(theme);
+    }
+    all.insert(kTransparency, each);
+    AppSettings::instance().setValue(
+        kSettingsKey, QString::fromUtf8(QJsonDocument(all).toJson(QJsonDocument::Compact)));
+    AppSettings::instance().save();
 }
 
 struct Backdrop {
@@ -102,6 +123,7 @@ int PlasmaPanel::transparency()
     State& s = state();
     const QString theme = ThemeManager::instance().activeTheme();
     if (s.percent < 0 || s.theme != theme) {
+        savePendingTransparency();   // the last style's
         s.theme = theme;
         s.percent = qBound(0, settings().value(kTransparency).toObject()
                                   .value(theme).toInt(defaultTransparency()), 100);
@@ -111,8 +133,14 @@ int PlasmaPanel::transparency()
 
 void PlasmaPanel::previewTransparency(int percent)
 {
+    (void)transparency();   // settles which style this is for
+    state().unsaved = true;
+    showTransparency(percent);
+}
+
+void PlasmaPanel::showTransparency(int percent)
+{
     State& s = state();
-    s.theme = ThemeManager::instance().activeTheme();
     s.percent = qBound(0, percent, 100);
     s.panels.removeAll(nullptr);
     for (const QPointer<PlasmaPanel>& panel : std::as_const(s.panels)) {
@@ -121,21 +149,21 @@ void PlasmaPanel::previewTransparency(int percent)
     }
 }
 
-void PlasmaPanel::saveTransparency(std::optional<int> percent)
+void PlasmaPanel::savePendingTransparency()
 {
-    const QString theme = ThemeManager::instance().activeTheme();
-    QJsonObject all = settings();
-    QJsonObject each = all.value(kTransparency).toObject();
-    if (percent) {
-        each.insert(theme, qBound(0, *percent, 100));
-    } else {
-        each.remove(theme);
+    State& s = state();
+    if (s.unsaved) {
+        s.unsaved = false;
+        storeTransparency(s.theme, s.percent);
     }
-    all.insert(kTransparency, each);
-    AppSettings::instance().setValue(
-        kSettingsKey, QString::fromUtf8(QJsonDocument(all).toJson(QJsonDocument::Compact)));
-    AppSettings::instance().save();
-    previewTransparency(percent.value_or(defaultTransparency()));
+}
+
+void PlasmaPanel::resetTransparency()
+{
+    (void)transparency();   // settles which style this is for
+    state().unsaved = false;
+    storeTransparency(state().theme, std::nullopt);
+    showTransparency(defaultTransparency());
 }
 
 void PlasmaPanel::refresh()
@@ -247,9 +275,12 @@ void PlasmaPanel::paintArtwork()
                 over.setCompositionMode(QPainter::CompositionMode_SourceOver);
                 over.fillRect(rect().adjusted(1, 1, -1, -1), window);
             }
-            return;
+            break;
         }
     }
+    // The samples above are for the panel as a whole. A thin line can lie between them.
+    keepReadable(&m_ground, kNoText, {behind.top, behind.bottom, behind.light}, window, inks,
+                 kTextContrast);
 }
 
 void PlasmaPanel::paintEvent(QPaintEvent*)

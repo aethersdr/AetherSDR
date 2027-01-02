@@ -5,8 +5,6 @@
 #include <QPixmap>
 #include <QWidget>
 
-#include <optional>
-
 namespace AetherSDR {
 
 // The ground of an applet, or of the rail the applets sit in, in a Plasma Style
@@ -33,16 +31,19 @@ public:
     // style; the style's own value until the operator picks one.
     static int transparency();
     static int defaultTransparency();
-    // Shows at once. Nothing is saved until saveTransparency().
+    // Shows at once. It is saved for the style it was picked in by the next
+    // savePendingTransparency(), or when the theme changes.
     static void previewTransparency(int percent);
-    // No value goes back to the style's own.
-    static void saveTransparency(std::optional<int> percent);
+    static void savePendingTransparency();
+    // Back to the style's own.
+    static void resetTransparency();
 
 protected:
     void paintEvent(QPaintEvent* event) override;
     bool eventFilter(QObject* watched, QEvent* event) override;
 
 private:
+    static void showTransparency(int percent);
     void refresh();
     bool isInsideApplet() const;
     bool isInRail() const;

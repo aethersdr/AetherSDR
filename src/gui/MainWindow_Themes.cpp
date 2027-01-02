@@ -176,17 +176,16 @@ void MainWindow::showPanelTransparency()
         connectSliderSetting(slider, [value](int percent) {
             value->setText(tr("%1%").arg(percent));
             PlasmaPanel::previewTransparency(percent);
-        }, [](int percent) {
-            // Saving can come late, after a reset or a change of theme.
-            if (PlasmaPanel::active() && PlasmaPanel::transparency() == percent) {
-                PlasmaPanel::saveTransparency(percent);
-            }
+        }, [](int) {
+            PlasmaPanel::savePendingTransparency();   // nothing is pending after a reset
         });
         connect(reset, &QPushButton::clicked, window, [show] {
-            PlasmaPanel::saveTransparency(std::nullopt);
+            PlasmaPanel::resetTransparency();
             show();
         });
         connect(&ThemeManager::instance(), &ThemeManager::themeChanged, window, show);
+        // Closed before the slider's delayed save, which goes with it.
+        connect(window, &QObject::destroyed, [] { PlasmaPanel::savePendingTransparency(); });
     }
     window->showAndActivate();
 }
