@@ -118,7 +118,8 @@ sometimes better.
 | Check | Result |
 |---|---|
 | `FullWave` against LU5DX's JavaScript: 16 cases | Equal to 8 digits |
-| The same, vertical polarization: 22 cases | Equal to 8 digits |
+| The same, vertical polarization over average soil: 22 cases | Equal to 8 digits |
+| Verticals over level ground from 0 to 5 S/m, dielectric 2 to 81, 1.8 to 50.1 MHz, against the sources and their Fresnel reflection, 1 to 35 degrees | Within 0.5 dB within 12 dB of the peak; within 0.35 dB from a dielectric of 3 |
 | `FullWave`, vertical polarization, over five terrains with average soil, against LU5DX's boundary-integral solver, 5 to 35 degrees | 0.04 to 0.36 dB rms, worst 0.8 dB |
 | `FullWave`, level ground, against the sources and their Fresnel reflection, both polarizations, 4 to 35 degrees | Within 0.1 dB near the peak |
 | `FullWave`, level ground, against NEC-2 (Sommerfeld ground), dipole at 35 to 100 ft | Within 0.7 dB near the peak |
@@ -128,6 +129,11 @@ sometimes better.
 | `LossyGround`, level ground, against the exact image solution | Within 0.002 dB |
 | `FullWave`, rolling ground with five bends, against the method of moments, 3 to 33 degrees | Within 0.9 dB; `LossyGround` misses by up to 5.1 dB |
 | `Reference` against OpenHFTA built in double precision: 720 cases, 99,360 angles | 99.9% within 0.21 dB |
+
+For verticals over poor conductors, including fresh water, `FullWave` departs
+from LU5DX's engine: the wave along the ground is given a least fade with height.
+Without it, 0 S/m gave meaningless gains and less than about 0.0003 S/m was up to
+4 dB off.
 
 The full wave's worst wedge falls 8.5 degrees beyond its edge, and the miss is at
 2.25 degrees.

@@ -252,6 +252,14 @@ private:
             alpha /= soil;
         }
         m_a = alpha * m_dz;
+        // Over ground with almost no conductivity the wave along the ground of a
+        // vertical hardly fades with height, and the window cannot hold it. This
+        // is the least fade, e^-5 over the window. The second limit leaves good
+        // conductors alone: over the sea the boundary itself is that small.
+        const double least = std::min(5.0 / static_cast<double>(m_cells), 0.25 * std::abs(m_a));
+        if (m_request.verticalPolarization && std::abs(m_a.real()) < least) {
+            m_a.real(least);
+        }
         const Complex square = std::sqrt(1.0 + m_a * m_a);
         m_root = std::abs(square - m_a) < 1.0 ? square - m_a : -square - m_a;
         m_powers.resize(m_cells + 1);
