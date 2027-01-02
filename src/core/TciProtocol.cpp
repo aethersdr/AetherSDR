@@ -862,23 +862,12 @@ QString TciProtocol::cmdModulation(const QStringList& args, bool isSet)
         // already takes for unrecognised commands.
         return {};
     }
-    // An engine-owned receiver drops a mode it does not list and reports
-    // nothing back, so clients are told the mode the slice stays in.
-    QString announced = args[1].toLower();
-    if (m_model) {
-        const auto modes = m_model->backendCapabilities().receiveModeControl;
-        if (modes && modes->authority == SliceFrequencyControl::Authority::Engine
-            && !s->modeList().isEmpty()
-            && !s->modeList().contains(sdrMode, Qt::CaseInsensitive)) {
-            announced = smartsdrToTci(s->mode());
-        }
-    }
     QMetaObject::invokeMethod(s, [s, sdrMode]() {
         s->setMode(sdrMode);
     }, Qt::QueuedConnection);
 
     m_pendingNotification = QStringLiteral("modulation:%1,%2;")
-                                .arg(trx).arg(announced);
+                                .arg(trx).arg(args[1].toLower());
     return {};
 }
 

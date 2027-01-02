@@ -4225,7 +4225,12 @@ bool TciServer::noteRecordPlayAnnounced(const QString& line)
     if (last != m_announcedRecordPlay.constEnd() && *last == on) {
         return false;
     }
-    m_announcedRecordPlay.insert(key, on);
+    // A SET is echoed under whatever TRX number the client sent. The relay only
+    // uses numbers that have a slice, so keep no entry for any other.
+    const int trx = key.section(QLatin1Char(':'), 1).toInt();
+    if (m_trxMap.trxHasLiveSlice(m_model, trx)) {
+        m_announcedRecordPlay.insert(key, on);
+    }
     return true;
 }
 
@@ -4233,6 +4238,8 @@ void TciServer::wireSlice(int trx, SliceModel* slice)
 {
     if (!slice) return;
 
+    // The argument is the slice's list position. Everything sent to clients
+    // uses the m_trxMap number, which differs once an earlier slice is closed.
     Q_UNUSED(trx);
 
     wireSliceAntennas(slice);
@@ -4455,8 +4462,9 @@ void TciServer::wireSlice(int trx, SliceModel* slice)
     // Quick record/playback: relayed on change only, with no settled seed, so
     // a new slice adds no lines. Playback also ends on its own. A change that
     // only confirms what a SET's echo already announced is not sent again.
-    m_announcedRecordPlay.remove(QStringLiteral("rx_record:%1").arg(trx));
-    m_announcedRecordPlay.remove(QStringLiteral("rx_play:%1").arg(trx));
+    const int announcedTrx = m_trxMap.trxForSlice(m_model, slice);
+    m_announcedRecordPlay.remove(QStringLiteral("rx_record:%1").arg(announcedTrx));
+    m_announcedRecordPlay.remove(QStringLiteral("rx_play:%1").arg(announcedTrx));
     auto relayRecordPlay = [this, emitFlag](SliceModel* s, const char* cmd, bool on) {
         const QString line = QStringLiteral("%1:%2,%3;")
                                  .arg(QLatin1String(cmd))

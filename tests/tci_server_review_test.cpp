@@ -1293,8 +1293,24 @@ public:
         SliceDelta off;
         off.recordOn = false;
         s0->applyChanges(off);                   // the radio's own change
-        return confirmSilent
-            && lines == QStringList{QStringLiteral("rx_record:0,false;")};
+        const bool ownChangeSent =
+            lines == QStringList{QStringLiteral("rx_record:0,false;")};
+
+        // A re-wire forgets the slice's own TRX, not the list position that
+        // wireSlice() is handed.
+        server.noteRecordPlayAnnounced(QStringLiteral("rx_record:0,true;"));
+        server.wireSlice(2, s0);
+        lines.clear();
+        s0->applyChanges(on);
+        const bool forgotten =
+            lines == QStringList{QStringLiteral("rx_record:0,true;")};
+
+        // A TRX number with no slice is never remembered.
+        const QString unknown = QStringLiteral("rx_record:99,true;");
+        const bool notKept = server.noteRecordPlayAnnounced(unknown)
+            && server.noteRecordPlayAnnounced(unknown);
+
+        return confirmSilent && ownChangeSent && forgotten && notKept;
     }
 
     // The #4161 transient fix: on a band-change re-wire the seed reads the
