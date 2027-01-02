@@ -158,6 +158,9 @@ Local changes:
   stopped parsing short/partial ThumbDV serial reads.
 - Require a matching, well-formed response to each ThumbDV initialization
   command before publishing the serial device as connected.
+- Treat a DV3000 READY packet received during operation as a device reset, and
+  reconnect to repeat the D-STAR setup. Reader messages restore the terminal
+  color before the newline so the following device status starts its own line.
 - Changed waveform output from a zero-valued sample-count timestamp to current
   UTC plus real-time fractional picoseconds, matching current Flex waveform
   clients and the radio's waveform input timestamp mode.

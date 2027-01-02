@@ -72,6 +72,8 @@
 #define AMBE3000_SPEECH_PKT_TYPE    0x02
 #define AMBE3000_CHAN_PKT_TYPE      0x01
 
+#define AMBE3000_READY_FIELD        0x39U
+
 #define BUFFER_LENGTH           400U
 #define THUMBDV_MAX_PACKET_LEN  2048U
 #define THUMBDV_DSTAR_PCM_SAMPLES 160U
@@ -550,7 +552,7 @@ static int _check_serial( FT_HANDLE handle )
     }
     ret = thumbDV_processSerial(handle);
 
-    if ( ret != 0 || _last_control_field != 0x39U )
+    if ( ret != 0 || _last_control_field != AMBE3000_READY_FIELD )
     {
         output( "Could not reset serial port FD = %p \n", (void*)handle );
         _thumbDVSetLastError( "No valid DV3000 reset response was received" );
@@ -1393,18 +1395,26 @@ static void * _thumbDV_readThread( void * param )
         }
         else
         {
-            const int result = thumbDV_processSerial(handle);
+            int result = thumbDV_processSerial(handle);
+            // Only setup sends a reset. READY here means the device restarted
+            // by itself, so its D-STAR rate and packet setup cannot be trusted.
+            if ( result == FT_OK && _last_control_field == AMBE3000_READY_FIELD ) {
+                _thumbDVSetLastError( "ThumbDV reset during operation; setting it up again" );
+                result = FT_OTHER_ERROR;
+            }
             if ( result != FT_OK ) {
                 _thumbDVReportSerialFault( thumbDV_lastError() );
                 output( ANSI_RED
-                        "ThumbDV read parser failed; scheduling reconnect: %s\n"
-                        ANSI_WHITE,
+                        "ThumbDV read parser failed; scheduling reconnect: %s"
+                        ANSI_WHITE "\n",
                         thumbDV_lastError() );
                 break;
             }
         }
     }
-    output( ANSI_YELLOW "thumbDV_readThread has exited\n" ANSI_WHITE );
+    // Restore the color before the newline: AetherSDR matches the next
+    // AETHER_DV_DEVICE status at the start of its line.
+    output( ANSI_YELLOW "thumbDV_readThread has exited" ANSI_WHITE "\n" );
     return 0;
 }
 
