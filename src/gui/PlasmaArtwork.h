@@ -41,6 +41,12 @@ public:
     bool drawElement(QPainter* painter, const QString& image, const QString& element,
                      const QRect& rect);
 
+    // The outline of a frame, or of a single element, filled with `fill` and edged
+    // with `edge`. Either may be an invalid color, for none. For a state that the
+    // theme's own artwork can't show, such as transmit.
+    void drawShape(QPainter* painter, const QString& image, const QString& name, bool isFrame,
+                   const QRect& rect, const QColor& fill, const QColor& edge);
+
     // The theme's window panel with its shadow. `behind` covers the painter's
     // whole area; the panel shows it blurred, the way Plasma's blur effect does.
     // `transparency` runs from 0, solid, to 1, clear. At panelTransparency() the

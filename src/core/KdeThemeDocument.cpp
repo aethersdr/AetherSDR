@@ -29,51 +29,6 @@ double lightness(const QColor& c)   // CIE L*, 0 to 1
     return y <= 0.008856 ? y * 9.033 : 1.16 * std::cbrt(y) - 0.16;
 }
 
-QColor mix(const QColor& from, const QColor& to, double amount)
-{
-    const auto channel = [amount](float a, float b) {
-        return static_cast<float>(std::clamp(a + (b - a) * amount, 0.0, 1.0));
-    };
-    return QColor::fromRgbF(channel(from.redF(), to.redF()),
-                            channel(from.greenF(), to.greenF()),
-                            channel(from.blueF(), to.blueF()));
-}
-
-double worstContrast(const QColor& ink, const QList<QColor>& surfaces)
-{
-    double worst = 21.0;
-    for (const QColor& surface : surfaces) {
-        worst = std::min(worst, contrastRatio(ink, surface));
-    }
-    return worst;
-}
-
-// Moves `color` toward `goal` in small steps until `done` accepts it.
-QColor moveUntil(const QColor& color, const QColor& goal,
-                 const std::function<bool(const QColor&)>& done)
-{
-    constexpr int kSteps = 50;
-    for (int i = 0; i <= kSteps; ++i) {
-        const QColor tried = mix(color, goal, static_cast<double>(i) / kSteps);
-        if (done(tried)) {
-            return tried;
-        }
-    }
-    return goal;
-}
-
-// The guard for anything drawn on `surfaces`.
-QColor readable(const QColor& ink, const QList<QColor>& surfaces, double floor)
-{
-    const QColor white(Qt::white);
-    const QColor black(Qt::black);
-    const QColor goal =
-        worstContrast(white, surfaces) >= worstContrast(black, surfaces) ? white : black;
-    return moveUntil(ink, goal, [&](const QColor& tried) {
-        return worstContrast(tried, surfaces) >= floor;
-    });
-}
-
 // Colors whose meaning is ours. A download never supplies them.
 bool isProtected(const QString& token)
 {
@@ -201,11 +156,7 @@ private:
                 return contrastRatio(m_text, tried) >= kText;
             });
         };
-        QColor button = from("Button", "BackgroundNormal");
-        if (contrastRatio(button, m_window) < 1.1) {
-            button = mix(m_window, m_text, 0.08);   // flat themes give both one color
-        }
-        m_key = surface(button);
+        m_key = kdePanelColor(scheme);
         m_raised = surface(mix(m_key, m_text, 0.10));
         m_well = surface(from("View", "BackgroundNormal"));
         m_header = surface(from("Header", "BackgroundNormal"));
@@ -481,6 +432,34 @@ QJsonObject kdeThemeDocument(const PlasmaColorScheme& scheme, const QJsonObject&
     document.insert(QLatin1String("scopes"),
                     QJsonObject{{QStringLiteral("root"), root}});
     return document;
+}
+
+PlasmaColorScheme kdeThemeColors(const QJsonObject& theme)
+{
+    const QJsonObject primitives = theme.value(QLatin1String("primitives")).toObject();
+    Tokens tokens;
+    flatten(theme.value(QLatin1String("scopes")).toObject()
+                .value(QLatin1String("root")).toObject()
+                .value(QLatin1String("tokens")).toObject(), QString(), &tokens);
+    return PlasmaColorScheme::fromTokens([&](const QString& token) {
+        const QString text = tokens.value(token).toString();
+        return QColor(text.startsWith(QLatin1Char('{'))
+                          ? primitives.value(text.mid(1, text.size() - 2)).toString() : text);
+    });
+}
+
+QColor kdePanelColor(const PlasmaColorScheme& scheme)
+{
+    const QColor window = scheme.color(QLatin1String("Window"), QLatin1String("BackgroundNormal"));
+    const QColor text = readable(
+        scheme.color(QLatin1String("Window"), QLatin1String("ForegroundNormal")), {window}, kText);
+    QColor panel = scheme.color(QLatin1String("Button"), QLatin1String("BackgroundNormal"));
+    if (contrastRatio(panel, window) < 1.1) {
+        panel = mix(window, text, 0.08);   // flat themes give both one color
+    }
+    return moveUntil(panel, window, [&text](const QColor& tried) {
+        return contrastRatio(text, tried) >= kText;
+    });
 }
 
 } // namespace AetherSDR

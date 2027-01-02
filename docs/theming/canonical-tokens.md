@@ -417,6 +417,15 @@ scopes `canon/aetherRx` and `canon/terrainAnalysis`.
 | `color.key.ground`, `.hover`, `.edge`, `.ink`, `.inkSoft`, `.selected` | small keys and lists that are a fixed dark color in the built-in themes |
 | `color.decode.ground`, `.ink`, `.own` | the CW and RTTY decoder panes, dark in every theme |
 
+#### Plasma Styles: artwork on standard controls
+
+While a Plasma Style is active, `ThemeManager` passes every stylesheet through `plasmaSheet()` (`src/gui/PlasmaSheet.cpp`) before it resolves the tokens. That takes the borders and fills off standard Qt controls, so Qt asks `PlasmaStyle` to draw them from the theme's SVG artwork. Built-in themes and color schemes never go through it. When you write a stylesheet:
+
+- Set it with `ThemeManager::applyStyleSheet()`. A sheet set with `setStyleSheet()` keeps hiding the artwork.
+- Name a fill that carries a meaning with a status token, such as `color.tile.good`, `color.tile.warn` or `color.tile.danger`. It survives as a tint. Any other fill on a control is taken as decoration and dropped. So is a fixed color, unless it is clearly green, amber or red, or is a slice's color.
+- A button with `border: none` and no fill stays bare. A button with a fixed fill and no text `color` is taken for a color swatch and left alone.
+- Anything inside `SpectrumWidget`, `VfoWidget` or `SpectrumOverlayMenu` keeps our own look.
+
 ### Slice indicators
 
 | Token | Canonical | Notes |

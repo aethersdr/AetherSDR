@@ -1786,8 +1786,8 @@ QString ThemeManager::resolveFor(const QWidget* widget,
     // container chain (containerPathFor → scope tree walk).  When null
     // (legacy resolve() callers) lookups go straight to root scope.
     static const QRegularExpression kRe(QStringLiteral(R"(\{\{([^}]+)\}\})"));
-    QString out = stylesheetTemplate;
-    QRegularExpressionMatchIterator it = kRe.globalMatch(stylesheetTemplate);
+    QString out = m_sheetFilter ? m_sheetFilter(widget, stylesheetTemplate) : stylesheetTemplate;
+    QRegularExpressionMatchIterator it = kRe.globalMatch(out);
     int offset = 0;
     QString path;   // found once, and only for a sheet that names a fallback
     const auto literal = [](const QString& s) {
@@ -2100,8 +2100,17 @@ void ThemeManager::onTrackedWidgetDestroyed(QObject* obj)
     m_trackedWidgets.remove(static_cast<QWidget*>(obj));
 }
 
+void ThemeManager::setArtworkHooks(std::function<void()> themeChanged, SheetFilter filter)
+{
+    m_artworkThemeChanged = std::move(themeChanged);
+    m_sheetFilter = std::move(filter);
+}
+
 void ThemeManager::reapplyAllTrackedStyleSheets()
 {
+    if (m_artworkThemeChanged) {
+        m_artworkThemeChanged();
+    }
     // Snapshot the keys before iterating — re-applying a stylesheet can
     // trigger arbitrary widget code (lazy-builds, focus shifts, etc.)
     // that might in turn touch m_trackedWidgets.  Iterating a copy

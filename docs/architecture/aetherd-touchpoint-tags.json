@@ -575,6 +575,12 @@
   "split": "",
   "confidence": "high"
  },
+ "core/KdeThemeDocument.h": {
+  "tag": "ui-support",
+  "note": "Turns a KDE color scheme into an AetherSDR theme document (RFC #8394) — pure functions, no radio state.",
+  "split": "",
+  "confidence": "high"
+ },
  "core/Kpa1500Discovery.h": {
   "tag": "peripheral(kpa1500)",
   "note": "Read-only UDP discovery for the standalone Elecraft KPA1500 amplifier. The Peripherals settings page owns its bounded query sweep; no radio-family wire, backend access or TX authority.",
