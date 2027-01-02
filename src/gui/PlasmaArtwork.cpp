@@ -375,11 +375,15 @@ void PlasmaArtwork::drawShape(QPainter* painter, const QString& image, const QSt
 
 // `variant` is the folder Plasma uses with blur ("translucent") or without
 // see-through panels ("solid"). Many themes have only the plain image.
-QString PlasmaArtwork::panelImage(const QString& variant) const
+QString PlasmaArtwork::variantOf(const QString& plain, const QString& variant) const
 {
-    const QString plain = QStringLiteral("dialogs/background");
     const QString image = variant + QLatin1Char('/') + plain;
     return hasFrame(image, QString()) ? image : plain;
+}
+
+QString PlasmaArtwork::panelImage(const QString& variant) const
+{
+    return variantOf(QStringLiteral("dialogs/background"), variant);
 }
 
 bool PlasmaArtwork::hasPanel() const
@@ -408,15 +412,77 @@ QPixmap PlasmaArtwork::panelShape(const QSize& size, qreal scale)
     return shape;
 }
 
-qreal PlasmaArtwork::panelTransparency() const
+qreal PlasmaArtwork::transparencyOf(const QString& image, const QString& prefix) const
 {
-    const QString image = panelImage(QStringLiteral("translucent"));
-    if (!hasElement(image, QStringLiteral("center"))) {
+    const QString center = part(prefix, "center");
+    if (!hasElement(image, center)) {
         return 0.0;
     }
     const QSize sample(8, 8);
-    return 1.0 - render(image, QStringLiteral("center"), sample)
-                     .toImage().pixelColor(4, 4).alphaF();
+    return 1.0 - render(image, center, sample).toImage().pixelColor(4, 4).alphaF();
+}
+
+qreal PlasmaArtwork::panelTransparency() const
+{
+    return transparencyOf(panelImage(QStringLiteral("translucent")), QString());
+}
+
+// A theme may draw the taskbar once, or once for each edge of the screen.
+QString PlasmaArtwork::barPrefix(const QString& image, Qt::Edge edge) const
+{
+    const QString side = edge == Qt::TopEdge ? QStringLiteral("north") : QStringLiteral("south");
+    return hasElement(image, part(side, "center")) ? side : QString();
+}
+
+QString PlasmaArtwork::barImage(const QString& variant, Qt::Edge edge) const
+{
+    const QString plain = QStringLiteral("widgets/panel-background");
+    for (const QString& image : {variant + QLatin1Char('/') + plain, plain}) {
+        if (hasElement(image, part(barPrefix(image, edge), "center"))) {
+            return image;
+        }
+    }
+    return {};
+}
+
+bool PlasmaArtwork::hasBar(Qt::Edge edge) const
+{
+    return !barImage(QStringLiteral("translucent"), edge).isEmpty();
+}
+
+void PlasmaArtwork::drawBar(QPainter* painter, const QRect& rect, Qt::Edge edge,
+                            qreal transparency)
+{
+    const auto draw = [&](QPainter* on, const QString& image, const QRect& area) {
+        const QString prefix = barPrefix(image, edge);
+        // The borders along the window's own edges fall outside the bar.
+        QMargins outside = frameMargins(image, prefix).toMargins();
+        edge == Qt::TopEdge ? outside.setBottom(0) : outside.setTop(0);
+        on->save();
+        on->setClipRect(area);
+        drawFrame(on, image, prefix, area.marginsAdded(outside));
+        on->restore();
+    };
+    const QString glass = barImage(QStringLiteral("translucent"), edge);
+    const qreal own = panelTransparency();
+    const qreal before = painter->opacity();
+    if (transparency >= own) {
+        painter->setOpacity(before * (own < 1.0 ? (1.0 - transparency) / (1.0 - own) : 1.0));
+        draw(painter, glass, rect);
+    } else {
+        draw(painter, glass, rect);
+        const qreal scale = painter->device()->devicePixelRatioF();
+        QPixmap cover((QSizeF(rect.size()) * scale).toSize());
+        cover.setDevicePixelRatio(scale);
+        cover.fill(m_theme.colors().color(QStringLiteral("Window"),
+                                          QStringLiteral("BackgroundNormal")));
+        QPainter over(&cover);
+        draw(&over, barImage(QStringLiteral("solid"), edge), QRect(QPoint(), rect.size()));
+        over.end();
+        painter->setOpacity(before * (own - transparency) / own);
+        painter->drawPixmap(rect, cover);
+    }
+    painter->setOpacity(before);
 }
 
 void PlasmaArtwork::drawPanel(QPainter* painter, const QRect& rect, const QPixmap& behind,

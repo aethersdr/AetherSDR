@@ -11,7 +11,6 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
-#include <functional>
 
 namespace AetherSDR {
 namespace {
@@ -463,43 +462,49 @@ QColor kdePanelColor(const PlasmaColorScheme& scheme)
     });
 }
 
+namespace {
+
+QString faded(const QJsonObject& tokens, const char* token, float alpha)
+{
+    QColor color(tokens.value(QLatin1String(token)).toString());
+    color.setAlphaF(alpha);   // the color itself stays, for contrast checks
+    return color.name(QColor::HexArgb);
+}
+
+// `scope` with tokens added to the area `path` names.
+QJsonObject with(QJsonObject scope, QStringList path, const QJsonObject& added)
+{
+    const QLatin1String key(path.isEmpty() ? "tokens" : "scopes");
+    QJsonObject inner = scope.value(key).toObject();
+    if (path.isEmpty()) {
+        for (auto it = added.begin(); it != added.end(); ++it) {
+            inner.insert(it.key(), it.value());
+        }
+    } else {
+        const QString next = path.takeFirst();
+        inner.insert(next, with(inner.value(next).toObject(), path, added));
+    }
+    scope.insert(key, inner);
+    return scope;
+}
+
+} // namespace
+
 void showPanelArtwork(QJsonObject* document)
 {
     QJsonObject scopes = document->value(QLatin1String("scopes")).toObject();
     QJsonObject root = scopes.value(QLatin1String("root")).toObject();
     const QJsonObject tokens = root.value(QLatin1String("tokens")).toObject();
-    const auto faded = [&tokens](const char* token, float alpha) {
-        QColor color(tokens.value(QLatin1String(token)).toString());
-        color.setAlphaF(alpha);   // the color itself stays, for contrast checks
-        return color.name(QColor::HexArgb);
-    };
-    // Adds tokens to the area `path` names.
-    const std::function<QJsonObject(QJsonObject, QStringList, const QJsonObject&)> with =
-        [&with](QJsonObject scope, QStringList path, const QJsonObject& added) {
-            const QLatin1String key(path.isEmpty() ? "tokens" : "scopes");
-            QJsonObject inner = scope.value(key).toObject();
-            if (path.isEmpty()) {
-                for (auto it = added.begin(); it != added.end(); ++it) {
-                    inner.insert(it.key(), it.value());
-                }
-            } else {
-                const QString next = path.takeFirst();
-                inner.insert(next, with(inner.value(next).toObject(), path, added));
-            }
-            scope.insert(key, inner);
-            return scope;
-        };
-
     // The quietest ink and line only just show on the window color, and here more
     // than that lies behind them.
-    const QJsonObject ground{{QStringLiteral("color.tile.clear"), faded("color.tile.clear", 0.0F)},
-                             {QStringLiteral("color.tile.off"), faded("color.text.secondary", 1.0F)},
-                             {QStringLiteral("color.tile.line"), faded("color.text.primary", 0.25F)}};
+    const QJsonObject ground{{QStringLiteral("color.tile.clear"), faded(tokens, "color.tile.clear", 0.0F)},
+                             {QStringLiteral("color.tile.off"), faded(tokens, "color.text.secondary", 1.0F)},
+                             {QStringLiteral("color.tile.line"), faded(tokens, "color.text.primary", 0.25F)}};
     root = with(root, {QStringLiteral("applet")}, ground);
     root = with(root, {QStringLiteral("canon"), QStringLiteral("applet")}, ground);
     root = with(root, {QStringLiteral("dialog")}, ground);
     // These share the applets' colors, but no panel lies under them.
-    const QJsonObject solid{{QStringLiteral("color.tile.clear"), faded("color.tile.clear", 1.0F)}};
+    const QJsonObject solid{{QStringLiteral("color.tile.clear"), faded(tokens, "color.tile.clear", 1.0F)}};
     for (const char* name : {"dspPopup", "message", "panadapter", "radios", "station", "titlebar"}) {
         root = with(root, {QStringLiteral("applet"), QLatin1String(name)}, solid);
     }
@@ -508,13 +513,31 @@ void showPanelArtwork(QJsonObject* document)
     QJsonObject header;
     for (const char* name : {"gradientTop", "gradientMid", "gradientBottom", "bloom"}) {
         header.insert(QStringLiteral("color.appletHeader.") + QLatin1String(name),
-                      faded("color.background.app", 0.0F));
+                      faded(tokens, "color.background.app", 0.0F));
     }
     for (const char* name : {"hoverTop", "hoverMid", "hoverBottom"}) {
         header.insert(QStringLiteral("color.appletHeader.") + QLatin1String(name),
-                      faded("color.text.primary", 0.10F));
+                      faded(tokens, "color.text.primary", 0.10F));
     }
     root = with(root, {QStringLiteral("titlebar"), QStringLiteral("applet")}, header);
+    scopes.insert(QLatin1String("root"), root);
+    document->insert(QLatin1String("scopes"), scopes);
+}
+
+void showBarArtwork(QJsonObject* document)
+{
+    QJsonObject scopes = document->value(QLatin1String("scopes")).toObject();
+    QJsonObject root = scopes.value(QLatin1String("root")).toObject();
+    const QJsonObject tokens = root.value(QLatin1String("tokens")).toObject();
+    // The main window's bars let the backdrop through. Text in the quiet ink keeps
+    // 4.5:1 on them, so a word this close to that ink keeps 3:1.
+    const QColor quiet(tokens.value(QLatin1String("color.text.secondary")).toString());
+    const QColor off = moveUntil(QColor(tokens.value(QLatin1String("color.status.off")).toString()),
+                                 quiet, [&quiet](const QColor& tried) {
+        return contrastRatio(tried, quiet) <= kText / kControl;
+    });
+    root = with(root, {}, {{QStringLiteral("color.status.off"), off.name()},
+                           {QStringLiteral("color.status.grip"), faded(tokens, "color.background.app", 0.0F)}});
     scopes.insert(QLatin1String("root"), root);
     document->insert(QLatin1String("scopes"), scopes);
 }

@@ -30,6 +30,8 @@ QColor kdePanelColor(const PlasmaColorScheme& scheme);
 
 // Lets the ground behind applets and dialogs show, for a style that draws it.
 void showPanelArtwork(QJsonObject* document);
+// The same for the main window's title bar and status bar.
+void showBarArtwork(QJsonObject* document);
 
 // The colors a built-in theme document would have as a KDE scheme, for a style
 // that brings none.

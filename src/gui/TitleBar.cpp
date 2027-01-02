@@ -8,6 +8,7 @@
 #include "FramelessMoveHelper.h"
 #include "WindowChrome.h"
 #include "GuardedSlider.h"
+#include "HeaderArtwork.h"
 #include "MixerControlAvailability.h"
 #include "PersistentDialog.h"
 #include "RadioTabBar.h"
@@ -971,13 +972,17 @@ void TitleBar::paintEvent(QPaintEvent* ev)
     const bool is2027 = ThemeManager::instance().value(this, QStringLiteral("style.chrome"))
         == QLatin1String("2027");
     if (!is2027) {
-        QPainter p(this);
-        const QRect dirty = ev->rect();
-        p.fillRect(dirty, m_barFill);
-        const QRect border(0, height() - 1, width(), 1);
-        if (dirty.intersects(border)) {
-            p.fillRect(border, m_barBorder);
+        const qreal scale = devicePixelRatioF();
+        if (m_backdropCache.size() != size() * scale) {
+            m_backdropCache = QPixmap(size() * scale);
+            m_backdropCache.setDevicePixelRatio(scale);
+            m_backdropCache.fill(m_barFill);
+            QPainter bar(&m_backdropCache);
+            if (!HeaderArtwork::paintBar(bar, this, size(), Qt::TopEdge)) {
+                bar.fillRect(0, height() - 1, width(), 1, m_barBorder);
+            }
         }
+        QPainter(this).drawPixmap(0, 0, m_backdropCache);
         return;
     }
 

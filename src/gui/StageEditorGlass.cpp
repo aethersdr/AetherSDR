@@ -16,7 +16,8 @@ StageEditorGlass::StageEditorGlass(QWidget* editor, EditorFramelessTitleBar* tit
     : QObject(editor), m_editor(editor), m_titleBar(titleBar)
 {
     theme::setContainer(editor, QStringLiteral("applet/editor"));
-    (new GlassGround(editor, nullptr, nullptr))->setPlainGround(QColor(kPlainGround));
+    m_ground = new GlassGround(editor, nullptr, nullptr);
+    m_ground->setPlainGround(QColor(kPlainGround));
     editor->installEventFilter(this);
     connect(&ThemeManager::instance(), &ThemeManager::themeChanged, this, &StageEditorGlass::apply);
     apply();
@@ -31,6 +32,7 @@ void StageEditorGlass::apply()
         + (GlassGround::active(m_editor) ? QStringLiteral(
             "QComboBoxPrivateContainer, QComboBox QAbstractItemView { background: {{color.tile.field}}; }") : QString()));
     m_titleBar->setGlass(GlassGround::active(m_editor));
+    m_titleBar->setOnPanel(m_ground->showsArtwork());
     matchSurface();
 }
 

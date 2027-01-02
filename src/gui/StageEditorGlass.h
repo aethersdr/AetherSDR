@@ -7,6 +7,7 @@ class QWidget;
 namespace AetherSDR {
 
 class EditorFramelessTitleBar;
+class GlassGround;
 
 // The look of the stage editor windows (EQ, Gate, Compressor, Tube, PooDoo):
 // the docked applets' Clear Obsidian glass where the theme's `applet` scope has
@@ -24,6 +25,7 @@ private:
 
     QWidget*                 m_editor;
     EditorFramelessTitleBar* m_titleBar;
+    GlassGround*             m_ground;
 };
 
 }  // namespace AetherSDR

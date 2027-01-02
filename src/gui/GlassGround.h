@@ -53,6 +53,9 @@ public:
     // glass. For a body that sets a sheet of its own: put these before it.
     static QString bodyRules(const QWidget* scope);
 
+    // Whether a Plasma Style draws this ground.
+    bool showsArtwork() const;
+
     // For a ground inside an applet, which a Plasma Style draws (PlasmaPanel).
     void leaveArtworkToApplet() { m_inApplet = true; }
 
@@ -62,7 +65,6 @@ protected:
 
 private:
     void refresh();
-    bool showsArtwork() const;
 
     QWidget*                 m_body;
     FramelessWindowTitleBar* m_titleBar;

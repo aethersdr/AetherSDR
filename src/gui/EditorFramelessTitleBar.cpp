@@ -1,5 +1,6 @@
 #include "EditorFramelessTitleBar.h"
 #include "FramelessMoveHelper.h"
+#include "HeaderArtwork.h"
 
 #include <QHBoxLayout>
 #include <QLabel>
@@ -30,6 +31,7 @@ EditorFramelessTitleBar::EditorFramelessTitleBar(QWidget* parent)
     m_minLbl->setAlignment(Qt::AlignCenter);
     m_minLbl->setCursor(Qt::PointingHandCursor);
     m_minLbl->setToolTip("Minimize");
+    m_minLbl->setAccessibleName(tr("Minimize window"));
     m_minLbl->installEventFilter(this);
     row->addWidget(m_minLbl);
 
@@ -38,6 +40,7 @@ EditorFramelessTitleBar::EditorFramelessTitleBar(QWidget* parent)
     m_maxLbl->setAlignment(Qt::AlignCenter);
     m_maxLbl->setCursor(Qt::PointingHandCursor);
     m_maxLbl->setToolTip("Maximize");
+    m_maxLbl->setAccessibleName(tr("Maximize window"));
     m_maxLbl->installEventFilter(this);
     row->addWidget(m_maxLbl);
 
@@ -46,6 +49,7 @@ EditorFramelessTitleBar::EditorFramelessTitleBar(QWidget* parent)
     m_closeLbl->setAlignment(Qt::AlignCenter);
     m_closeLbl->setCursor(Qt::PointingHandCursor);
     m_closeLbl->setToolTip("Close");
+    m_closeLbl->setAccessibleName(tr("Close window"));
     m_closeLbl->installEventFilter(this);
     row->addWidget(m_closeLbl);
     applyStyles();
@@ -63,25 +67,41 @@ void EditorFramelessTitleBar::setGlass(bool on)
     applyStyles();
 }
 
+void EditorFramelessTitleBar::setOnPanel(bool on)
+{
+    if (m_onPanel == on) {
+        return;
+    }
+    m_onPanel = on;
+    applyStyles();
+}
+
 void EditorFramelessTitleBar::applyStyles()
 {
     auto& tm = ThemeManager::instance();
     tm.applyStyleSheet(this, QStringLiteral("background: %1;")
-        .arg(m_glass ? QStringLiteral("transparent") : QStringLiteral("{{color.background.0}}")));
+        .arg(m_glass || m_onPanel ? QStringLiteral("transparent") : QStringLiteral("{{color.background.0}}")));
     tm.applyStyleSheet(m_titleLbl, QStringLiteral(
         "QLabel { color: {{color.text.primary}}; font-size: %1px; font-weight: bold; background: transparent; }")
         .arg(m_glass ? 14 : 11));
     const QString control = QStringLiteral(
         "QLabel { color: {{color.tile.inkSoft|#8aa8c0}}; font-size: 14px; padding: 0 8px; border-radius: 3px; }"
-        "QLabel:hover { color: #ffffff; background: %1; }");
-    tm.applyStyleSheet(m_minLbl, control.arg(QStringLiteral("{{color.tile.keyHover|#203040}}")));
-    tm.applyStyleSheet(m_maxLbl, control.arg(QStringLiteral("{{color.tile.keyHover|#203040}}")));
-    tm.applyStyleSheet(m_closeLbl, control.arg(QStringLiteral("{{color.tile.danger|#cc2030}}")));
+        "QLabel:hover { color: {{%2|#ffffff}}; background: %1; }");
+    const QString ink = QStringLiteral("color.key.ink");
+    tm.applyStyleSheet(m_minLbl, control.arg(QStringLiteral("{{color.tile.keyHover|#203040}}"), ink));
+    tm.applyStyleSheet(m_maxLbl, control.arg(QStringLiteral("{{color.tile.keyHover|#203040}}"), ink));
+    tm.applyStyleSheet(m_closeLbl, control.arg(QStringLiteral("{{color.tile.danger|#cc2030}}"),
+                                               QStringLiteral("color.tile.dangerInk")));
 }
 
 void EditorFramelessTitleBar::paintEvent(QPaintEvent* ev)
 {
     QWidget::paintEvent(ev);
+    if (m_onPanel) {
+        QPainter p(this);
+        HeaderArtwork::paint(p, this, true);
+        return;
+    }
     if (m_glass) {
         QPainter(this).fillRect(8, height() - 1, width() - 16, 1,
                                 ThemeManager::instance().color(this, QStringLiteral("color.tile.line")));

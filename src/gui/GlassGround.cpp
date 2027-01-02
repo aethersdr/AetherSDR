@@ -152,6 +152,7 @@ void GlassGround::refresh()
     lower();
     if (m_titleBar) {
         m_titleBar->setGlass(on);
+        m_titleBar->setOnPanel(showsArtwork());
     }
     auto& tm = ThemeManager::instance();
     // ThemeManager has already resolved the previous template in the new palette.

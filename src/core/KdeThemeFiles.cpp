@@ -42,6 +42,9 @@ QJsonObject loadKdeThemeDocument(const QString& path, const QString& name, QStri
     if (themes.first().artwork().contains(QStringLiteral("dialogs/background"))) {
         showPanelArtwork(&document);
     }
+    if (themes.first().artwork().contains(QStringLiteral("widgets/panel-background"))) {
+        showBarArtwork(&document);
+    }
     return document;
 }
 

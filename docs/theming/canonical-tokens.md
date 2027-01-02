@@ -432,6 +432,8 @@ If a style has panel artwork (`dialogs/background`), `PlasmaPanel` draws it behi
 
 `paintCanonGround()` hands the ground of every `CanonWindow`, `CanonSurface` and `GlassGround` to the same code, through `CanonGround`. A window of ours therefore needs nothing of its own. A widget that keeps a painted ground must drop it on `CanonGround::changed()`, which fires when the operator moves the transparency slider. `color.tile.clear` is transparent in the `dialog` scope too, and solid again in the few `applet/…` scopes with no panel under them (`showPanelArtwork()` in `KdeThemeDocument.cpp`).
 
+The title bar and the status bar are drawn from `widgets/panel-background`, and the strip behind an applet's or a window's title from `widgets/plasmoidheading`. The bars ask for both through `HeaderArtwork`. On the two main bars the same check also covers the `color.status.*` and `color.networkQuality.*` signals; a new text color there must join `signalInks()` in `PlasmaPanel.cpp`. `color.status.grip` is the ground of the main window's size grip. Only styles with panels define it.
+
 A list row selected with `color.accent` takes its text from `{{color.list.selectedInk|palette(highlighted-text)}}`. Only KDE themes define that token.
 
 ### Slice indicators

@@ -315,7 +315,9 @@ QList<PlasmaThemePackage> PlasmaThemePackage::loadAll(
         if (!name.startsWith(QLatin1String("widgets/"))
             && !name.startsWith(QLatin1String("dialogs/"))
             && !name.startsWith(QLatin1String("solid/dialogs/"))
-            && !name.startsWith(QLatin1String("translucent/dialogs/"))) {
+            && !name.startsWith(QLatin1String("translucent/dialogs/"))
+            && !name.startsWith(QLatin1String("solid/widgets/panel-background."))
+            && !name.startsWith(QLatin1String("translucent/widgets/panel-background."))) {
             continue;
         }
         if (name.endsWith(QLatin1String(".svgz"))) {
