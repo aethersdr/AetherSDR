@@ -21,7 +21,8 @@ constexpr double kDegrees = 180.0 / std::numbers::pi;
 constexpr double kMetersPerFoot = 0.3048;
 constexpr double kMostRelief = 0.46;  // of the picture's height
 constexpr double kEarth = 26.0;       // under the lowest ground
-constexpr int kSkyCell = 2;           // pixels a side: the light is soft
+constexpr double kSkyCell = 2.0;      // pixels a side, at least: the light is soft
+constexpr double kMostSkyCells = 60000.0;
 
 double smooth(double from, double to, double x)
 {
@@ -88,8 +89,12 @@ void TerrainSceneView::place()
         m_profile.begin(), m_profile.end(),
         [](const TerrainPoint& a, const TerrainPoint& b) { return a.heightFt < b.heightFt; });
     s.perFoot = (s.right - s.left) / m_profile.back().distanceFt;
-    const double relief = (high->heightFt - low->heightFt) * s.perFoot;
-    const double most = kMostRelief * (s.bottom - 10.0);
+    // The antenna counts too: in a low window there must be sky above it.
+    const double highest = std::max(high->heightFt, m_profile.front().heightFt
+                                                        + (m_heights.empty() ? 0.0 : m_heights.back()));
+    const double relief = (highest - low->heightFt) * s.perFoot;
+    const double most = std::max(10.0, std::min(kMostRelief * (s.bottom - 10.0),
+                                                s.bottom - kEarth - s.top - 60.0));
     // More than this would crowd the high angles together.
     for (const double stretch : {3.0, 2.5, 2.0, 1.5, 1.0, 0.8, 0.6, 0.5, 0.4, 0.3, 0.2}) {
         s.stretch = stretch;
@@ -107,9 +112,9 @@ void TerrainSceneView::place()
     for (const double height : m_heights) {
         middle += height / static_cast<double>(m_heights.size());
     }
-    m_place.origin = {s.left, std::max(s.top + 60.0, yOf(m_profile.front().heightFt + middle))};
+    m_place.origin = {s.left, yOf(m_profile.front().heightFt + middle)};
     m_place.reachX = s.right - s.left - 8.0;
-    m_place.reachY = m_place.origin.y() - s.top;
+    m_place.reachY = std::max(1.0, m_place.origin.y() - s.top);
 }
 
 double TerrainSceneView::yOf(double heightFt) const
@@ -214,8 +219,20 @@ void TerrainSceneView::paintSky(QPainter& p, const Palette& c)
 {
     const QRectF area(m_place.origin.x(), m_place.top - 2.0, m_place.reachX + 2.0,
                       m_place.reachY + 2.0);
-    const QSize cells(std::max(1, qRound(area.width() / kSkyCell)),
-                      std::max(1, qRound(area.height() / kSkyCell)));
+    const double cell = std::max(kSkyCell, std::sqrt(area.width() * area.height() / kMostSkyCells));
+    const QSize cells(std::max(1, qRound(area.width() / cell)),
+                      std::max(1, qRound(area.height() / cell)));
+    const SkyKey key{shown(), {m_place.reachX, m_place.reachY, m_place.stretch, top(), light()},
+                     c.accent.rgba(), c.bright.rgba()};
+    const auto draw = [&] {
+        p.setRenderHint(QPainter::SmoothPixmapTransform);
+        p.drawImage(QRectF(area.topLeft(), QSizeF(cells) * cell), m_sky);
+    };
+    if (m_sky.size() == cells && key == m_skyKey) {
+        draw();
+        return;
+    }
+    m_skyKey = key;
     if (m_sky.size() != cells) {
         m_sky = QImage(cells, QImage::Format_ARGB32_Premultiplied);
     }
@@ -227,9 +244,9 @@ void TerrainSceneView::paintSky(QPainter& p, const Palette& c)
     const double power = top();
     for (int row = 0; row < cells.height(); ++row) {
         auto* line = reinterpret_cast<QRgb*>(m_sky.scanLine(row));
-        const double up = m_place.origin.y() - (area.top() + (row + 0.5) * kSkyCell);
+        const double up = m_place.origin.y() - (area.top() + (row + 0.5) * cell);
         for (int column = 0; column < cells.width(); ++column) {
-            const double along = (column + 0.5) * kSkyCell;
+            const double along = (column + 0.5) * cell;
             const double degrees = kDegrees * std::atan(up / along / m_place.stretch);
             const double edge = smooth(0.6, 1.1, degrees) * (1.0 - smooth(34.6, 36.5, degrees));
             const double out = std::hypot(along / m_place.reachX, up / m_place.reachY);
@@ -257,8 +274,7 @@ void TerrainSceneView::paintSky(QPainter& p, const Palette& c)
                                               static_cast<int>(alpha * 255.0)));
         }
     }
-    p.setRenderHint(QPainter::SmoothPixmapTransform);
-    p.drawImage(QRectF(area.topLeft(), QSizeF(cells * kSkyCell)), m_sky);
+    draw();
 }
 
 void TerrainSceneView::paintGround(QPainter& p, const Palette& c)
@@ -323,7 +339,7 @@ void TerrainSceneView::paintGround(QPainter& p, const Palette& c)
         if (bright) {
             glowLine(p, run, c.accent, mixed(c.accent, c.hot, 0.35), 1.8);
         } else {
-            p.setPen(QPen(withAlpha(c.muted, 0.75), 1.3));
+            p.setPen(QPen(c.muted, 1.5));
             p.drawPolyline(run);
         }
     });
@@ -374,7 +390,7 @@ void TerrainSceneView::paintNumbers(QPainter& p, const Palette& c)
     const QString angle = QString::number(TerrainPattern::angleDegrees(peak), 'f', 2);
     drawNumeral(p, c, QRectF(x, 12.0, wide, 42.0), number(pattern.gainDbi[peak], false), tr("dBi"),
                 tr("Strongest, at %1°").arg(angle));
-    if (curves().size() > 1 && curves()[1].colorToken == QLatin1String("color.canon.muted")) {
+    if (curves().size() > 1 && curves()[1].isReference) {
         drawNumeral(p, c, QRectF(x - wide, 12.0, wide, 42.0),
                     number(pattern.gainDbi[peak] - curves()[1].pattern.gainDbi[peak], true), tr("dB"),
                     tr("over level ground there"));
@@ -390,9 +406,7 @@ void TerrainSceneView::paintLive(QPainter& p, const Palette& c)
     if (!curves().isEmpty()) {
         paintSky(p, c);
         for (qsizetype i = curves().size() - 1; i > 0; --i) {
-            p.setBrush(Qt::NoBrush);
-            p.setPen(penFor(curves()[i], 1.5));
-            p.drawPolyline(lobe(curves()[i].pattern.gainDbi));
+            drawCurve(p, c, curves()[i], lobe(curves()[i].pattern.gainDbi));
         }
         p.setOpacity(light());
         glowLine(p, lobe(shown()), c.bright, c.bright, 1.0 + calm(), calm());

@@ -19,7 +19,7 @@ namespace {
 
 constexpr double kGainRangeDb = 35.0;
 constexpr double kLastDegrees = TerrainPattern::angleDegrees(TerrainPattern::kAngles - 1);
-constexpr double kLegendSample = 24.0;
+constexpr double kLegendSample = 44.0;
 constexpr double kGlideShare = 0.28;  // of the way, each frame
 
 } // namespace
@@ -74,6 +74,7 @@ void TerrainView::setCurves(const QList<TerrainCurve>& curves)
     if (!m_gliding) {
         settle();
     }
+    updateTimer();
     curvesChanged();
     update();
 }
@@ -116,7 +117,10 @@ bool TerrainView::advance(qint64)
         m_shown[i] += kGlideShare * (target[i] - m_shown[i]);
         furthest = std::max(furthest, std::abs(target[i] - m_shown[i]));
     }
-    m_gliding = furthest > 0.05;
+    if (furthest <= 0.05) {
+        settle();
+        update();
+    }
     return m_gliding;
 }
 
@@ -126,6 +130,16 @@ void TerrainView::settle()
     if (!m_curves.isEmpty()) {
         m_shown = m_curves.first().pattern.gainDbi;
     }
+}
+
+void TerrainView::drawCurve(QPainter& p, const Palette& c, const TerrainCurve& curve,
+                            const QPolygonF& line) const
+{
+    p.setBrush(Qt::NoBrush);
+    p.setPen(QPen(withAlpha(c.ground, 0.8), 4.0, Qt::SolidLine, Qt::FlatCap, Qt::RoundJoin));
+    p.drawPolyline(line);
+    p.setPen(penFor(curve, 1.7));
+    p.drawPolyline(line);
 }
 
 double TerrainView::calm() const
@@ -278,10 +292,6 @@ void TerrainGainView::paintLive(QPainter& p, const Palette& c)
     p.save();
     p.setClipRect(plot);
     p.setBrush(Qt::NoBrush);
-    for (qsizetype i = curves().size() - 1; i > 0; --i) {
-        p.setPen(penFor(curves()[i], 1.6));
-        p.drawPolyline(lineOf(curves()[i].pattern.gainDbi));
-    }
     const double x = at(plot, TerrainPattern::angleDegrees(marker()), 0.0).x();
     if (!curves().isEmpty()) {
         p.setOpacity(light());
@@ -294,6 +304,11 @@ void TerrainGainView::paintLive(QPainter& p, const Palette& c)
         p.setPen(Qt::NoPen);
         p.setBrush(fill);
         p.drawPolygon(area);
+        p.setOpacity(1.0);
+        for (qsizetype i = curves().size() - 1; i > 0; --i) {
+            drawCurve(p, c, curves()[i], lineOf(curves()[i].pattern.gainDbi));
+        }
+        p.setOpacity(light());
         p.setBrush(Qt::NoBrush);
         const double glow = calm();
         for (const auto& [alpha, width] : {std::pair{0.10 * glow, 11.0}, {0.24 * glow, 5.5}, {1.0, 1.2 + 0.8 * glow}}) {

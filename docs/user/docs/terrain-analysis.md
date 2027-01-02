@@ -76,7 +76,7 @@ After that, turning the compass turns the terrain with it.
 
 Downloads are off until you allow them. They come from Amazon's servers, which see your internet address and which map square you asked for, 2.4 to 4.9 km across. They don't see your exact position or the bearing, and AetherSDR doesn't save your position.
 
-The map squares stay on your computer, so the same area works again without a download. Their file names show which areas you looked at. **Delete map data** removes them.
+The map squares stay on your computer, so the same area works again without a download. Their file names and dates show which areas you looked at, and when. **Delete map data** removes them.
 
 :::
 
@@ -114,6 +114,14 @@ Elevation downloads are off.
 
 1. Check your internet connection and any firewall or proxy.
 2. Press **Get terrain** again.
+
+### "The map server asked for a pause"
+
+The server is busy. Wait a minute, then press **Get terrain** again.
+
+### "The map has no usable data here"
+
+The public map has a gap in this area. Try a position nearby, or use a `.PRO` file.
 
 ### "Calculating..." stays for several seconds
 

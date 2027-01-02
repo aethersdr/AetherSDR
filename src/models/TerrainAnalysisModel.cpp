@@ -76,14 +76,15 @@ void TerrainAnalysisModel::useLevelGround()
     setProfile({{0.0, 0.0}, {kLevelDistanceFt, 0.0}}, Source::Level);
 }
 
-TerrainProfileError TerrainAnalysisModel::useFile(const QByteArray& data,
-                                                  std::optional<TerrainUnits> units)
+TerrainProfileResult TerrainAnalysisModel::useFile(const QByteArray& data,
+                                                   std::optional<TerrainUnits> units)
 {
     TerrainProfileResult result = parseTerrainProfile(data, units);
     if (result.error == TerrainProfileError::None) {
         setProfile(std::move(result.points), Source::File);
     }
-    return result.error;
+    result.points.clear();
+    return result;
 }
 
 void TerrainAnalysisModel::useMap(const Position& position, double bearingDegrees)

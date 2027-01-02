@@ -50,7 +50,8 @@ public:
 
     void useLevelGround();
     // The terrain changes only if the file was read without an error.
-    TerrainProfileError useFile(const QByteArray& data, std::optional<TerrainUnits> units);
+    // The result without its points, which are the terrain now.
+    TerrainProfileResult useFile(const QByteArray& data, std::optional<TerrainUnits> units);
     // Ends with terrainChanged() or mapFailed(); until then the terrain stays.
     void useMap(const Position& position, double bearingDegrees);
     bool isFetchingMap() const { return m_fetching; }

@@ -20,6 +20,7 @@ struct TerrainCurve {
     TerrainPattern pattern;
     QString colorToken;
     QList<qreal> dashes;  // empty for a solid line: told apart without color
+    bool isReference{false};  // level ground, to compare with
 };
 
 // The strongest angle a pattern has, of those shown.
@@ -53,6 +54,7 @@ signals:
 protected:
     bool advance(qint64 nowMs) override;
     void settle() override;
+    [[nodiscard]] bool wantsFrames() const override { return m_gliding; }
     bool takeSettingsChange() override { return false; }
     void mousePressEvent(QMouseEvent* event) override;
     void mouseMoveEvent(QMouseEvent* event) override;
@@ -72,6 +74,8 @@ protected:
     [[nodiscard]] double calm() const;
     [[nodiscard]] double light() const { return m_dimmed ? 0.35 : 1.0; }
     [[nodiscard]] QPen penFor(const TerrainCurve& curve, double width) const;
+    // With a dark edge under it, so that it stands out from the light it crosses.
+    void drawCurve(QPainter& p, const Palette& c, const TerrainCurve& curve, const QPolygonF& line) const;
 
 private:
     QList<TerrainCurve> m_curves;

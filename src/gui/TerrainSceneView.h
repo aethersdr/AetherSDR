@@ -61,6 +61,14 @@ private:
     std::vector<double> m_heights;
     bool m_metric{false};
     Place m_place;
+    // The light is worked out pixel by pixel: again only when this changes.
+    struct SkyKey {
+        std::array<double, TerrainPattern::kAngles> gains{};
+        std::array<double, 5> scale{};
+        QRgb dim{0}, bright{0};
+        bool operator==(const SkyKey&) const = default;
+    };
+    SkyKey m_skyKey;
     QImage m_sky;
 };
 

@@ -104,7 +104,7 @@ bool StageView::isAnimating() const
 
 void StageView::updateTimer()
 {
-    if (!isVisible() || (!m_running && !listensWhenOff())) {
+    if (!isVisible() || !wantsFrames() || (!m_running && !listensWhenOff())) {
         m_timer->stop();
     } else if (!m_timer->isActive()) {
         m_timer->start(kFrameMs);
@@ -132,6 +132,9 @@ void StageView::frame(qint64 nowMs)
     }
     if (m_hearing || wasHearing) {
         update();
+    }
+    if (!wantsFrames()) {
+        m_timer->stop();
     }
 }
 

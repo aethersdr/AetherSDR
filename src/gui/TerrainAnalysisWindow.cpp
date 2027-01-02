@@ -69,10 +69,10 @@ struct KeptStyle {
 const KeptStyle& keptStyle(qsizetype index)
 {
     static const KeptStyle styles[kMaxKept] = {
-        {"color.canon.category.amber", {6.0, 2.0}},
+        {"color.canon.category.amber", {10.0, 3.0}},
         {"color.canon.category.violet", {6.0, 2.0, 1.0, 2.0}},
         {"color.canon.category.rose", {1.5, 1.5}},
-        {"color.canon.category.teal", {10.0, 2.0, 2.0, 2.0, 2.0, 2.0}},
+        {"color.canon.category.teal", {6.0, 2.0, 1.0, 2.0, 1.0, 2.0}},
     };
     return styles[index];
 }
@@ -312,6 +312,7 @@ TerrainAnalysisWindow::TerrainAnalysisWindow(RadioModel* radio, QWidget* parent)
             &TerrainAnalysisWindow::syncRadioPosition);
     connect(m_model, &TerrainAnalysisModel::mapFailed, this, [this](TerrainElevationError error) {
         m_fetch->setEnabled(true);
+        m_fetchedPosition.clear();  // the compass does not ask again, the button does
         switch (error) {
         case TerrainElevationError::DownloadsOff:
             setMapStatus(tr("This area is not saved on this computer. Turn on \"Allow elevation "
@@ -454,7 +455,8 @@ QWidget* TerrainAnalysisWindow::makeMapPage()
     const QString consent =
         tr("A download shows Amazon's map server your internet address and which map square you "
            "asked for, 2.4 to 4.9 km across. It does not show your exact position or the bearing. "
-           "AetherSDR does not save your position.");
+           "AetherSDR does not save your position, but it keeps the squares on this computer. Their "
+           "names and dates show which areas you looked at, and when. Delete map data removes them.");
     m_downloads->setAccessibleDescription(consent);
     m_downloads->setChecked(m_model->mapDownloads());
     connect(m_downloads, &QCheckBox::toggled, this, [this](bool on) {
@@ -472,8 +474,8 @@ QWidget* TerrainAnalysisWindow::makeMapPage()
     connect(m_fetch, &QPushButton::clicked, this, [this] { fetchMap(false); });
     row->addWidget(m_fetch, 1);
     auto* clear = key(tr("Delete map data"), QStringLiteral("terrainClearMaps"),
-                      tr("Deletes the map squares kept on this computer. Their names show which "
-                         "areas you looked at."));
+                      tr("Deletes the map squares kept on this computer. Their names and dates "
+                         "show which areas you looked at, and when."));
     connect(clear, &QPushButton::clicked, this, [this] {
         const bool deleted = m_model->clearMapData();
         m_fetch->setEnabled(true);  // deleting ends a download
@@ -731,8 +733,8 @@ void TerrainAnalysisWindow::openFile()
     const QString previousName = m_fileName;
     m_fileName = QFileInfo(path).fileName();
 
-    TerrainProfileError error = m_model->useFile(data, std::nullopt);
-    if (error == TerrainProfileError::UnitsMissing) {
+    TerrainProfileResult result = m_model->useFile(data, std::nullopt);
+    if (result.error == TerrainProfileError::UnitsMissing) {
         CanonMessageBox box(tr("Terrain Profile Units"),
                             tr("%1 does not say whether it is in feet or meters. Which is it?")
                                 .arg(m_fileName), this);
@@ -744,28 +746,33 @@ void TerrainAnalysisWindow::openFile()
             m_fileName = previousName;
             return;
         }
-        error = m_model->useFile(data, box.clickedButton() == feet ? TerrainUnits::Feet
-                                                                   : TerrainUnits::Meters);
+        result = m_model->useFile(data, box.clickedButton() == feet ? TerrainUnits::Feet
+                                                                    : TerrainUnits::Meters);
     }
-    if (error == TerrainProfileError::None) {
+    if (result.error == TerrainProfileError::None) {
         return;
     }
     m_fileName = previousName;
-    switch (error) {
+    const auto atLine = [&result](const QString& text) {
+        return result.line > 0 ? tr("Line %1: %2").arg(result.line).arg(text) : text;
+    };
+    switch (result.error) {
     case TerrainProfileError::BadPoints:
-        complain(tr("This is not a usable terrain profile. It needs at least two points, and the "
-                    "distances must start at 0 and rise."));
+        complain(atLine(tr("This is not a usable terrain profile. It needs at least two points. "
+                           "The distances must start at 0, and each must be at least 0.1 ft (3 cm) "
+                           "beyond the one before.")));
         break;
     case TerrainProfileError::OutOfRange:
-        complain(tr("The profile is too long or too high. It can reach 50,000 ft (15.2 km) and "
-                    "hold %1 points, with 20,000 ft (6.1 km) between its lowest and highest.")
-                     .arg(kTerrainMaxPoints));
+        complain(atLine(tr("The profile is too long or too high. It can reach 50,000 ft (15.2 km) "
+                           "out and 40,000 ft (12.2 km) up, with 20,000 ft (6.1 km) between its "
+                           "lowest and highest.")));
         break;
     case TerrainProfileError::TooLarge:
-        complain(tr("The file is too large to be a terrain profile."));
+        complain(tr("The file is too large. A terrain profile can have up to %1 points.")
+                     .arg(kTerrainMaxPoints));
         break;
     default:
-        complain(tr("The file holds something other than distances and heights."));
+        complain(atLine(tr("The file holds something other than distances and heights.")));
         break;
     }
 }
@@ -955,7 +962,7 @@ void TerrainAnalysisWindow::showPatterns()
         curves.append({isLevel ? tr("Level ground") : tr("This terrain"), *pattern,
                        QStringLiteral("color.canon.aqua"), {}});
         if (level && !isLevel) {
-            curves.append({tr("Level ground"), *level, QStringLiteral("color.canon.muted"), {4.0, 3.0}});
+            curves.append({tr("Level ground"), *level, QStringLiteral("color.canon.muted"), {4.0, 3.0}, true});
         }
         for (qsizetype i = 0; i < m_kept.size(); ++i) {
             const KeptStyle& style = keptStyle(i);

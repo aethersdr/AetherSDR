@@ -67,6 +67,11 @@ protected:
     virtual bool advance(qint64 nowMs) = 0;
     // Whether the picture still shows the voice while the stage is off.
     [[nodiscard]] virtual bool listensWhenOff() const { return false; }
+    // Whether frames are wanted now. A picture of sound has to look for it; one
+    // that is told when it changes wants frames only while it moves, and calls
+    // updateTimer() when it starts.
+    [[nodiscard]] virtual bool wantsFrames() const { return true; }
+    void updateTimer();
     // Back to the resting picture.
     virtual void settle() = 0;
     // True, once, when a setting that shows in the picture changed.
@@ -113,7 +118,6 @@ protected:
     void changeEvent(QEvent* event) override;
 
 private:
-    void updateTimer();
     void renderStill(const Palette& c);
 
     QTimer* m_timer{nullptr};

@@ -1709,6 +1709,7 @@ void MainWindow::buildMenuBar()
     labAction->setStatusTip(tr("Open the Stick Pro analyzer workspace; RF isolation is required"));
     connect(labAction, &QAction::triggered, this, &MainWindow::showAetherLab);
     auto* terrainAction = toolsMenu->addAction(tr("Terrain Analysis..."));
+    terrainAction->setObjectName(QStringLiteral("terrainAnalysisAction"));
     terrainAction->setMenuRole(QAction::NoRole);
     terrainAction->setStatusTip(
         tr("See how antenna height and the ground around it shape your takeoff angles"));
