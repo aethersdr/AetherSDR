@@ -6,6 +6,7 @@
 #include <complex>
 #include <cstdint>
 #include <memory>
+#include <span>
 
 namespace AetherSDR {
 class DesktopPd final {
@@ -24,6 +25,15 @@ public:
         double delay{}, coherence{}, residual{};
         int fits{}, flags{}, fullBins{};
         unsigned rejected{};
+        bool held{};          // the curve of an earlier key is applied
+        int relearned{};      // times this key lost the feedback and started over
+        double peakFeedback{};  // of full scale, this key
+    };
+    struct Live {
+        bool lower{};
+        double txMinusCenterHz{};
+        int feedbackRateHz{48000};   // 48, 96 or 192 kHz
+        bool learn{true};
     };
 
     // Single processing worker, single key lifetime. No device or PTT authority.
@@ -36,6 +46,18 @@ public:
     bool observe(std::uint64_t session, bool radioApd, bool nativePd, bool rad2, bool pathChanged);
     bool process(std::uint64_t session, std::int64_t arrivalNs, const Audio& mic, SampleBlock& drive);
     bool feedback(const SampleBlock& raw);
+
+    // Live operation: many keys on one path, feedback whenever it arrives. What
+    // was learned is kept from a clean unkey to the next key and replaced once
+    // that key's own feedback has been fitted. Lost or mismatched feedback fades
+    // to uncorrected audio and starts learning again; it never stops the audio.
+    bool startLive(const Live& live);
+    // The path changed (frequency, antenna, power, slice): nothing learned holds.
+    void forget();
+    bool beginKey(std::uint64_t session);
+    void endKey(bool clean);
+    // Full scale 1.0, in the order received. `gap`: samples are missing before it.
+    void feedbackIq(std::span<const std::complex<float>> iq, bool gap);
     void stop();
     Status status() const;
     bool readMonitor(std::uint64_t session, SampleBlock& out)

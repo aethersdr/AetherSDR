@@ -25,6 +25,9 @@
 // estimate, in samples. The FLEX-8600's transmit filter put the two apart by
 // 3.3 samples at 24 kHz.
 #define PD_ALIGN_PHASE_SPAN 8.0
+// Another separate correlation peak this close to the best makes the delay
+// ambiguous.
+#define PD_ALIGN_REPEAT 0.98
 // Fine delay search step, in samples.
 #define PD_ALIGN_FINE_STEP 0.01
 
@@ -183,9 +186,11 @@ double pd_align_estimate_delay(pd_align* a, const double* tx, const double* rx, 
         const int cmax = a->max_delay / PD_ALIGN_COARSE;
         double* ctx = calloc((size_t)cn, sizeof(double));
         double* crx = calloc((size_t)cn, sizeof(double));
-        if (!ctx || !crx) {
+        double* curve = calloc((size_t)cmax + 1, sizeof(double));
+        if (!ctx || !crx || !curve) {
             free(ctx);
             free(crx);
+            free(curve);
             free(etx);
             free(erx);
             return -1;
@@ -204,13 +209,28 @@ double pd_align_estimate_delay(pd_align* a, const double* tx, const double* rx, 
                 prx += crx[i + lag] * crx[i + lag];
             }
             double r = (ptx > 0 && prx > 0) ? s / sqrt(ptx * prx) : 0;
+            curve[lag] = r;
             if (r > cr) {
                 cr = r;
                 cbest = lag;
             }
         }
+        // A signal that repeats itself, such as a steady two-tone, matches just
+        // as well a period later. Any of those lags would be a guess.
+        int repeats = 0;
+        for (int lag = 1; lag < cmax; lag++) {
+            repeats |= lag != cbest && curve[lag] >= PD_ALIGN_REPEAT * cr
+                && curve[lag] > curve[lag - 1] && curve[lag] >= curve[lag + 1];
+        }
         free(ctx);
         free(crx);
+        free(curve);
+        if (repeats) {
+            a->est_corr = cr;
+            free(etx);
+            free(erx);
+            return -1;
+        }
         lo = cbest * PD_ALIGN_COARSE - 2 * PD_ALIGN_COARSE;
         hi = cbest * PD_ALIGN_COARSE + 2 * PD_ALIGN_COARSE;
         if (lo < 0)

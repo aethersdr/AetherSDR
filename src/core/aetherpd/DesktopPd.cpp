@@ -67,10 +67,11 @@ static void stepPassband(Passband* f, double x, double* i, double* q)
     *q = 2 * sq;
 }
 
+constexpr int kFeedbackTaps = 505;
 typedef struct {
-    double h[kTaps];
-    double zi[kTaps], zq[kTaps];
-    int pos, phase, factor;
+    double h[kFeedbackTaps];
+    double zi[kFeedbackTaps], zq[kFeedbackTaps];
+    int pos, phase, factor, taps;
     double nco, step;            // feedback mix, radians
 } Decimator;
 
@@ -82,15 +83,19 @@ static void initDecimator(Decimator* d, int in_rate, double shift_hz)
     if (d->factor < 1) {
         d->factor = 1;
     }
+    // The same 127 taps at 48 kHz cover 2.6 ms; above it the filter grows with
+    // the rate, or energy past 12 kHz would fold onto the correction products.
+    d->taps = std::min(kFeedbackTaps, (kTaps - 1) * d->factor / 2 + 1);
+    const int taps = d->taps;
     double fc = 10000.0 / in_rate, sum = 0;
-    for (int n = 0; n < kTaps; n++) {
-        int m = n - (kTaps - 1) / 2;
+    for (int n = 0; n < taps; n++) {
+        int m = n - (taps - 1) / 2;
         double s = m == 0 ? 2 * fc : sin(2 * std::numbers::pi * fc * m) / (std::numbers::pi * m);
-        double w = 0.42 - 0.5 * cos(2 * std::numbers::pi * n / (kTaps - 1)) + 0.08 * cos(4 * std::numbers::pi * n / (kTaps - 1));
+        double w = 0.42 - 0.5 * cos(2 * std::numbers::pi * n / (taps - 1)) + 0.08 * cos(4 * std::numbers::pi * n / (taps - 1));
         d->h[n] = s * w;
         sum += d->h[n];
     }
-    for (int n = 0; n < kTaps; n++) {
+    for (int n = 0; n < taps; n++) {
         d->h[n] /= sum;
     }
     d->step = -2 * std::numbers::pi * shift_hz / in_rate;
@@ -104,16 +109,16 @@ static int stepDecimator(Decimator* d, double i, double q, double* oi, double* o
     d->zi[d->pos] = i * c - q * s;
     d->zq[d->pos] = i * s + q * c;
     int k = d->pos;
-    d->pos = (d->pos + 1) % kTaps;
+    d->pos = (d->pos + 1) % d->taps;
     if (++d->phase < d->factor) {
         return 0;
     }
     d->phase = 0;
     double si = 0, sq = 0;
-    for (int n = 0; n < kTaps; n++) {
+    for (int n = 0; n < d->taps; n++) {
         si += d->h[n] * d->zi[k];
         sq += d->h[n] * d->zq[k];
-        k = k == 0 ? kTaps - 1 : k - 1;
+        k = k == 0 ? d->taps - 1 : k - 1;
     }
     *oi = si;
     *oq = sq;
@@ -142,11 +147,65 @@ struct DesktopPd::Engine {
     int collected{}, settle{kRate}, weak{};
     bool pending{};
 
+    // Live operation only. Both streams wait here for each other, at 24 kHz.
+    struct Waiting {
+        static constexpr int kPairs = kRate;   // one second
+        std::array<double, 2 * kPairs> data{};
+        int first{}, count{};
+        void clear() { first = count = 0; }
+        bool push(double i, double q)
+        {
+            if (count == kPairs) { return false; }
+            const int at = (first + count++) % kPairs;
+            data[2 * at] = i;
+            data[2 * at + 1] = q;
+            return true;
+        }
+        void pop(PairBuffer& out)
+        {
+            for (int k = 0; k < kBlock; ++k) {
+                out[2 * k] = data[2 * first];
+                out[2 * k + 1] = data[2 * first + 1];
+                first = (first + 1) % kPairs;
+            }
+            count -= kBlock;
+        }
+    };
+    bool live{}, keyed{};
+    Live config{};
+    Waiting reference, heard;
+    int relearned{};
+    double peakFeedback{};
+    std::uint64_t attempt{};   // of the acquisition worker, across keys
+
     bool fail()
     {
         state = State::Fault;
         pd_core_pause(core.get(), 0);
         return false;
+    }
+
+    // Look for the delay from scratch, with the audio going on.
+    void restart()
+    {
+        pd_align_restart(align.get());
+        pd_eq_reset(eq.get());
+        reference.clear();
+        heard.clear();
+        collected = weak = 0;
+        settle = kSettle;
+        pending = false;
+        ++attempt;
+        state = config.learn ? State::Acquiring : State::Bypass;
+    }
+    static constexpr int kSettle = kRate / 4;
+
+    bool retry()
+    {
+        if (!live) { return degrade(); }
+        collected = 0;
+        pending = false;
+        return true;
     }
 
     bool degrade()
@@ -161,6 +220,8 @@ struct DesktopPd::Engine {
         }
         return false;
     }
+
+    std::uint64_t token() const { return live ? attempt : key; }
 
     bool train(const PairBuffer& drive)
     {
@@ -177,14 +238,14 @@ struct DesktopPd::Engine {
             }
             if (pending) {
                 pd_acquire_result result{};
-                const int ready = pd_acquire_take(worker.get(), key, &result);
+                const int ready = pd_acquire_take(worker.get(), token(), &result);
                 if (!ready) {
                     return true;
                 }
                 pending = false;
                 collected = 0;
                 if (ready != 1 || result.delay < PD_ALIGN_MIN_DELAY || result.delay > kDelay) {
-                    return degrade();
+                    return retry();
                 }
                 pd_align_apply_estimate(align.get(), result.delay, result.envelope_correlation,
                                         result.phase_correlation, result.offset_hz, kRate);
@@ -201,7 +262,7 @@ struct DesktopPd::Engine {
             }
             const bool signal = pd_align_signal_present(align.get());
             if (signal && pd_align_coherence(align.get()) < .9) {
-                if (state == State::Correcting || ++weak >= 8) {
+                if ((state == State::Correcting && !live) || ++weak >= 8) {
                     return degrade();
                 }
                 return true;
@@ -225,12 +286,13 @@ struct DesktopPd::Engine {
                 return true;
             }
             if (pending) {
-                const int ready = pd_acquire_take_eq(worker.get(), key, eq.get());
+                const int ready = pd_acquire_take_eq(worker.get(), token(), eq.get());
                 if (!ready) {
                     return true;
                 }
                 if (ready != 1 || !(pd_eq_residual(eq.get()) < .1)) {
-                    return degrade();
+                    pd_eq_reset(eq.get());
+                    return retry();
                 }
                 state = State::Learning;
                 return true;
@@ -247,13 +309,28 @@ struct DesktopPd::Engine {
                 energy += tx[i] * tx[i];
             }
             if (energy < kFloor * target) {
-                return degrade();
+                return retry();
             }
             pending = (acquiring ? pd_acquire_submit : pd_acquire_submit_eq)(
-                worker.get(), key, tx.data(), rx.data(), target);
-            return pending || degrade();
+                worker.get(), token(), tx.data(), rx.data(), target);
+            if (!pending && live) {
+                // Still busy with, or holding the answer of, an earlier start.
+                pd_acquire_result ignored{};
+                (void)pd_acquire_take(worker.get(), token(), &ignored);
+            }
+            return pending || retry();
         }
         return true;
+    }
+
+    void pair()
+    {
+        PairBuffer drive{};
+        while (reference.count >= kBlock && heard.count >= kBlock) {
+            reference.pop(drive);
+            heard.pop(samples);
+            if (!train(drive) || state == State::Degraded) { return; }
+        }
     }
 };
 
@@ -320,14 +397,15 @@ bool DesktopPd::observe(std::uint64_t session, bool radioApd, bool nativePd, boo
 bool DesktopPd::process(std::uint64_t session, std::int64_t arrivalNs, const Audio& mic, SampleBlock& drive)
 {
     drive = {};
-    if (!m_engine || session != m_engine->key || m_engine->state == State::Fault) {
+    if (!m_engine || session != m_engine->key || m_engine->state == State::Fault
+        || (m_engine->live && !m_engine->keyed)) {
         return false;
     }
     Engine& e = *m_engine;
     if (arrivalNs < 0) {
         return e.fail();
     }
-    if (e.sent - e.paired >= e.history.size() && !lostFeedback(session)) {
+    if (!e.live && e.sent - e.paired >= e.history.size() && !lostFeedback(session)) {
         return e.fail();
     }
     std::array<double, 256> iq{};
@@ -351,8 +429,17 @@ bool DesktopPd::process(std::uint64_t session, std::int64_t arrivalNs, const Aud
             iq[2 * i] = value.real();
             iq[2 * i + 1] = value.imag();
         }
+        if (e.live && !e.fadeLeft) {
+            ++e.relearned;
+            pd_core_set_keyed(e.core.get(), 1);
+            e.restart();
+        }
     } else if (e.state != State::Bypass) {
-        pd_core_correct(e.core.get(), iq.data(), mic.size());
+        if (e.live && !pd_core_current_solution(e.core.get()) && pd_core_cached_solution(e.core.get())) {
+            pd_core_correct_cached(e.core.get(), iq.data(), mic.size());
+        } else {
+            pd_core_correct(e.core.get(), iq.data(), mic.size());
+        }
     }
     SampleBlock output{session, e.sent, arrivalNs};
     for (size_t i = 0; i < mic.size(); ++i) {
@@ -370,9 +457,113 @@ bool DesktopPd::process(std::uint64_t session, std::int64_t arrivalNs, const Aud
             e.ratio = std::complex<double>(output.iq[i]) / original;
         }
     }
-    e.history[e.sent % e.history.size()] = drive = output;
+    drive = output;
+    if (e.live) {
+        ++e.sent;
+        if (e.state != State::Degraded && e.state != State::Bypass) {
+            for (const auto& sample : output.iq) {
+                // Nothing came back for a second: the feedback is gone.
+                if (!e.reference.push(sample.real(), sample.imag())) {
+                    e.degrade();
+                    break;
+                }
+            }
+            e.pair();
+        }
+        return true;
+    }
+    e.history[e.sent % e.history.size()] = output;
     ++e.sent;
     return true;
+}
+
+bool DesktopPd::startLive(const Live& live)
+{
+    if (m_engine || !std::isfinite(live.txMinusCenterHz)
+        || (live.feedbackRateHz != 48000 && live.feedbackRateHz != 96000 && live.feedbackRateHz != 192000)
+        || std::abs(live.txMinusCenterHz) > live.feedbackRateHz / 2. - 10000) {
+        return false;
+    }
+    if (channelOwned.test_and_set()) {
+        return false;
+    }
+    m_engine = std::make_unique<Engine>();
+    Engine& e = *m_engine;
+    if (!e.core || !e.align || !e.worker || !e.eq || !pd_align_set_reference_floor(e.align.get(), kFloor)) {
+        stop();
+        return false;
+    }
+    e.live = true;
+    e.config = live;
+    e.policy = LossPolicy::AudioBypass;
+    return true;
+}
+
+void DesktopPd::forget()
+{
+    if (!m_engine || !m_engine->live) { return; }
+    Engine& e = *m_engine;
+    pd_core_invalidate(e.core.get());
+    if (e.keyed) {
+        e.degrade();
+    }
+}
+
+bool DesktopPd::beginKey(std::uint64_t session)
+{
+    if (!m_engine || !m_engine->live || m_engine->keyed || session <= m_lastSession) { return false; }
+    Engine& e = *m_engine;
+    m_lastSession = e.key = session;
+    m_visible.store(session);
+    initPassband(&e.mod, e.config.lower ? -2800 : 200, e.config.lower ? -200 : 2800);
+    initDecimator(&e.decimator, e.config.feedbackRateHz, e.config.txMinusCenterHz);
+    e.sent = 0;
+    e.ratio = {1, 0};
+    e.fadeLeft = e.relearned = 0;
+    e.peakFeedback = 0;
+    e.keyed = true;
+    e.restart();
+    pd_core_set_keyed(e.core.get(), 1);
+    return true;
+}
+
+void DesktopPd::endKey(bool clean)
+{
+    if (!m_engine || !m_engine->live || !m_engine->keyed) { return; }
+    Engine& e = *m_engine;
+    // Only a curve that was still matching its feedback is worth keeping.
+    pd_core_pause(e.core.get(), clean && e.state != State::Degraded && e.weak == 0);
+    e.keyed = false;
+    e.reference.clear();
+    e.heard.clear();
+    e.state = State::Idle;
+    m_visible.store(0);
+}
+
+void DesktopPd::feedbackIq(std::span<const std::complex<float>> iq, bool gap)
+{
+    if (!m_engine || !m_engine->live || !m_engine->keyed) { return; }
+    Engine& e = *m_engine;
+    if (e.state == State::Degraded || e.state == State::Bypass || e.state == State::Fault) { return; }
+    if (gap && e.sent) {
+        e.degrade();
+        return;
+    }
+    if (!e.sent) { return; }   // from before this key's first sample
+    for (const auto& sample : iq) {
+        const double level = std::abs(sample);
+        e.peakFeedback = std::max(e.peakFeedback, level);
+        if (!(level < .99)) {
+            e.degrade();
+            return;
+        }
+        double i = 0, q = 0;
+        if (stepDecimator(&e.decimator, sample.real(), sample.imag(), &i, &q) && !e.heard.push(i, q)) {
+            e.degrade();
+            return;
+        }
+    }
+    e.pair();
 }
 
 bool DesktopPd::feedback(const SampleBlock& raw)
@@ -426,6 +617,9 @@ DesktopPd::Status DesktopPd::status() const
     int counts[16]{};
     return {e.state, pd_align_delay(e.align.get()), pd_align_coherence(e.align.get()),
             pd_eq_residual(e.eq.get()), pd_core_fits(e.core.get()), pd_core_fit_flags(e.core.get()),
-            pd_core_collection_counts(e.core.get(), counts), pd_core_rejected_fits(e.core.get())};
+            pd_core_collection_counts(e.core.get(), counts), pd_core_rejected_fits(e.core.get()),
+            e.live && e.keyed && e.state != State::Degraded && !pd_core_current_solution(e.core.get())
+                && pd_core_cached_solution(e.core.get()),
+            e.relearned, e.peakFeedback};
 }
 }

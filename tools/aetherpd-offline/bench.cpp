@@ -683,10 +683,143 @@ LinearityResult simulate(bool lower, bool learn, int toneStart, const QByteArray
     std::cout << '\n';
     return result;
 }
+
+// The way the application runs it: one engine over many keys, 192 kHz feedback in
+// the analyzer's blocks, late by the radio's reserve and the network, and a curve
+// that outlives the unkey. Returns the tones of `measureFrom` on, at 24 kHz.
+struct LivePa {
+    std::array<Complex, 64> history{};
+    std::array<std::array<double, 64>, 8> taps{};
+    std::vector<std::complex<float>> late;   // what the receiver has still to deliver
+    Complex memory{};
+    qint64 tick{};
+    LivePa()
+    {
+        for (int phase = 0; phase < 8; ++phase) {
+            for (int i = 0; i < 64; ++i) {
+                const double x = i - 32 + phase / 8.;
+                const double sinc = x == 0 ? 1 : std::sin(std::numbers::pi * x) / (std::numbers::pi * x);
+                taps[phase][i] = sinc * (.5 + .5 * std::cos(std::numbers::pi * x / 33));
+            }
+        }
+    }
+    Complex transmit(Complex x)
+    {
+        const double power = std::norm(x);
+        const Complex pa = x * std::polar(std::pow(1 + power * power, -.25), .25 * power / (1 + power))
+            + .01 * memory;
+        memory = power * x;
+        std::move_backward(history.begin(), history.end() - 1, history.end());
+        history[0] = pa;
+        for (int phase = 0; phase < 8; ++phase) {
+            Complex y{};
+            for (int i = 0; i < 64; ++i) { y += taps[phase][i] * history[i]; }
+            late.emplace_back(y * std::polar(.05, -kTurn * 4999.97 * double(tick++) / 192000));
+        }
+        return pa;
+    }
+};
+
+LinearityResult liveKey(DesktopPd& engine, LivePa& pa, int key, double seconds, bool warm, int fault)
+{
+    check(engine.beginKey(key));
+    // 52 ms: a 40 ms reserve, the network and the converters.
+    pa.late.assign(192 * 52, {});
+    std::vector<std::complex<float>> capture;
+    DesktopPd::SampleBlock drive;
+    unsigned seed = 7 + key;
+    double lp = 0, env = .5;
+    const int packets = int(seconds * 24000 / 128);
+    const int tones = packets - kFrames * kSize / 128;
+    bool sawHeld = false, gap = false;
+    for (int index = 0; index < packets; ++index) {
+        DesktopPd::Audio audio{};
+        for (int j = 0; j < 128; ++j) {
+            const int t = index * 128 + j;
+            seed = seed * 1664525u + 1013904223u;
+            lp = .7 * lp + .3 * ((seed >> 8) / 16777216. - .5);
+            if (t % 2400 == 0) { env = .2 + .8 * ((seed >> 8) / 16777216.); }
+            const double phase = kTurn * t / 24000;
+            audio[j] = float(index < tones - 75 ? std::clamp(4 * env * lp, -1., 1.)
+                                                : .35 * (std::cos(710 * phase) + std::cos(1900 * phase)));
+        }
+        check(engine.process(key, index, audio, drive));
+        for (const auto& x : drive.iq) {
+            check(std::abs(x) <= .700001);
+            const Complex y = pa.transmit(Complex(x));
+            if (index >= tones) { capture.emplace_back(y); }
+        }
+        sawHeld |= engine.status().held;
+        if (fault && index == packets / 3) {
+            pa.late.erase(pa.late.begin(), pa.late.begin() + 512);
+            gap = fault == 1;   // 2: the radio dropped it and nobody noticed
+        }
+        // The receiver hands over whole blocks of 512, unevenly.
+        while (index % 3 && pa.late.size() >= 192 * 52 + 512) {
+            engine.feedbackIq(std::span(pa.late).first(512), std::exchange(gap, false));
+            pa.late.erase(pa.late.begin(), pa.late.begin() + 512);
+        }
+        std::this_thread::sleep_for(std::chrono::microseconds(4500));
+    }
+    const auto status = engine.status();
+    std::cout << "live key " << key << " state " << int(status.state) << " delay " << status.delay << " coherence "
+              << status.coherence << " residual " << status.residual << " fits " << status.fits << " relearned "
+              << status.relearned << " held " << sawHeld << " peak " << status.peakFeedback << '\n';
+    check(sawHeld == warm);
+    check(status.relearned == (fault ? 1 : 0));
+    // The steady tones repeat every 2400 samples. Only the true delay will do.
+    check(status.delay == 0 || std::abs(status.delay - 1310.64) < 2);
+    engine.endKey(true);
+    check(!engine.process(key, 0, {}, drive));
+    TxSpectrumAnalyzer analyzer(kSize, WindowKind::BlackmanHarris7);
+    for (int i = 0; i < kFrames; ++i) { check(analyzer.accumulate(std::span(capture).subspan(i * kSize, kSize))); }
+    return measureTwoTone(analyzer, 24000, {}, false);
+}
+
+bool liveOperation()
+{
+    bool ok = true;
+    for (bool lower : {false, true}) {
+        const auto make = [&](DesktopPd& engine, bool learn) {
+            check(engine.startLive({lower, -5000, 192000, learn}));
+        };
+        LivePa pa;
+        std::optional<DesktopPd> engine(std::in_place);
+        make(*engine, false);
+        const auto before = liveKey(*engine, pa, 1, 4, false, 0);
+        engine.emplace();
+        make(*engine, true);
+        const auto report = [&](const char* name, const LinearityResult& after, double wanted) {
+            check(after.valid && after.products.size() == before.products.size());
+            std::cout << (lower ? "LSB " : "USB ") << name << " dBc";
+            double was = -200, now = -200;
+            for (size_t i = 0; i < before.products.size(); ++i) {
+                std::cout << ' ' << before.products[i].dbcPerTone << " -> " << after.products[i].dbcPerTone;
+                was = std::max(was, before.products[i].dbcPerTone);
+                now = std::max(now, after.products[i].dbcPerTone);
+            }
+            // The simulated amplifier's own IMD7 is -70 dBc, below what one second of
+            // fits can hold. What counts here is the strongest product of any order.
+            std::cout << " strongest " << was - now << " dB better" << std::endl;
+            ok &= was - now > wanted;
+        };
+        report("cold", liveKey(*engine, pa, 2, 9, false, 0), 15);
+        // Too short to learn anything: the curve of the key before does the work.
+        report("warm", liveKey(*engine, pa, 3, 3, true, 0), 15);
+        report("gap", liveKey(*engine, pa, 4, 15, true, 1), 15);
+        report("slip", liveKey(*engine, pa, 5, 15, true, 2), 15);
+        engine->forget();
+        report("path changed", liveKey(*engine, pa, 6, 3, false, 0), -1);
+    }
+    return ok;
+}
 }
 
 int main(int argc, char** argv)
 {
+    if (argc == 2 && std::string_view(argv[1]) == "live") {
+        return liveOperation() ? EXIT_SUCCESS : EXIT_FAILURE;
+    }
     if (argc == 3 && std::string_view(argv[1]) == "iq") {
         replayIq(QString::fromLocal8Bit(argv[2]));
         return EXIT_SUCCESS;
