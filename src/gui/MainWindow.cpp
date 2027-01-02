@@ -220,6 +220,7 @@
 #include "ClientRxDspApplet.h"
 #include "DspParamPopup.h"
 #include "GlassGround.h"
+#include "RoundedMenu.h"
 #include "TileGlass.h"
 #include "GuardedSlider.h"
 #include "MeterSlider.h"
@@ -11919,6 +11920,13 @@ void MainWindow::floatAppletPanel()
             m_appletPanelFloatWindow);
         layout->addWidget(titleBar);
     }
+    // Beside the panel, when the window is wider. Only glass has this scope's colors.
+    const auto followTheme = [window = m_appletPanelFloatWindow] {
+        theme::setContainer(window, glassMenus() ? QStringLiteral("dialog") : QString());
+    };
+    connect(&ThemeManager::instance(), &ThemeManager::themeChanged, m_appletPanelFloatWindow, followTheme);
+    followTheme();
+    new GlassGround(m_appletPanelFloatWindow, nullptr, nullptr);
 
     m_appletPanel->setParent(m_appletPanelFloatWindow);
     layout->addWidget(m_appletPanel);

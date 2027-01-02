@@ -63,6 +63,9 @@ dialogs take the glass by themselves. A call to `QColorDialog::getColor` passes
 widget-aware accessors below resolve scope automatically — prefer them
 inside applets and anything painted inside a scoped window.
 
+The ground behind popped-out panadapters and the popped-out applet panel's window take their glass
+from the `dialog` scope.
+
 A large canon window styles its pages from one sheet on its body rather than
 a sheet per widget. Radio Setup's widgets carry a role the sheet selects on
 (`RadioSetupDialogCommon.h`): a label's tone (`rsTone`: caption, value, hint,

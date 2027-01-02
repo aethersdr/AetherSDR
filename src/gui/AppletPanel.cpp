@@ -474,8 +474,9 @@ AppletPanel::AppletPanel(QWidget* parent) : QWidget(parent)
                        "QScrollBar::handle:vertical { background: {{color.background.1}}; border-radius: 4px; min-height: 20px; }"
                        "QScrollBar::handle:vertical[active=\"true\"] { background: {{color.tile.accent|#4a6880}}; }"
                        "QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical { height: 0; }"
-                       // On glass the rail's own ground shows below the last applet.
-                       "QScrollArea#appletRail, QScrollArea#appletRail > QWidget#qt_scrollarea_viewport, QWidget#appletStack {"
+                       // On glass the rail's own ground shows below the last applet and behind the scroll bar.
+                       "QScrollArea#appletRail, QScrollArea#appletRail > QWidget#qt_scrollarea_viewport,"
+                       " QScrollArea#appletRail > QWidget#qt_scrollarea_vcontainer, QWidget#appletStack {"
                        " background: {{color.tile.clear|color.background.0}}; }")
             .arg(kRailScrollBarW));
 

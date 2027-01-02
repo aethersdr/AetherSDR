@@ -9,6 +9,11 @@
 // The selected-item rule sets no text color, so an item's own foreground
 // survives selection where a delegate keeps it (the multiFLEX Dashboard); a
 // window that wants plain ink on its selection band adds that itself.
+//
+// The corner between two headers matches them on glass themes. Flat themes keep
+// Qt's own.
+
+#include "RoundedMenu.h"
 
 #include <QString>
 
@@ -35,7 +40,9 @@ QHeaderView::section {
     border-bottom: 1px solid {{color.canon.line}};
     font-weight: 700;
 }
-)");
+)") + (glassMenus() ? QStringLiteral("QTableCornerButton::section { background: {{color.canon.raised}};"
+                                     " border: none; border-bottom: 1px solid {{color.canon.line}}; }")
+                    : QString());
 }
 
 } // namespace AetherSDR

@@ -177,6 +177,9 @@ signals:
     // would give the operator no action they could take.
     void floatingRestoreAbandoned(int abandonedPanCount);
 
+protected:
+    void resizeEvent(QResizeEvent* event) override;
+
 private:
     void rebuildDockedSplitter();
     // Decide what to do with markers a previous or sibling process left.
@@ -190,6 +193,7 @@ private:
     PanadapterRenderScheduler* m_renderScheduler{nullptr};
     BandStackPanel* m_bandStackPanel{nullptr};
     QSplitter* m_splitter{nullptr};
+    QWidget* m_backdrop{nullptr};   // glass under the panadapters
     QMap<QString, PanadapterApplet*> m_pans;
     QMap<QString, PanFloatingWindow*> m_floatingWindows;
     // Pans this process floated this session. A save drops only these from the
