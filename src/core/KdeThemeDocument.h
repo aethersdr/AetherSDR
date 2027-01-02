@@ -1,5 +1,6 @@
 #pragma once
 
+#include <QColor>
 #include <QJsonObject>
 #include <QString>
 
@@ -23,5 +24,12 @@ class PlasmaColorScheme;
 // lighter and stays red. The transmit fill is never touched.
 QJsonObject kdeThemeDocument(const PlasmaColorScheme& scheme, const QJsonObject& base,
                              const QJsonObject& dark, const QString& name);
+
+// The fill of our panels and groups, which most controls sit on.
+QColor kdePanelColor(const PlasmaColorScheme& scheme);
+
+// The colors a built-in theme document would have as a KDE scheme, for a style
+// that brings none.
+PlasmaColorScheme kdeThemeColors(const QJsonObject& theme);
 
 } // namespace AetherSDR

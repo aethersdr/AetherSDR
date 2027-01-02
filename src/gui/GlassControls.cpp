@@ -35,6 +35,13 @@ namespace {
 
 constexpr int kSeparatorHeight = 9;
 
+// A Plasma Style draws these controls itself (PlasmaStyle).
+bool paintsControls()
+{
+    const ThemeManager& theme = ThemeManager::instance();
+    return glassMenus() && !theme.isArtworkTheme(theme.activeTheme());
+}
+
 bool isSeparator(const QModelIndex& index)
 {
     return index.data(Qt::AccessibleDescriptionRole).toString() == QLatin1String("separator");
@@ -95,7 +102,7 @@ protected:
         if (watched == m_combo) {
             switch (event->type()) {
             case QEvent::Paint:
-                if (glassMenus()) {
+                if (paintsControls()) {
                     paintField();
                     return true;
                 }
@@ -212,7 +219,7 @@ private:
     // Everything about the list that outlives one opening.
     void dressList()
     {
-        const bool glass = glassMenus() && qtDelegate();
+        const bool glass = paintsControls() && qtDelegate();
         if (glass != m_dressed) {
             m_dressed = glass;
             m_box->setAttribute(Qt::WA_TranslucentBackground, glass);
@@ -345,7 +352,7 @@ public:
 protected:
     bool eventFilter(QObject* watched, QEvent* event) override
     {
-        if (event->type() == QEvent::Paint && glassMenus() && paintButton()) {
+        if (event->type() == QEvent::Paint && paintsControls() && paintButton()) {
             return true;
         }
         return QObject::eventFilter(watched, event);

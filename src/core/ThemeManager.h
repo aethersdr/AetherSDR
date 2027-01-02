@@ -315,6 +315,15 @@ public:
     bool        isBuiltInTheme(const QString& name) const;
     // Built-in and KDE themes: changing one means saving a copy.
     bool        isReadOnlyTheme(const QString& name) const;
+    // The active theme's file: in the user's folder, or built into the application.
+    QString activeThemePath() const { return m_themePaths.value(m_activeTheme); }
+
+    // For a theme that brings artwork (RFC #8394). `themeChanged` runs before any
+    // stylesheet is applied for a new theme. `filter` may rewrite a stylesheet
+    // template before its tokens are resolved.
+    using SheetFilter = std::function<QString(const QWidget*, const QString&)>;
+    void setArtworkHooks(std::function<void()> themeChanged, SheetFilter filter);
+
     // A Plasma Style: it has artwork as well as colors.
     bool        isArtworkTheme(const QString& name) const;
     // A theme deleteTheme() accepts: not built in, and not one of Plasma's own.
@@ -550,6 +559,8 @@ private:
         QList<ThemeRegion>  regions;
     };
     QHash<QWidget*, TrackedWidget> m_trackedWidgets;
+    std::function<void()> m_artworkThemeChanged;
+    SheetFilter m_sheetFilter;
 };
 
 // Convenience helper for paint code that needs a themed colour with a

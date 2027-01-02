@@ -26,17 +26,19 @@ In the built-in themes, checked toggles such as **Enable** in the CAT applet use
 
 ## Installing a KDE theme
 
-AetherSDR can use the color schemes on [store.kde.org](https://store.kde.org/browse?cat=112), on Windows and macOS as well as Linux.
+AetherSDR can use the color schemes and Plasma Styles on [store.kde.org](https://store.kde.org/browse?cat=112), on Windows and macOS as well as Linux.
 
-1. Download a color scheme with your web browser. Leave the `.colors`, `.tar.gz`, `.tar.xz` or `.zip` file as it is; there is no need to unpack it.
+1. Download a color scheme or Plasma Style with your web browser. Leave the `.colors`, `.tar.gz`, `.tar.xz` or `.zip` file as it is; there is no need to unpack it.
 2. Choose **View → Theme → Install Theme…** and pick the file, or drag the file onto the main window.
 
 The theme is applied at once and stays in **View → Theme**. A download that holds several schemes, such as a light and a dark one, installs them all.
 
-- **Plasma Styles** (also called Plasma Themes) install too, but only their colors are used for now. Their panel and button artwork is not drawn yet. A style with no colors of its own can't be installed.
+- **Plasma Styles** (also called Plasma Themes) change the colors and the controls: buttons, text and number fields, drop-downs, sliders, checkboxes, radio buttons, scroll bars, tabs and progress bars. Their window and panel backgrounds are not drawn yet. A style with no colors of its own gets AetherSDR's dark ones. If a style has no artwork for a control, that control keeps AetherSDR's look.
+- **Controls with a meaning keep it.** A button that is green for *on*, amber for a caution or red for transmit takes the style's shape and keeps our color.
+- **The VFO flag and the panels over the spectrum** use a style's colors, never its artwork, so they stay readable over a moving waterfall.
 - **Global Themes, window decorations, icons and cursors** can't be used. AetherSDR tells you if you pick one.
 - **Radio colors stay ours.** A downloaded theme never changes the transmit, warning and error colors, the slice colors, the meters, the spectrum or the waterfall. Those come in a dark and a light set, and AetherSDR picks the one that suits the theme.
-- **Text stays readable.** Where a theme's colors are too close together, AetherSDR makes the text or border lighter or darker until it can be read. That includes warning and error text, which keeps its hue.
+- **Text stays readable.** Where a theme's colors are too close together, AetherSDR makes the text or border lighter or darker until it can be read. That includes warning and error text, which keeps its hue. Where a style's own artwork is hard to see, such as a button the same color as the window or an *on* state that looks like *off*, AetherSDR adds a thin outline.
 - **Some areas stay dark under a light theme**: the VFO flag, and the panes that show decoded CW and RTTY.
 - **Transmit is always a solid red "TX"**, whatever the theme's highlight color is. In minimal mode it appears in the title bar.
 

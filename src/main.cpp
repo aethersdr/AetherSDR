@@ -38,7 +38,7 @@
 #include <QSurfaceFormat>
 #include <memory>
 #include <optional>
-#include <QStyleFactory>
+#include "gui/PlasmaControls.h"
 #include "gui/PlasmaThemePreview.h"
 #include <QDir>
 #include <QFileInfo>
@@ -688,7 +688,7 @@ int main(int argc, char* argv[])
 
     // Use Fusion style as a clean cross-platform base
     // (our dark theme overrides colors via stylesheet)
-    app.setStyle(QStyleFactory::create("Fusion"));
+    AetherSDR::PlasmaControls::install();
     AetherSDR::GlassPopups::install(&app);
 
     // Load slice color overrides (must be after AppSettings::load)

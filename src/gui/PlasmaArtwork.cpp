@@ -295,6 +295,84 @@ bool PlasmaArtwork::drawFrame(QPainter* painter, const QString& image,
     return true;
 }
 
+void PlasmaArtwork::drawShape(QPainter* painter, const QString& image, const QString& name,
+                              bool isFrame, const QRect& rect, const QColor& fill,
+                              const QColor& edge)
+{
+    const qreal scale = painter->device()->devicePixelRatioF();
+    const QSize pixels = (QSizeF(rect.size()) * scale).toSize();
+    if (pixels.isEmpty() || pixels.width() > kMaxPixels || pixels.height() > kMaxPixels
+        || (!fill.isValid() && !edge.isValid())) {
+        return;
+    }
+    const QString key = QStringLiteral("s|%1|%2|%3x%4@%5|%6|%7")
+        .arg(image, name).arg(pixels.width()).arg(pixels.height()).arg(scale)
+        .arg(fill.isValid() ? fill.name(QColor::HexArgb) : QString(),
+             edge.isValid() ? edge.name(QColor::HexArgb) : QString());
+    if (const QPixmap* hit = m_cache.object(key)) {
+        painter->drawPixmap(rect, *hit);
+        return;
+    }
+
+    QPixmap drawn(pixels);
+    drawn.setDevicePixelRatio(scale);
+    drawn.fill(Qt::transparent);
+    {
+        QPainter p(&drawn);
+        const QRect local(QPoint(), rect.size());
+        isFrame ? drawFrame(&p, image, name, local) : drawElement(&p, image, name, local);
+    }
+    QImage art = drawn.toImage().convertToFormat(QImage::Format_ARGB32);
+    art.setDevicePixelRatio(1.0);
+    // Glass is thin everywhere and a shadow is thinner than what casts it, so
+    // the shape is whatever is about as solid as the middle, or the solidest part.
+    int solid = qAlpha(art.pixel(art.width() / 2, art.height() / 2));
+    if (!isFrame) {
+        for (int y = 0; y < art.height(); ++y) {
+            for (int x = 0; x < art.width(); ++x) {
+                solid = qMax(solid, qAlpha(art.pixel(x, y)));
+            }
+        }
+    }
+    constexpr int kAlmostClear = 12;
+    if (solid < kAlmostClear) {   // only a border: take a plain rounded box
+        art.fill(Qt::transparent);
+        QPainter p(&art);
+        p.setRenderHint(QPainter::Antialiasing);
+        p.setPen(Qt::NoPen);
+        p.setBrush(Qt::black);
+        p.drawRoundedRect(art.rect(), 4 * scale, 4 * scale);
+        p.end();
+        solid = 255;
+    }
+    const auto inside = [&art, solid](int x, int y) {
+        if (!art.valid(x, y)) {
+            return 0.0;
+        }
+        return std::clamp((qAlpha(art.pixel(x, y)) / double(solid) - 0.5) * 2.0, 0.0, 1.0);
+    };
+    const int line = qMax(1, qRound(scale));
+    QImage shape(pixels, QImage::Format_ARGB32_Premultiplied);
+    for (int y = 0; y < shape.height(); ++y) {
+        for (int x = 0; x < shape.width(); ++x) {
+            const double whole = inside(x, y);
+            const double core = std::min({whole, inside(x - line, y), inside(x + line, y),
+                                          inside(x, y - line), inside(x, y + line)});
+            const double rim = edge.isValid() ? whole - core : 0.0;
+            const double body = fill.isValid() ? (whole - rim) * fill.alphaF() : 0.0;
+            const auto mixed = [&](double a, double b) {
+                return qRound((b * body + a * rim) * 255.0);
+            };
+            shape.setPixel(x, y, qRgba(mixed(edge.redF(), fill.redF()),
+                                       mixed(edge.greenF(), fill.greenF()),
+                                       mixed(edge.blueF(), fill.blueF()), mixed(1.0, 1.0)));
+        }
+    }
+    auto* result = new QPixmap(QPixmap::fromImage(shape));
+    painter->drawPixmap(rect, *result);
+    m_cache.insert(key, result, qMax(1, pixels.width() * pixels.height() * 4 / 1024));
+}
+
 // `variant` is the folder Plasma uses with blur ("translucent") or without
 // see-through panels ("solid"). Many themes have only the plain image.
 QString PlasmaArtwork::panelImage(const QString& variant) const

@@ -2019,6 +2019,8 @@ set(GUI_SOURCES
     src/gui/HealthApplet.cpp
     src/gui/PersistentDialog.cpp
     src/gui/PlasmaArtwork.cpp
+    src/gui/PlasmaControls.cpp
+    src/gui/PlasmaSheet.cpp
     src/gui/PlasmaStyle.cpp
     src/gui/PlasmaThemePreview.cpp
     src/gui/GlassGround.cpp
