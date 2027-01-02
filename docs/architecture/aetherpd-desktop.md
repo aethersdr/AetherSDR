@@ -153,7 +153,7 @@ recovery unless specifically recorded. M variants need their own measurements.
 | 6600, 6600M | Verify independent receiver availability | pending / pending / pending |
 | 6700 | RAD2 precedent only | pending / pending / pending |
 | 8400, 8400M | No AetherPD hardware data | pending / pending / pending |
-| 8600 | Historical native 4.3.16.42034 only, see above | pending / pending / pending |
+| 8600 | Historical native 4.3.16.42034 and receive-only LAN 4.3.19.42208 | partial, no DAX IQ / pending / pending |
 | 8600M | No AetherPD hardware data | pending / pending / pending |
 
 Do not use model names to grant capabilities. Simulation of single and dual SCU
@@ -326,3 +326,48 @@ and request time separately from confirmed cessation and the last trusted
 power sample. It writes this record only after confirmed cessation. Simulated
 death before that leaves a pending record requiring recovery. These tests
 cannot prove an independent watchdog, radio timeout or RF cessation.
+
+## January 1 receive-only LAN observations
+
+A temporary, separate receive client observed a FLEX-8600 running 4.3.19.42208
+with API 1.4.0.0, two SCUs, four slice and four panadapter resources. No existing
+slice was observed before setup. The radio advertised ANT1, ANT2, RX_A, RX_B,
+XVTA and XVTB. APD reported enabled with an active deployed solution. Its
+ANT1 and ANT2 sampler selections were RX_A and RX_B. Keep the bench inhibited
+for enabled or unknown APD. Explicitly unsupported hardware is a separate case.
+
+The non-GUI panadapter request failed. With GUI registration and startup
+persistence off, a temporary panadapter acquired a USB slice. TX assignment
+on that slice did not indicate transmission. During creation the radio reported
+READY and transient NOT_READY with OUT_OF_PA_RANGE and OUT_OF_BAND. The
+initial attempts stopped on unexpected state. The separate DAX client attempt
+stopped on an AMP:PG-XL reason. Post-disconnect observations matched the
+initial resource counts, APD status and RECEIVE with zero TX owner.
+The PGXL reported IDLE, which does not prove standby. The interlock reported
+20,000 ms, exceeding the project key limit. No transmitter was keyed, no
+waveform was registered and no APD, amplifier or route setting was written.
+
+The radio reported an active DAX IQ stream on channel 1 at 48 kHz. No datagrams
+for that stream reached the receiving socket in the observation windows.
+Ordinary display and remote RX audio reached the same client with the LAN
+keepalive. Root cause remains open. The audio stream produced 1,501 packets
+in eight seconds with consecutive modulo-16 counts, 1,052 bytes each,
+class 0x534c03e3 and type 3. This does not establish a type-1 RAW clock.
+User-space receive intervals ranged from 2.590 to 7.957 ms, median 5.333 ms,
+p95 5.753 ms and p99 6.360 ms. A sequence check cannot exclude losses that
+are multiples of 16. These times include host scheduling.
+
+Replay the 1,500 inter-arrival times, in nanoseconds, from the repository root.
+The fixture contains only timing, with no addresses, client IDs or audio.
+
+```sh
+"$B/main/aetherpd_bench" cadence tools/aetherpd-offline/rx-intervals-ns.txt
+```
+
+The bench repeats the interval sequence on a monotonic clock for the full
+synthetic run. It counts wakeup plus processing beyond 5.333 ms as a miss.
+All four legs had zero misses on the first host run. Both learned legs gave
+34 fits, zero flags and 663.51 samples of delay. USB IMD3 improved 24.86/19.44 dB
+and LSB 24.46/19.27 dB. Only arrival timing came from the radio. The signal,
+return, PA and sampler remain simulated. Actual DAX IQ delivery and fresh
+alignment across two network paths are prerequisites to a desktop RF proof.

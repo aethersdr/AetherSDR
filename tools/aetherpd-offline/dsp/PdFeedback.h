@@ -22,17 +22,20 @@ public:
         bool muted{}, fdx{};
         bool operator==(const Receiver&) const = default;
     };
+    enum class RadioApd { Unknown, Disabled, Enabled, Unsupported };
     struct Path {
         std::uint64_t key{};
         int sampler{}, channel{}, gain{};
         bool independent{}, borrowAllowed{}, receiveDuringTx{}, rate48{}, fdxRequired{}, fdxAvailable{};
-        bool nativeActive{}, smartSignalActive{}, waveformBusy{}, channelBusy{}, externalAmp{}, postAmp{}, lan{};
+        bool nativeActive{}, waveformBusy{}, channelBusy{}, externalAmp{}, postAmp{}, lan{};
+        RadioApd radioApd{RadioApd::Unknown};
     };
     std::optional<Receiver> prepare(const Path& path, Receiver current)
     {
         if (!path.lan || m_key || path.key <= m_previous || !current.identity || path.sampler <= 0 || path.channel <= 0
             || current.channel || path.channelBusy || path.waveformBusy || path.nativeActive
-            || path.smartSignalActive || !path.rate48 || !path.receiveDuringTx
+            || (path.radioApd != RadioApd::Disabled && path.radioApd != RadioApd::Unsupported)
+            || !path.rate48 || !path.receiveDuringTx
             || (!path.independent && !path.borrowAllowed) || (path.externalAmp && !path.postAmp)
             || (path.fdxRequired && !path.fdxAvailable)) {
             return {};

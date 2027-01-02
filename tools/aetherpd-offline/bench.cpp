@@ -127,6 +127,7 @@ void ownership()
         PdFeedback owner;
         PdFeedback::Path path{7, 2, 3, 0, independent, false, true, true};
         const PdFeedback::Receiver original{10, 1, 15, 0, 192000, false, false};
+        path.radioApd = PdFeedback::RadioApd::Disabled;
         check(!owner.prepare(path, original));
         path.lan = true;
         if (!independent) {
@@ -139,9 +140,11 @@ void ownership()
         path.nativeActive = true;
         check(!owner.prepare(path, original));
         path.nativeActive = false;
-        path.smartSignalActive = true;
+        path.radioApd = PdFeedback::RadioApd::Unknown;
         check(!owner.prepare(path, original));
-        path.smartSignalActive = false;
+        path.radioApd = PdFeedback::RadioApd::Enabled;
+        check(!owner.prepare(path, original));
+        path.radioApd = independent ? PdFeedback::RadioApd::Disabled : PdFeedback::RadioApd::Unsupported;
         path.waveformBusy = true;
         check(!owner.prepare(path, original));
         path.waveformBusy = false;
@@ -289,12 +292,14 @@ void speechReport(std::span<const std::complex<float>> signal, bool lower)
     check(report.figuresValid);
 }
 
-LinearityResult simulate(bool lower, bool learn, int toneStart, const QByteArray& voice, bool stress, bool sockets)
+LinearityResult simulate(bool lower, bool learn, int toneStart, const QByteArray& voice, bool stress, bool sockets,
+                         std::span<const qint64> intervals)
 {
     DesktopPd engine;
     PdFeedback owner;
     PdFeedback::Path path{42, 2, 3, 0, true, false, true, true};
     path.lan = true;
+    path.radioApd = PdFeedback::RadioApd::Disabled;
     const PdFeedback::Receiver original{10, 1, 15, 0, 192000, false, false};
     const auto requested = owner.prepare(path, original);
     check(requested && owner.ready(path.key, *requested));
@@ -369,7 +374,14 @@ LinearityResult simulate(bool lower, bool learn, int toneStart, const QByteArray
     }
     check(pcm.size() >= size_t(end * 128));
     Timings dispatch(end), cycle(end);
+    const auto epoch = std::chrono::steady_clock::now();
+    qint64 elapsedNs = 0;
+    int lateCycles = 0;
     for (int index = 0; index < end; ++index) {
+        if (!intervals.empty() && index > 0) {
+            elapsedNs += intervals[(index - 1) % intervals.size()];
+            std::this_thread::sleep_until(epoch + std::chrono::nanoseconds(elapsedNs));
+        }
         const auto cycleStart = std::chrono::steady_clock::now();
         Packet clock = packet(index, false);
         if (link) {
@@ -378,7 +390,7 @@ LinearityResult simulate(bool lower, bool learn, int toneStart, const QByteArray
         DesktopPd::Audio samples{};
         std::copy_n(pcm.begin() + index * 128, 128, samples.begin());
         const qint64 jitter = stress ? (index % 3 - 1) * 200000 : 0;
-        const qint64 now = 1000000 + qint64(index) * 5333333 + jitter;
+        const qint64 now = 1000000 + (intervals.empty() ? qint64(index) * 5333333 + jitter : elapsedNs);
         const auto start = std::chrono::steady_clock::now();
         check(wire.clockPacket(42, clock, now, 1000));
         audioTail[index % 4] = samples;
@@ -438,7 +450,10 @@ LinearityResult simulate(bool lower, bool learn, int toneStart, const QByteArray
             check(engine.feedback(raw));
         }
         cycle.record(index, cycleStart);
-        if (learn) {
+        if (!intervals.empty()) {
+            const auto deadline = epoch + std::chrono::nanoseconds(elapsedNs + 5333333);
+            lateCycles += std::chrono::steady_clock::now() >= deadline;
+        } else if (learn) {
             std::this_thread::sleep_for(std::chrono::milliseconds(brief ? 5 : 2));
         }
     }
@@ -454,6 +469,10 @@ LinearityResult simulate(bool lower, bool learn, int toneStart, const QByteArray
                      && status.flags == 0 && std::abs(status.delay - 663.5) < 2));
     dispatch.report("dispatch");
     cycle.report("cycle");
+    if (!intervals.empty()) {
+        std::cout << "paced cycle misses including wakeup " << lateCycles << '\n';
+        check(lateCycles == 0);
+    }
     if (!voice.isEmpty()) {
         speechReport(std::span(capture).subspan(kFrames * kSize), lower);
     } else if (learn) {
@@ -522,7 +541,22 @@ int main(int argc, char** argv)
     QByteArray voice;
     const bool stress = argc == 2 && std::string_view(argv[1]) == "stress";
     const bool sockets = argc == 2 && std::string_view(argv[1]) == "loopback";
-    check(argc <= 2);
+    std::vector<qint64> intervals;
+    if (argc == 3 && std::string_view(argv[1]) == "cadence") {
+        QFile file(QString::fromLocal8Bit(argv[2]));
+        check(file.open(QIODevice::ReadOnly) && file.size() <= 16384);
+        const QByteArray data = file.read(16385);
+        check(data.size() <= 16384);
+        for (const QByteArray& item : data.simplified().split(' ')) {
+            bool ok = false;
+            const qint64 ns = item.toLongLong(&ok);
+            check(ok && ns > 0 && ns <= 10000000);
+            intervals.push_back(ns);
+        }
+        check(intervals.size() == 1500);
+    } else {
+        check(argc <= 2);
+    }
     if (argc == 2 && !brief && !stress && !sockets) {
         QFile file(QString::fromLocal8Bit(argv[1]));
         check(file.open(QIODevice::ReadOnly) && file.size() == 468502);
@@ -535,8 +569,8 @@ int main(int argc, char** argv)
     faults();
     bool qualified = true;
     for (bool lower : {false, true}) {
-        const auto before = simulate(lower, false, toneStart, voice, stress, sockets);
-        const auto after = simulate(lower, true, toneStart, voice, stress, sockets);
+        const auto before = simulate(lower, false, toneStart, voice, stress, sockets, intervals);
+        const auto after = simulate(lower, true, toneStart, voice, stress, sockets, intervals);
         check(std::abs(before.tone1.powerDb - after.tone1.powerDb) < .25);
         check(std::abs(before.tone2.powerDb - after.tone2.powerDb) < .25);
         for (size_t i = 0; i < before.products.size(); ++i) {
