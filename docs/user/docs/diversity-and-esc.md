@@ -133,7 +133,7 @@ With the second antenna alone, ESC goes off, the main slice is muted and the lin
 - **When you save a global profile here**, Auto ESC turns itself off first, or the profile would keep its second panadapter
 - **Compare** plays the better antenna alone, so you can hear what Auto ESC gains. Click it again to go back. Retuning or transmitting also ends it
 
-Auto ESC needs two free DAX IQ channels, and one panadapter and one slice the radio isn't using. It gives them back when it is turned off. If something is missing, the page says what. It also turns itself off, and says why, when the radio's IQ comes without time stamps or the sample rate of one of its DAX IQ channels is changed elsewhere. It doesn't run with a [KiwiSDR](./kiwisdr-and-web-888.md) on the same panadapter.
+Auto ESC needs two free DAX IQ channels, which it picks by itself, and one panadapter and one slice the radio isn't using. It gives them back when it is turned off. If something is missing, the page says what. It also turns itself off, and says why, when you change the band, when the radio's IQ comes without time stamps or the sample rate of one of its DAX IQ channels is changed elsewhere. It doesn't run with a [KiwiSDR](./kiwisdr-and-web-888.md) on the same panadapter.
 
 **After a crash** AetherSDR gives back what Auto ESC had borrowed, about 4 seconds after the next connection: it removes the leftover panadapter, frees the DAX IQ channel and unmutes the main slice. Anything you have changed since then stays as it is. Until that is done, **Auto ESC** is dimmed and the page says "One moment". AetherSDR makes a note for this before it borrows anything; if it can't write its settings, Auto ESC doesn't start.
 

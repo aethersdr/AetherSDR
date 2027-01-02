@@ -114,6 +114,7 @@ struct TxLinearityReplay : AetherSDR::PanControlFixture {
         // An injected backend is not wired to TransmitModel by RadioModel.
         QObject::connect(backend, &IRadioBackend::transmitChanged, &radio,
                          [this](const TransmitDelta& delta) { radio.transmitModel().applyChanges(delta); });
+        status(QStringLiteral("radio"), {{"model", "FLEX-8600"}});
         publish(pan);
         status(QStringLiteral("display pan %1").arg(pan), {{"rxant", "ANT1"}});
         status(QStringLiteral("slice 0"),

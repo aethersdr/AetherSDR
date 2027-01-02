@@ -1772,6 +1772,8 @@ signals:
     // load deferral, so clients can order dependent radio commands around the
     // real `display pan set ... band=...` write.
     void panBandAboutToDispatch(const QString& panId);
+    // The same for a new center, in MHz as the radio gets it.
+    void panCenterAboutToDispatch(const QString& panId, double centerMhz);
     // Emitted synchronously by removePanadapter() just before the remove
     // command, while the pan can still be written to.
     void panAboutToRemove(const QString& panId);

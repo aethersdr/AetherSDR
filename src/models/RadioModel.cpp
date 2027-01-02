@@ -7891,6 +7891,10 @@ bool RadioModel::dispatchPanCenterBandwidth(const QString& panId,
     const RadioControlSession session = controlSession();
     const quint64 before = pan->geometryRevision();
     const quint64 ownership = pan->ownershipRevision();
+    if (hasCenter) {
+        emit panCenterAboutToDispatch(panId, centerMhz);
+        if (!alive || !pan || !controlSessionCurrent(session) || panadapter(panId) != pan) { return false; }
+    }
     const quint64 intentRevision = pan->displayIntentRevision(PanDisplayField::Geometry) + 1;
     const bool localSpan = shapesDisplayRatesLocally();
     const bool confirmed = confirmsReceiveControls();

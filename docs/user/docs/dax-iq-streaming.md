@@ -12,7 +12,7 @@ applies_to: ["FlexRadio"]
 
 :::
 
-DAX IQ delivers raw I/Q samples from the radio's digital down-converter to other SDR programs. Regular [DAX Virtual Audio](./dax-virtual-audio.md) carries demodulated audio from a slice; DAX IQ carries the unprocessed complex signal of a **panadapter**, before any mode, filter or AGC. AetherSDR offers **four IQ channels** at 24, 48, 96 or 192 kHz, depending on the radio model. DAX IQ is a FlexRadio feature.
+DAX IQ delivers raw I/Q samples from the radio's digital down-converter to other SDR programs. Regular [DAX Virtual Audio](./dax-virtual-audio.md) carries demodulated audio from a slice; DAX IQ carries the unprocessed complex signal of a **panadapter**, before any mode, filter or AGC. A radio has **two or four IQ channels** at 24, 48, 96 or 192 kHz, depending on the model. DAX IQ is a FlexRadio feature.
 
 Typical uses:
 
@@ -92,8 +92,8 @@ Higher rates use more of the radio's resources and more network bandwidth.
 - FLEX-6300, FLEX-6400/6400M, FLEX-8400/8400M and AU-510/510M support 24, 48 and 96 kHz.
 - FLEX-6500, FLEX-6600/6600M, FLEX-6700/6700R, FLEX-8600/8600M, AU-520/520M, ML-9600/W/X, MLS-9601, CL-9300, CLS-9301 and RT-2122 also support 192 kHz.
 - Until a supported model is identified, IQ rate selection and stream creation are unavailable. TCI rate requests follow the same model limits.
-- The radio reports how many IQ channels it can supply; four is the maximum.
-- Receivers on the same panadapter share that panadapter's IQ stream, so four independent band views need four panadapters.
+- FLEX-6300, FLEX-6400/6400M, FLEX-8400/8400M, AU-510/510M and RT-2122 have two IQ channels, the others four. AetherSDR lists four on every model.
+- Receivers on the same panadapter share that panadapter's IQ stream, so each independent band view needs its own panadapter.
 
 ## Troubleshooting
 

@@ -351,8 +351,10 @@ private:
     struct Freeing {
         QString panId;
         int     channel{0};
+        int     back{0};   // what the panadapter is set to then
     };
     std::optional<Freeing> m_freeing;
+    std::optional<Freeing> m_cleared;   // the operator's channel, given back after use
     bool m_freeAskedAgain{false};
     QTimer* m_freeingDeadline{nullptr};
     QMetaObject::Connection m_freeingConn;
