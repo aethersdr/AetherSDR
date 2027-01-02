@@ -428,3 +428,46 @@ be used as a waveform arrival test. The client restored USB, removed its
 panadapter and registration and confirmed the initial receive resource counts.
 This proves only RX ingress. It does not establish TX timing, complex return
 acceptance, TX filter bandwidth or RF safety.
+
+## Simultaneous LAN capture and paired timing replay
+
+A second operator-authenticated temporary rule on the same socket allowed
+11.995 s of overlapping RX. The rule was removed. During the common capture
+there were 2,250 RAW RX frames and 3,273 DAX IQ packets. Neither stream
+had a count discontinuity. All IQ radio timestamps were continuous to half
+a sample. Host intervals in milliseconds were as follows.
+
+| RX stream | Minimum | Median | p95 | p99 | Maximum |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| RAW | 1.999 | 5.332 | 5.697 | 6.172 | 8.753 |
+| DAX IQ | 0.006 | 3.659 | 4.078 | 4.339 | 7.792 |
+
+Of 2,249 intervals between waveform arrivals, 1,226 contained one IQ packet,
+1,021 contained two, one contained three and one contained none. A receiver
+cannot assume two feedback datagrams per waveform clock. The IQ file yielded
+4,500 full blocks and 48 remaining pairs. The owned slice returned to USB
+and both the stream and the RAW registration were removed. A new subscription
+reported RECEIVE with no TX owner, four available slices and panadapters,
+all 16 IQ capacity units available, APD disabled and PGXL in standby.
+
+```sh
+"$B/main/aetherpd_bench" paired tools/aetherpd-offline/paired-intervals-ns.txt
+```
+
+The timing file contains the two successive series in the order above.
+Each begins with its first arrival relative to the first RAW arrival, then
+the intervals between successive packets, all in nanoseconds. No absolute
+clock, device identifier or RF samples are included. The short synthetic
+test uses the first 1,812 clocks. It paces RAW by the host clock, groups
+feedback arriving before the next clock and passes each packet its modeled
+arrival time. IQ delivery is shifted by two nominal waveform slots so the
+synthetic PA can produce samples first. This choice is a simulation input.
+It does not measure the desktop-to-radio path or prove alignment under TX.
+
+The first paired simulation processed 2,634 IQ datagrams per leg and used
+at most 752 of 1,024 queued pairs. Each stop discarded 288 pending pairs.
+USB IMD3 improved 26.44/20.39 dB and LSB 27.08/20.50 dB. Both learned legs
+had 13 fits, zero flags and 663.51 samples of synthetic delay. No cycle
+misses were measured including wakeup. Both orders above IMD3 improved on
+both sides. Neither simulated regression limits nor the recorded RX levels
+are RF trip limits. No physical TX or amplifier correction has been tested.

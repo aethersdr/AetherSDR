@@ -382,8 +382,52 @@ void speechReport(std::span<const std::complex<float>> signal, bool lower)
     check(report.figuresValid);
 }
 
+// Two waveform slots of synthetic buffering allow the modeled PA to produce
+// samples before their scheduled delivery. This is not a measured TX delay.
+class PairedDelivery {
+public:
+    void append(const Packet& packet)
+    {
+        check(m_pending + 128 <= m_bytes.size() / 8);
+        std::memcpy(m_bytes.data() + m_pending * 8, packet.data() + 28, 128 * 8);
+        m_pending += 128;
+        m_peak = std::max(m_peak, m_pending);
+    }
+
+    void deliverBefore(qint64 next, std::span<const qint64> times, FlexPdPackets& wire, DesktopPd& engine)
+    {
+        while (m_index < times.size() && times[m_index] < next) {
+            check(m_pending >= kPairs);
+            std::array<unsigned char, 32 + kPairs * 8> frame{};
+            const Packet header = packet(int(m_index), true);
+            std::copy_n(header.begin(), 28, frame.begin());
+            qToBigEndian<quint32>(0x1c600000u | ((m_index & 15) << 16) | frame.size() / 4, frame.data());
+            const quint64 ps = m_index * kPairs * 1000000000000ULL / 48000;
+            qToBigEndian<quint32>(100 + ps / 1000000000000ULL, frame.data() + 16);
+            qToBigEndian<quint64>(ps % 1000000000000ULL, frame.data() + 20);
+            std::copy_n(m_bytes.begin(), kPairs * 8, frame.begin() + 28);
+            check(wire.feedback(42, frame, 1000000 + times[m_index], 2000,
+                                [&](const DesktopPd::SampleBlock& block) { return engine.feedback(block); }));
+            ++m_index;
+            m_pending -= kPairs;
+            std::memmove(m_bytes.data(), m_bytes.data() + kPairs * 8, m_pending * 8);
+        }
+    }
+
+    void report() const
+    {
+        std::cout << "paired IQ packets " << m_index << " peak queued pairs " << m_peak
+                  << " discarded at stop " << m_pending << '\n';
+    }
+
+private:
+    static constexpr size_t kPairs = 176;
+    std::array<unsigned char, 1024 * 8> m_bytes{};
+    size_t m_index{}, m_pending{}, m_peak{};
+};
+
 LinearityResult simulate(bool lower, bool learn, int toneStart, const QByteArray& voice, bool stress, bool sockets,
-                         std::span<const qint64> intervals)
+                         std::span<const qint64> intervals, std::span<const qint64> iqTimes)
 {
     DesktopPd engine;
     PdFeedback owner;
@@ -463,6 +507,7 @@ LinearityResult simulate(bool lower, bool learn, int toneStart, const QByteArray
         }
     }
     check(pcm.size() >= size_t(end * 128));
+    PairedDelivery paired;
     Timings dispatch(end), cycle(end);
     const auto epoch = std::chrono::steady_clock::now();
     qint64 elapsedNs = 0;
@@ -531,6 +576,10 @@ LinearityResult simulate(bool lower, bool learn, int toneStart, const QByteArray
                 }
 
             }
+            if (!iqTimes.empty()) {
+                paired.append(feedback);
+                continue;
+            }
             if (link) {
                 link->transfer(feedback, false);
             }
@@ -538,6 +587,9 @@ LinearityResult simulate(bool lower, bool learn, int toneStart, const QByteArray
                 tail[raw.index % 10] = raw;
                 return engine.feedback(raw);
             }));
+        }
+        if (!iqTimes.empty()) {
+            paired.deliverBefore(elapsedNs + intervals[index], iqTimes, wire, engine);
         }
         cycle.record(index, cycleStart);
         if (!intervals.empty()) {
@@ -565,6 +617,8 @@ LinearityResult simulate(bool lower, bool learn, int toneStart, const QByteArray
     }
     if (!voice.isEmpty()) {
         speechReport(std::span(capture).subspan(kFrames * kSize), lower);
+    } else if (!iqTimes.empty()) {
+        paired.report();
     } else if (learn) {
         // Keep the transport counters continuous. Slip the sampler contents by
         // one 128-sample drive block relative to the replayed last four blocks.
@@ -630,24 +684,37 @@ int main(int argc, char** argv)
         return EXIT_SUCCESS;
     }
     const std::string_view mode = argc == 2 ? argv[1] : "";
-    const bool brief = mode == "short" || mode == "late";
+    const bool paired = argc == 3 && std::string_view(argv[1]) == "paired";
+    const bool brief = paired || mode == "short" || mode == "late";
     const int toneStart = brief ? (mode == "late" ? 725 : 650) : 950;
     QByteArray voice;
     const bool stress = argc == 2 && std::string_view(argv[1]) == "stress";
     const bool sockets = argc == 2 && std::string_view(argv[1]) == "loopback";
-    std::vector<qint64> intervals;
-    if (argc == 3 && std::string_view(argv[1]) == "cadence") {
+    std::vector<qint64> intervals, iqTimes;
+    if (paired || (argc == 3 && std::string_view(argv[1]) == "cadence")) {
         QFile file(QString::fromLocal8Bit(argv[2]));
-        check(file.open(QIODevice::ReadOnly) && file.size() <= 16384);
-        const QByteArray data = file.read(16385);
-        check(data.size() <= 16384);
-        for (const QByteArray& item : data.simplified().split(' ')) {
+        check(file.open(QIODevice::ReadOnly) && file.size() <= 65536);
+        const QByteArray data = file.read(65537);
+        check(data.size() <= 65536);
+        const auto items = data.simplified().split(' ');
+        constexpr qsizetype kClocks = 2250;
+        constexpr qsizetype kDaxPackets = 3273;
+        constexpr qint64 kBufferNs = 2LL * 128 * 1000000000 / 24000;
+        check(items.size() == (paired ? kClocks + kDaxPackets : 1500));
+        for (qsizetype i = 0; i < items.size(); ++i) {
             bool ok = false;
-            const qint64 ns = item.toLongLong(&ok);
-            check(ok && ns > 0 && ns <= 10000000);
-            intervals.push_back(ns);
+            const qint64 ns = items[i].toLongLong(&ok);
+            check(ok && ns >= -10000000 && ns <= 10000000);
+            if (paired && i == 0) {
+                check(ns == 0);
+            } else if (paired && i >= kClocks) {
+                check(i == kClocks || ns > 0);
+                iqTimes.push_back((i == kClocks ? kBufferNs : iqTimes.back()) + ns);
+            } else {
+                check(ns > 0);
+                intervals.push_back(ns);
+            }
         }
-        check(intervals.size() == 1500);
     } else {
         check(argc <= 2);
     }
@@ -664,8 +731,8 @@ int main(int argc, char** argv)
     faults();
     bool qualified = true;
     for (bool lower : {false, true}) {
-        const auto before = simulate(lower, false, toneStart, voice, stress, sockets, intervals);
-        const auto after = simulate(lower, true, toneStart, voice, stress, sockets, intervals);
+        const auto before = simulate(lower, false, toneStart, voice, stress, sockets, intervals, iqTimes);
+        const auto after = simulate(lower, true, toneStart, voice, stress, sockets, intervals, iqTimes);
         check(std::abs(before.tone1.powerDb - after.tone1.powerDb) < .25);
         check(std::abs(before.tone2.powerDb - after.tone2.powerDb) < .25);
         for (size_t i = 0; i < before.products.size(); ++i) {
