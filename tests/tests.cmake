@@ -8202,6 +8202,13 @@ target_include_directories(hl2_drive_ceiling_test PRIVATE src tests)
 target_link_libraries(hl2_drive_ceiling_test PRIVATE aethercore Qt6::Core Qt6::Network Qt6::Test)
 add_test(NAME hl2_drive_ceiling_test COMMAND hl2_drive_ceiling_test)
 
+# Client transverters on the HL2 (#6472): one open slice, IF inside the tuning
+# range, and the Max Power held on every drive path. No sockets, nothing keyed.
+add_executable(hl2_client_transverter_test tests/hl2_client_transverter_test.cpp)
+target_include_directories(hl2_client_transverter_test PRIVATE src tests)
+target_link_libraries(hl2_client_transverter_test PRIVATE aethercore Qt6::Core Qt6::Network Qt6::Test)
+add_test(NAME hl2_client_transverter_test COMMAND hl2_client_transverter_test)
+
 # CAT, rigctl, TCI and TransmitModel drive edits reach the one backend verb the
 # ceiling holds; backends without a watts-to-drive mapping hold nothing.
 add_executable(transmit_drive_ceiling_seam_test tests/transmit_drive_ceiling_seam_test.cpp)

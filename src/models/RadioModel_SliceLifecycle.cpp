@@ -111,6 +111,10 @@ quint64 RadioModel::createSlice(const SliceCreateRequest& request, QObject* repl
         }
     }
     if (slices().size() + reserved >= maxSlices()) { return refuse(); }
+    if (const QString why = clientTransverterSecondSliceRefusal(); !why.isEmpty()) {
+        emitInterlockNotification(why, QStringLiteral("xvtr-slices"));
+        return refuse();
+    }
 
     compactSliceRetirements();
     const auto pending = std::make_shared<PendingSliceCreate>();

@@ -1011,6 +1011,10 @@ public:
     // drive path; the held percent comes back as TransmitDelta::driveCeiling*.
     virtual void setTransmitDriveCeiling(const TransmitDriveCeiling& ceiling) { Q_UNUSED(ceiling); }
 
+    // The most RF power, in percent, any drive path may write (an active client
+    // transverter's Max Power); 0 = none. Owner thread. Lowering applies at once.
+    virtual void setTransmitPowerCap(int percent) { Q_UNUSED(percent); }
+
     // The operator's CW pitch, in Hz (TransmitModel's range: 100..6000). A
     // host-demodulating backend needs it to place its passband: the marker sits on
     // the signal and the receiver produces the pitch from a BFO (see

@@ -144,6 +144,7 @@ public:
     void setTxPower(int percent) override;
     void setTunePower(int percent) override;
     void setTransmitDriveCeiling(const TransmitDriveCeiling& ceiling) override;
+    void setTransmitPowerCap(int percent) override;
     void setTxFilter(int lowHz, int highHz) override;
     void setMicGain(int level) override;
     void setTune(bool on, int tunePowerPercent, const AetherSDR::TxCoordinator::Operation& operation, const AetherSDR::TxCoordinator::Completion& completion = {}) override;
@@ -716,6 +717,12 @@ private:
     // Applies a raise or lift refreshDriveCeiling() deferred while transmitting.
     void applyOwedDriveCeiling();
     bool m_driveCeilingRaiseOwed = false;
+    // IRadioBackend::setTransmitPowerCap(): 0 = none. A raise or lift asked for
+    // while transmitting waits in m_powerCapOwed (-1 = nothing owed).
+    int m_powerCapPercent = 0;
+    int m_powerCapOwed = -1;
+    [[nodiscard]] int reportedDrivePercent(int percent) const noexcept;
+    void reportDrive();
     hl2::TxRoute m_txRoute = hl2::TxRoute::Ant;
     static constexpr int kRf1StartDrivePercent = 0;
     int m_rf1DrivePercent = kRf1StartDrivePercent;

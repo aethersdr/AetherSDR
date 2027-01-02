@@ -1971,6 +1971,13 @@ RadioCapabilities Hl2Backend::capabilities() const
     c.canCreateSlices = false;
     c.maxSlices = ceiling;
     c.maxPanadapters = ceiling;
+    {
+        // No transverter list in the radio; RadioModel holds them (#6472).
+        ClientTransverterSupport xvtr;
+        xvtr.singleOpenSliceSuffices = true;
+        xvtr.ifWithinTuningRange = true;
+        c.clientTransverters = xvtr;
+    }
     for (const int rate : kIqSampleRatesHz)
         c.sampleRatesHz.append(rate);
     PanSpanModel span;
@@ -4332,6 +4339,48 @@ void Hl2Backend::applyOwedDriveCeiling()
     if (m_driveCeilingRaiseOwed && !transmittingForDriveCeiling()) {
         refreshDriveCeiling();
     }
+    if (m_powerCapOwed >= 0 && !transmittingForDriveCeiling()) {
+        setTransmitPowerCap(m_powerCapOwed);
+    }
+}
+
+void Hl2Backend::setTransmitPowerCap(int percent)
+{
+    const int cap = std::clamp(percent, 0, 100);
+    // A lower cap applies at once; a raise or a lift waits for the end of the over.
+    const bool raises = m_powerCapPercent > 0 && (cap == 0 || cap > m_powerCapPercent);
+    if (raises && transmittingForDriveCeiling()) {
+        m_powerCapOwed = cap;
+        return;
+    }
+    m_powerCapOwed = -1;
+    if (cap == m_powerCapPercent) {
+        return;
+    }
+    m_powerCapPercent = cap;
+    if (m_driveRequestPercent >= 0) {
+        setTxDriveLevel(driveLevelFor(m_driveRequestPercent));
+    }
+    qCInfo(lcHl2) << "HL2: transmit power cap"
+                  << (cap > 0 ? QString::number(cap) + QStringLiteral(" %") : QStringLiteral("none"));
+    reportDrive();
+}
+
+int Hl2Backend::reportedDrivePercent(int percent) const noexcept
+{
+    return m_powerCapPercent > 0 ? std::min(percent, m_powerCapPercent) : percent;
+}
+
+void Hl2Backend::reportDrive()
+{
+    // The HL2 has no power readback: this is the drive setting the host writes,
+    // after the power cap, not a measurement.
+    if (!m_connected) {
+        return;
+    }
+    TransmitDelta delta;
+    delta.rfPower = reportedDrivePercent(operatorDrivePercent());
+    emit transmitChanged(delta);
 }
 
 std::uint32_t Hl2Backend::ncoCommandHz(double trueHz) const noexcept
@@ -5182,6 +5231,9 @@ int Hl2Backend::driveLevelFor(int percent) const noexcept
     if (m_heldCeilingPercent) {
         clamped = std::min(clamped, *m_heldCeilingPercent);
     }
+    if (m_powerCapPercent > 0) {
+        clamped = std::min(clamped, m_powerCapPercent);
+    }
     return clamped * kTxDriveMax / 100;
 }
 
@@ -5244,7 +5296,7 @@ void Hl2Backend::applyTxRoute(hl2::TxRoute next)
     qCInfo(lcHl2) << "HL2: TX output" << txRouteToken(next) << "— drive" << percent << '%'
                   << (next == hl2::TxRoute::Rf1 ? "(PA off; RF1's own drive)" : "(band drive)");
     TransmitDelta delta;
-    delta.rfPower = percent;
+    delta.rfPower = reportedDrivePercent(percent);
     emit transmitChanged(delta);
     for (int ddc = 0; ddc < static_cast<int>(m_rx.size()); ++ddc) {
         emitSliceState(ddc, true);
@@ -5269,7 +5321,7 @@ void Hl2Backend::onMetisTxRouteRefused(int actual)
         m_txRoute = route;
         applyDrive(operatorDrivePercent());
         TransmitDelta delta;
-        delta.rfPower = operatorDrivePercent();
+        delta.rfPower = reportedDrivePercent(operatorDrivePercent());
         emit transmitChanged(delta);
         notifyOperatingStateChanged();
     }
@@ -5369,6 +5421,7 @@ void Hl2Backend::setTxPower(int percent)
             return;
         }
         m_rf1DrivePercent = clamped;
+        reportDrive();
         if (m_tuning || (m_rfDriveOwed && m_txTailPending)) {
             return;
         }
@@ -5376,9 +5429,14 @@ void Hl2Backend::setTxPower(int percent)
         applyDrive(m_rf1DrivePercent);
         return;
     }
+    // Under a power cap the setting belongs to the transverter, not to the band.
     const bool operatorChange = !m_applyingBandMemory
-                                && clamped != m_rfPowerPercent;
+                                && clamped != m_rfPowerPercent
+                                && m_powerCapPercent == 0;
     m_rfPowerPercent = clamped;
+    if (!m_applyingBandMemory) {
+        reportDrive();
+    }
     if (operatorChange) {
         if (!m_currentBandKey.isEmpty())
             m_driveByBand.insert(m_currentBandKey, m_rfPowerPercent);
@@ -6474,7 +6532,7 @@ void Hl2Backend::applyRestoredState(const RestoredRadioState& state)
     }
     if (wasRf1 && m_txRoute == hl2::TxRoute::Ant) {
         TransmitDelta delta;
-        delta.rfPower = m_rfPowerPercent;
+        delta.rfPower = reportedDrivePercent(m_rfPowerPercent);
         emit transmitChanged(delta);
     }
 
@@ -7142,7 +7200,9 @@ void Hl2Backend::rememberCurrentBandState()
             m_lnaGainDb, m_lnaSessionPin,
             m_lnaDbByBand.contains(m_currentBandKey),
             m_lnaDbByBand.value(m_currentBandKey)));
-    m_driveByBand.insert(m_currentBandKey, m_rfPowerPercent);
+    if (m_powerCapPercent == 0) {
+        m_driveByBand.insert(m_currentBandKey, m_rfPowerPercent);
+    }
 }
 
 void Hl2Backend::applyPerBandStateFor(double freqHz, const char* reason)
@@ -7176,7 +7236,7 @@ void Hl2Backend::applyPerBandStateFor(double freqHz, const char* reason)
         setTxPower(drive);
         m_applyingBandMemory = false;
         TransmitDelta delta;
-        delta.rfPower = drive;
+        delta.rfPower = reportedDrivePercent(drive);
         emit transmitChanged(delta);
     }
     applyTuneMemoryFor(newBand);
@@ -7196,7 +7256,7 @@ void Hl2Backend::seedConnectDrive()
             m_rfPowerPercent = drive;
             if (m_txRoute == hl2::TxRoute::Ant) {
                 TransmitDelta delta;
-                delta.rfPower = drive;
+                delta.rfPower = reportedDrivePercent(drive);
                 emit transmitChanged(delta);
             }
         }
@@ -7204,7 +7264,7 @@ void Hl2Backend::seedConnectDrive()
     }
     if (m_txRoute == hl2::TxRoute::Rf1) {
         TransmitDelta delta;
-        delta.rfPower = m_rf1DrivePercent;
+        delta.rfPower = reportedDrivePercent(m_rf1DrivePercent);
         emit transmitChanged(delta);
     }
 }
@@ -7263,7 +7323,7 @@ void Hl2Backend::pushInitialState()
                 setTxPower(drive);
                 m_applyingBandMemory = false;
                 TransmitDelta delta;
-                delta.rfPower = drive;
+                delta.rfPower = reportedDrivePercent(drive);
                 emit transmitChanged(delta);
             }
             if (m_tunePowerPercent >= 0) {
