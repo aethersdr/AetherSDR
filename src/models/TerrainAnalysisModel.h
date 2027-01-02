@@ -1,6 +1,7 @@
 #pragma once
 
 #include "core/terrain/TerrainAnalysis.h"
+#include "core/terrain/TerrainAntennaFile.h"
 #include "core/terrain/TerrainElevationSource.h"
 #include "core/terrain/TerrainProfileFile.h"
 
@@ -32,6 +33,8 @@ public:
     struct Station {
         double frequencyMhz{14.2};
         TerrainAntenna antenna{TerrainAntenna::Dipole};
+        // The model for OwnModel is the one from useAntennaFile().
+        TerrainAntennaOptions options;
         std::vector<TerrainAntennaElement> elements{{50.0, false}};
         TerrainGround ground;
         TerrainModel method{TerrainModel::FullWave};
@@ -47,6 +50,11 @@ public:
     ~TerrainAnalysisModel() override;
 
     void setStation(const Station& station);
+
+    // Keeps the antenna only if the file was read without an error. The result
+    // comes without its model.
+    AntennaFileResult useAntennaFile(const QByteArray& data);
+    bool hasAntennaFile() const { return m_antennaFile != nullptr; }
 
     void useLevelGround();
     // The terrain changes only if the file was read without an error.
@@ -99,6 +107,7 @@ private:
     QTimer m_settle;
 
     Station m_station;
+    std::shared_ptr<const NecModel> m_antennaFile;
     Source m_source{Source::Level};
     std::vector<TerrainPoint> m_profile;
     double m_bearing{0.0};

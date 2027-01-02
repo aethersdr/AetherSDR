@@ -8,6 +8,7 @@
 #include <QTimer>
 
 #include <array>
+#include <functional>
 #include <optional>
 
 class QButtonGroup;
@@ -43,6 +44,7 @@ private:
         // What is calculated with. The knob shows it in the chosen units, and
         // changing those must not round the antenna to another height.
         double feet{0.0};
+        double mostFeet{kTerrainMaxElementFt};
         LightKnob* knob{nullptr};
         QString keys; // the knob's own description of its keys
         QPushButton* reversed{nullptr};  // none for the first
@@ -64,6 +66,8 @@ private:
     QLayout* makeControls();
 
     void openFile();
+    void openAntennaFile();
+    void complain(const QString& title, const QString& text);
     // `turning` the terrain on show says nothing unless it fails.
     void fetchMap(bool turning);
     void setMapStatus(const QString& text, bool warning);
@@ -71,8 +75,15 @@ private:
     void setMetric(bool metric);
     void showUnits();
     void pushStation();
+    // The settings of this type of antenna, where Height 2 to 4 would be if it
+    // cannot be stacked.
+    void showAntennaSettings();
     [[nodiscard]] TerrainAntenna antenna() const;
-    // Verticals take the full wave; the operator's own choice waits here.
+    [[nodiscard]] TerrainAntennaOptions antennaOptions() const;
+    [[nodiscard]] QString antennaText() const;  // with its settings
+    [[nodiscard]] QString antennaNote() const;  // what to know about its curve
+    [[nodiscard]] QString problemText() const;  // why there is no curve
+    // Wires take the full wave; the operator's own choice waits here.
     std::optional<int> m_methodBefore;
     // Whether this antenna type uses that height, and has one there.
     [[nodiscard]] bool takesHeight(std::size_t index) const;
@@ -85,7 +96,11 @@ private:
     double perFoot() const;
     QString heightUnit() const;
     QString heightText(double shown) const;  // in the units shown
+    [[nodiscard]] double lowestFirst() const;
     void setHeight(std::size_t index, double feet);
+    void setLength(double feet);
+    void makeFeetKnob(Height& height, const QString& label, const QString& id, const QString& name,
+                      double mostFeet, const QString& atZero, std::function<void(double)> set);
     QString curveName() const;
 
     TerrainAnalysisModel* m_model;
@@ -114,6 +129,20 @@ private:
     LightKnob* m_frequency{nullptr};
     LightCombo* m_antenna{nullptr};
     std::array<Height, kTerrainMaxElements> m_heights;
+    // A file's antenna has a Height 1 of its own, as the file may already have
+    // it at the right height. The one that is not in use waits here.
+    bool m_isFilesHeight{false};
+    double m_otherHeightFt{0.0};
+    LightCombo* m_cutFor{nullptr};
+    QWidget* m_cutForCell{nullptr};
+    LightKnob* m_turned{nullptr};
+    Height m_length;  // of a vertical; 0 is a quarter wave
+    LightKnob* m_radials{nullptr};
+    LightKnob* m_ownGain{nullptr};
+    QPushButton* m_antennaFile{nullptr};
+    QWidget* m_antennaFileCell{nullptr};
+    QLabel* m_antennaFileCaption{nullptr};
+    QString m_antennaFileName;
     LightCombo* m_soil{nullptr};
     LightKnob* m_conductivity{nullptr};
     LightKnob* m_permittivity{nullptr};

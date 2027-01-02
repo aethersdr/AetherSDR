@@ -24,7 +24,7 @@ bool expect(bool condition, const char* label)
 // resistance, and the solutions below are for a fixed 2.15 dBi.
 double dipoleField(const TerrainRequest& request)
 {
-    return std::abs(terrainAntennaSources(request).front().field(0.0));
+    return std::abs(terrainAntennaSources(request).horizontal.front().field(0.0));
 }
 
 double atFixedGain(const TerrainRequest& request, double gainDbi)

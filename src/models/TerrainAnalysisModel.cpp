@@ -71,6 +71,17 @@ void TerrainAnalysisModel::setStation(const Station& station)
     schedule();
 }
 
+AntennaFileResult TerrainAnalysisModel::useAntennaFile(const QByteArray& data)
+{
+    AntennaFileResult result = parseAntennaFile(data);
+    if (result.error == AntennaFileError::None) {
+        m_antennaFile = std::make_shared<const NecModel>(std::move(result.model));
+        schedule();
+    }
+    result.model = {};
+    return result;
+}
+
 void TerrainAnalysisModel::useLevelGround()
 {
     setProfile({{0.0, 0.0}, {kLevelDistanceFt, 0.0}}, Source::Level);
@@ -184,6 +195,8 @@ void TerrainAnalysisModel::calculate()
     request.frequencyMhz = m_station.frequencyMhz;
     request.ground = m_station.ground;
     request.antenna = m_station.antenna;
+    request.options = m_station.options;
+    request.options.model = m_antennaFile;
     request.elements = m_station.elements;
     request.model = m_station.method;
 

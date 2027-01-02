@@ -46,8 +46,10 @@ namespace {
 constexpr double kMetersPerFoot = 0.3048;
 constexpr int kMaxKept = 4;
 constexpr double kLowestMhz = 1.8;
-constexpr double kQuarterWaveFtMhz = 983.5712 / 4.0;
 constexpr double kHighestMhz = 54.0;
+constexpr double kMaxVerticalFt = 350.0;
+// Fewer than this on the ground, and how they lie matters.
+constexpr int kFewRadials = 8;
 
 struct Soil {
     const char* name;
@@ -287,7 +289,7 @@ TerrainAnalysisWindow::TerrainAnalysisWindow(RadioModel* radio, QWidget* parent)
     root->addWidget(words(tr(
         "Experimental: results do not match every published HFTA example. The terrain is a slice "
         "in one direction, with no trees, buildings or ground to the sides. Only the forward "
-        "direction is traced, which matters for a dipole. The Yagis are typical single-band designs: "
+        "direction is traced, which matters for a dipole. The antennas are typical designs: "
         "yours may have another gain. Antennas lower than a tenth of a wavelength are less certain. "
         "The soil is the same all the way, so a vertical near the sea can be much stronger at low "
         "angles, and the ground under the antenna is taken as level. "
@@ -338,6 +340,7 @@ TerrainAnalysisWindow::TerrainAnalysisWindow(RadioModel* radio, QWidget* parent)
     });
 
     m_loading = false;
+    m_otherHeightFt = m_heights[0].feet;
     showUnits();
     syncRadioPosition();
     showSource(m_model->source());
@@ -574,21 +577,31 @@ QLayout* TerrainAnalysisWindow::makeControls()
     m_antenna->setObjectName(QStringLiteral("terrainAntenna"));
     m_antenna->setAccessibleName(tr("Antenna type"));
     m_antenna->setAccessibleDescription(
-        tr("Yagis are typical single-band designs. Verticals are a quarter wavelength tall: on the "
-           "ground with many radials, or over four radials in the air."));
+        tr("The antennas are typical designs. For your own, enter its gain or open a NEC file."));
     m_antenna->setToolTip(m_antenna->accessibleDescription());
     const auto add = [this](const QString& name, TerrainAntenna type) {
         m_antenna->addItem(name, static_cast<int>(type));
     };
     add(tr("Dipole"), TerrainAntenna::Dipole);
+    add(tr("Inverted V"), TerrainAntenna::InvertedV);
+    add(tr("End-fed half wave"), TerrainAntenna::EndFedHalfWave);
+    add(tr("Off-center-fed dipole"), TerrainAntenna::OffCenterFed);
+    add(tr("Horizontal loop"), TerrainAntenna::HorizontalLoop);
     add(tr("2-element Yagi"), TerrainAntenna::Yagi2);
     add(tr("3-element Yagi"), TerrainAntenna::Yagi3);
     add(tr("4-element Yagi"), TerrainAntenna::Yagi4);
     add(tr("5-element Yagi"), TerrainAntenna::Yagi5);
     add(tr("6-element Yagi"), TerrainAntenna::Yagi6);
     add(tr("8-element Yagi"), TerrainAntenna::Yagi8);
+    add(tr("Hexbeam"), TerrainAntenna::Hexbeam);
+    add(tr("Moxon"), TerrainAntenna::Moxon);
+    add(tr("2-element quad"), TerrainAntenna::Quad2);
+    add(tr("Trap tribander"), TerrainAntenna::Tribander);
     add(tr("Ground vertical"), TerrainAntenna::VerticalOnGround);
     add(tr("Raised vertical"), TerrainAntenna::VerticalRaised);
+    add(tr("Vertical dipole"), TerrainAntenna::VerticalDipole);
+    add(tr("My own, by gain"), TerrainAntenna::OwnGain);
+    add(tr("My own, NEC file"), TerrainAntenna::OwnModel);
     connect(m_antenna, &QComboBox::currentIndexChanged, this, &TerrainAnalysisWindow::pushStation);
 
     m_method = new LightCombo;
@@ -604,6 +617,7 @@ QLayout* TerrainAnalysisWindow::makeControls()
     auto* knobs = new QGridLayout;
     knobs->setHorizontalSpacing(4);
     knobs->setVerticalSpacing(4);
+    knobs->setRowMinimumHeight(1, 20);  // so nothing moves when Reversed goes
     row->addLayout(knobs, 1);
     int column = 0;
     const auto place = [knobs, &column](LightKnob* k, QWidget* under = nullptr) {
@@ -634,21 +648,10 @@ QLayout* TerrainAnalysisWindow::makeControls()
     for (std::size_t i = 0; i < m_heights.size(); ++i) {
         Height& height = m_heights[i];
         const int number = static_cast<int>(i) + 1;
-        // Finer near the ground, where most antennas are.
-        height.knob = knob(tr("Height %1").arg(number), QStringLiteral("terrainHeight%1").arg(number),
-                           tr("Antenna %1 height above ground").arg(number), 0.0f, 1000.0f,
-                           [this](float n) { return std::round(static_cast<float>(kTerrainMaxElementFt * perFoot()) * n * n * n); },
-                           [this](float v) { return std::cbrt(v / static_cast<float>(kTerrainMaxElementFt * perFoot())); });
-        height.knob->setLabelFormat([this](float v) { return v > 0.0f ? heightText(v) : tr("None"); });
-        height.knob->setPhysicalStep(1.0f);
-        height.keys = height.knob->accessibleDescription();
         height.feet = i > 0 ? 0.0 : m_metric ? 15.0 / kMetersPerFoot : 50.0;
-        connect(height.knob, &ClientCompKnob::valueChanged, this, [this, i](float shown) {
-            // Leaving the number as it was is not an edit, though it is rounded.
-            const double feet = m_heights[i].feet;
-            setHeight(i, feet > 0.0 && shown > 0.0f && heightText(shown) == heightText(feet * perFoot())
-                             ? feet : shown / perFoot());
-        });
+        makeFeetKnob(height, tr("Height %1").arg(number), QStringLiteral("terrainHeight%1").arg(number),
+                     tr("Antenna %1 height above ground").arg(number), kTerrainMaxElementFt,
+                     i > 0 ? tr("None") : QString(), [this, i](double feet) { setHeight(i, feet); });
         if (i == 0) {
             place(height.knob);  // phase is relative to this one
             continue;
@@ -662,6 +665,95 @@ QLayout* TerrainAnalysisWindow::makeControls()
         connect(height.reversed, &QPushButton::toggled, this, &TerrainAnalysisWindow::pushStation);
         place(height.knob, height.reversed);
     }
+
+    // Only one kind of these shows at a time: see showAntennaSettings().
+    const auto cell = [](QLabel* caption, QWidget* field) {
+        auto* box = new QWidget;
+        auto* rows = new QVBoxLayout(box);
+        rows->setContentsMargins(0, 0, 0, 0);
+        rows->setSpacing(4);
+        rows->addStretch(1);
+        caption->setWordWrap(false);
+        caption->setAlignment(Qt::AlignHCenter);
+        caption->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Fixed);
+        rows->addWidget(caption);
+        field->setMinimumWidth(0);
+        field->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Fixed);
+        rows->addWidget(field);
+        rows->addStretch(1);
+        return box;
+    };
+    constexpr int kSecond = 2;  // the columns of Height 2 and Height 3
+    constexpr int kThird = 3;
+
+    m_cutFor = new LightCombo;
+    m_cutFor->setObjectName(QStringLiteral("terrainCutFor"));
+    m_cutFor->setAccessibleName(tr("Band the wire is cut for"));
+    m_cutFor->setAccessibleDescription(
+        tr("The wire keeps the length it needs on this band, and is used on the band chosen above."));
+    m_cutFor->setToolTip(m_cutFor->accessibleDescription());
+    m_cutFor->addItem(tr("This one"), 0.0);
+    for (const BandDef& band : kBands) {
+        if (band.lowMhz >= kLowestMhz && band.highMhz <= kHighestMhz) {
+            m_cutFor->addItem(QString::fromLatin1(band.name), band.defaultFreqMhz);
+        }
+    }
+    connect(m_cutFor, &QComboBox::currentIndexChanged, this, &TerrainAnalysisWindow::pushStation);
+    m_cutForCell = cell(words(tr("Cut for"), "caption"), m_cutFor);
+    knobs->addWidget(m_cutForCell, 0, kSecond);
+
+    m_turned = knob(tr("Turned"), QStringLiteral("terrainTurned"),
+                    tr("Degrees the antenna is turned away from the terrain"), -180.0f, 180.0f,
+                    [](float n) { return std::round(360.0f * n) - 180.0f; },
+                    [](float v) { return (v + 180.0f) / 360.0f; });
+    m_turned->setPhysicalStep(1.0f);
+    m_turned->setLabelFormat([](float v) { return tr("%1°").arg(shortest(v, 0)); });
+    m_turned->setValue(0.0f);
+    m_turned->setDefault(0.0f);
+    m_turned->setToolTip(tr("How far the antenna is turned away from the direction you look in, as "
+                            "on a compass. At 0 a wire runs across it. A file's x axis points there."));
+    knobs->addWidget(m_turned, 0, kThird);
+
+    makeFeetKnob(m_length, tr("Length"), QStringLiteral("terrainLength"),
+                 tr("Length of the vertical"), kMaxVerticalFt, tr("1/4 wave"),
+                 [this](double feet) { setLength(feet); });
+    knobs->addWidget(m_length.knob, 0, kSecond);
+
+    m_radials = knob(tr("Radials"), QStringLiteral("terrainRadials"), tr("Number of radials"),
+                     static_cast<float>(kTerrainMinRadials), static_cast<float>(kTerrainMaxRadials),
+                     [](float n) { return std::round(static_cast<float>(kTerrainMinRadials) * std::pow(static_cast<float>(kTerrainMaxRadials) / kTerrainMinRadials, n)); },
+                     [](float v) { return std::log(v / kTerrainMinRadials) / std::log(static_cast<float>(kTerrainMaxRadials) / kTerrainMinRadials); });
+    m_radials->setPhysicalStep(1.0f);
+    m_radials->setLabelFormat([](float v) { return decimal(v, 0); });
+    m_radials->setValue(static_cast<float>(TerrainAntennaOptions{}.radials));
+    m_radials->setDefault(static_cast<float>(TerrainAntennaOptions{}.radials));
+    m_radials->setToolTip(tr("Radials on the ground, each a quarter wavelength long."));
+    knobs->addWidget(m_radials, 0, kThird);
+
+    m_ownGain = knob(tr("Gain"), QStringLiteral("terrainOwnGain"),
+                     tr("Gain in free space, in dBi"), static_cast<float>(kTerrainMinGainDbi),
+                     static_cast<float>(kTerrainMaxGainDbi),
+                     [](float n) { return std::round(400.0f * n) / 10.0f - 20.0f; },
+                     [](float v) { return (v + 20.0f) / 40.0f; });
+    m_ownGain->setPhysicalStep(0.1f);
+    m_ownGain->setLabelFormat([](float v) { return tr("%1 dBi").arg(decimal(v, 1)); });
+    m_ownGain->setValue(static_cast<float>(TerrainAntennaOptions{}.gainDbi));
+    m_ownGain->setDefault(static_cast<float>(TerrainAntennaOptions{}.gainDbi));
+    m_ownGain->setToolTip(tr("Your antenna's gain in free space, in dBi. If you have it in dBd, add "
+                             "2.15. It is treated as a horizontal beam or dipole."));
+    knobs->addWidget(m_ownGain, 0, kSecond);
+    for (LightKnob* k : {m_turned, m_radials, m_ownGain}) {
+        k->setAccessibleDescription(k->toolTip() + QLatin1Char(' ') + k->accessibleDescription());
+        connect(k, &ClientCompKnob::valueChanged, this, &TerrainAnalysisWindow::pushStation);
+    }
+
+    m_antennaFile = key(tr("Open..."), QStringLiteral("terrainOpenAntenna"));
+    m_antennaFile->setAccessibleName(tr("Open NEC file"));
+    connect(m_antennaFile, &QPushButton::clicked, this, &TerrainAnalysisWindow::openAntennaFile);
+    m_antennaFileCaption = words(tr("NEC file"), "caption");
+    m_antennaFileCaption->setObjectName(QStringLiteral("terrainAntennaFileName"));
+    m_antennaFileCell = cell(m_antennaFileCaption, m_antennaFile);
+    knobs->addWidget(m_antennaFileCell, 0, kSecond);
 
     m_conductivity = knob(tr("Conduct."), QStringLiteral("terrainConductivity"), tr("Conductivity in siemens per meter"),
                           0.0f, 100.0f,
@@ -725,9 +817,7 @@ void TerrainAnalysisWindow::openFile()
         return;
     }
     const auto complain = [this](const QString& text) {
-        CanonMessageBox box(tr("Open Terrain Profile"), text, this);
-        box.setDefaultButton(box.addButton(tr("OK"), CanonMessageBox::Role::Accept));
-        box.exec();
+        this->complain(tr("Open Terrain Profile"), text);
     };
     QFile file(path);
     if (!file.open(QIODevice::ReadOnly)) {
@@ -783,6 +873,60 @@ void TerrainAnalysisWindow::openFile()
     }
 }
 
+void TerrainAnalysisWindow::complain(const QString& title, const QString& text)
+{
+    CanonMessageBox box(title, text, this);
+    box.setDefaultButton(box.addButton(tr("OK"), CanonMessageBox::Role::Accept));
+    box.exec();
+}
+
+void TerrainAnalysisWindow::openAntennaFile()
+{
+    const QString title = tr("Open NEC File");
+    const QString path = QFileDialog::getOpenFileName(
+        this, title, {}, tr("NEC antenna models (*.nec *.NEC);;All files (*)"));
+    if (path.isEmpty()) {
+        return;
+    }
+    QFile file(path);
+    if (!file.open(QIODevice::ReadOnly)) {
+        complain(title, tr("The file could not be opened: %1").arg(file.errorString()));
+        return;
+    }
+    // One byte over the limit is enough for the reader to refuse it.
+    const AntennaFileResult result = m_model->useAntennaFile(file.read(kAntennaFileMaxBytes + 1));
+    switch (result.error) {
+    case AntennaFileError::None:
+        m_antennaFileName = QFileInfo(path).fileName();
+        if (result.overGround) {
+            setHeight(0, 0.0);  // it stands at its own height
+        } else {
+            pushStation();
+        }
+        return;
+    case AntennaFileError::BadLine:
+        complain(title, tr("Line %1 cannot be read. This may not be a NEC-2 file.").arg(result.line));
+        return;
+    case AntennaFileError::Unsupported:
+        complain(title, tr("Line %1: %2 is not supported. Only antennas made of wires and fed with a "
+                           "voltage can be calculated.").arg(result.line).arg(result.card));
+        return;
+    case AntennaFileError::NoWires:
+        complain(title, tr("The file has no wires."));
+        return;
+    case AntennaFileError::NoSource:
+        complain(title, tr("The file does not say where the antenna is fed: it has no EX line."));
+        return;
+    case AntennaFileError::SourceKind:
+        complain(title, tr("Line %1 feeds the antenna with a current. With more than one feed, all "
+                           "must be voltages.").arg(result.line));
+        return;
+    case AntennaFileError::TooLarge:
+        complain(title, tr("The file is too large for an antenna model."));
+        return;
+    }
+}
+
 void TerrainAnalysisWindow::fetchMap(bool turning)
 {
     const auto position = parsePosition(m_position->text());
@@ -831,13 +975,46 @@ QString TerrainAnalysisWindow::heightText(double shown) const
     return tr("%1 %2").arg(shown < 0.1 ? QString::number(shown, 'g', 1) : shortest(shown, 2), heightUnit());
 }
 
+// A file's antenna can stand at a height of its own; any other is always up.
+double TerrainAnalysisWindow::lowestFirst() const
+{
+    return antenna() == TerrainAntenna::OwnModel ? 0.0 : 1.0;
+}
+
 void TerrainAnalysisWindow::setHeight(std::size_t index, double feet)
 {
     Height& height = m_heights[index];
-    // The first antenna is always there.
-    height.feet = std::clamp(feet, index == 0 ? 1.0 : 0.0, kTerrainMaxElementFt);
+    height.feet = std::clamp(feet, index == 0 ? lowestFirst() : 0.0, kTerrainMaxElementFt);
     height.knob->setValue(static_cast<float>(height.feet * perFoot()));
     pushStation();
+}
+
+void TerrainAnalysisWindow::setLength(double feet)
+{
+    m_length.feet = std::clamp(feet, 0.0, kMaxVerticalFt);
+    m_length.knob->setValue(static_cast<float>(m_length.feet * perFoot()));
+    pushStation();
+}
+
+void TerrainAnalysisWindow::makeFeetKnob(Height& height, const QString& label, const QString& id,
+                                         const QString& name, double mostFeet, const QString& atZero,
+                                         std::function<void(double)> set)
+{
+    height.mostFeet = mostFeet;
+    // Finer near the ground, where most antennas are.
+    height.knob = knob(label, id, name, 0.0f, static_cast<float>(mostFeet),
+                       [this, mostFeet](float n) { return std::round(static_cast<float>(mostFeet * perFoot()) * n * n * n); },
+                       [this, mostFeet](float v) { return std::cbrt(v / static_cast<float>(mostFeet * perFoot())); });
+    height.knob->setLabelFormat([this, atZero](float v) {
+        return v > 0.0f ? heightText(v) : atZero.isEmpty() ? tr("0 %1").arg(heightUnit()) : atZero;
+    });
+    height.knob->setPhysicalStep(1.0f);
+    height.keys = height.knob->accessibleDescription();
+    connect(height.knob, &ClientCompKnob::valueChanged, this, [this, &height, set](float shown) {
+        // Leaving the number as it was is not an edit, though it is rounded.
+        set(height.feet > 0.0 && shown > 0.0f && heightText(shown) == heightText(height.feet * perFoot())
+                ? height.feet : shown / perFoot());
+    });
 }
 
 void TerrainAnalysisWindow::setMetric(bool metric)
@@ -852,12 +1029,15 @@ void TerrainAnalysisWindow::setMetric(bool metric)
 
 void TerrainAnalysisWindow::showUnits()
 {
+    const auto show = [this](const Height& height, float usual) {
+        height.knob->setRange(0.0f, static_cast<float>(height.mostFeet * perFoot()));
+        height.knob->setDefault(usual);
+        height.knob->setValue(static_cast<float>(height.feet * perFoot()));
+    };
     for (std::size_t i = 0; i < m_heights.size(); ++i) {
-        LightKnob* k = m_heights[i].knob;
-        k->setRange(0.0f, static_cast<float>(kTerrainMaxElementFt * perFoot()));
-        k->setDefault(i == 0 ? (m_metric ? 15.0f : 50.0f) : 0.0f);
-        k->setValue(static_cast<float>(m_heights[i].feet * perFoot()));
+        show(m_heights[i], i > 0 ? 0.0f : m_metric ? 15.0f : 50.0f);
     }
+    show(m_length, 0.0f);
 }
 
 TerrainAntenna TerrainAnalysisWindow::antenna() const
@@ -867,13 +1047,160 @@ TerrainAntenna TerrainAnalysisWindow::antenna() const
 
 bool TerrainAnalysisWindow::takesHeight(std::size_t index) const
 {
-    return antenna() != TerrainAntenna::VerticalOnGround
-        && (index == 0 || !isVerticalAntenna(antenna()));
+    return antenna() != TerrainAntenna::VerticalOnGround && (index == 0 || isStackable(antenna()));
 }
 
 bool TerrainAnalysisWindow::isUp(std::size_t index) const
 {
-    return takesHeight(index) && m_heights[index].feet > 0.0;
+    return takesHeight(index) && (index == 0 || m_heights[index].feet > 0.0);
+}
+
+TerrainAntennaOptions TerrainAnalysisWindow::antennaOptions() const
+{
+    TerrainAntennaOptions options;
+    options.cutForMhz = m_cutFor->currentData().toDouble();
+    options.turnedDegrees = -m_turned->value();  // the engine turns the other way
+    options.lengthFt = m_length.feet;
+    options.radials = static_cast<int>(std::lround(m_radials->value()));
+    options.gainDbi = m_ownGain->value();
+    return options;
+}
+
+void TerrainAnalysisWindow::showAntennaSettings()
+{
+    const TerrainAntenna type = antenna();
+    const bool stacks = isStackable(type);
+    const bool oneWire = type >= TerrainAntenna::InvertedV && type <= TerrainAntenna::HorizontalLoop;
+    for (Height& height : m_heights) {
+        if (height.reversed) {
+            height.knob->setVisible(stacks);
+            height.reversed->setVisible(stacks);
+        }
+    }
+    m_cutForCell->setVisible(oneWire);
+    m_turned->setVisible(oneWire || type == TerrainAntenna::OwnModel);
+    m_length.knob->setVisible(type == TerrainAntenna::VerticalOnGround
+                              || type == TerrainAntenna::VerticalRaised);
+    m_radials->setVisible(type == TerrainAntenna::VerticalOnGround);
+    m_ownGain->setVisible(type == TerrainAntenna::OwnGain);
+    m_antennaFileCell->setVisible(type == TerrainAntenna::OwnModel);
+
+    const QString open = m_antennaFileName.isEmpty()
+        ? tr("Opens an antenna model made with EZNEC, 4nec2 or another NEC-2 program.")
+        : tr("In use: %1. Opens another NEC-2 model.").arg(m_antennaFileName);
+    m_antennaFile->setToolTip(open);
+    m_antennaFile->setAccessibleDescription(open);
+    if (!m_antennaFileName.isEmpty()) {
+        constexpr int kColumn = 76;
+        m_antennaFileCaption->setText(m_antennaFileCaption->fontMetrics().elidedText(
+            m_antennaFileName, Qt::ElideMiddle, std::max(kColumn, m_antennaFileCaption->width())));
+        m_antennaFileCaption->setToolTip(m_antennaFileName);
+    }
+    const QString length = tr("How tall the vertical is, from 1/20 to 5/8 of a wavelength. 0 is a "
+                              "quarter wavelength. A short one is tuned with a coil at its foot.");
+    m_length.knob->setToolTip(length);
+    m_length.knob->setAccessibleDescription(length + QLatin1Char(' ') + m_length.keys);
+
+    QString where;  // on the antenna the height is taken
+    switch (type) {
+    case TerrainAntenna::InvertedV: where = tr("Height of the middle. The ends hang lower."); break;
+    case TerrainAntenna::Quad2: where = tr("Height of the middle of the loops."); break;
+    case TerrainAntenna::VerticalOnGround: where = tr("This vertical stands on the ground."); break;
+    case TerrainAntenna::VerticalRaised: where = tr("Height of the radials above ground."); break;
+    case TerrainAntenna::VerticalDipole: where = tr("Height of the lower end."); break;
+    case TerrainAntenna::OwnModel: where = tr("Added to the heights in the file."); break;
+    default: break;
+    }
+    for (std::size_t i = 0; i < m_heights.size(); ++i) {
+        const Height& height = m_heights[i];
+        height.knob->setEnabled(takesHeight(i));
+        height.knob->setToolTip(where.isEmpty() ? height.knob->accessibleName() : where);
+        height.knob->setAccessibleDescription(!takesHeight(i) ? where
+            : where.isEmpty() ? height.keys : where + QLatin1Char(' ') + height.keys);
+    }
+}
+
+QString TerrainAnalysisWindow::antennaText() const
+{
+    QStringList parts{m_antenna->currentText()};
+    const auto turned = [&] {
+        if (m_turned->value() != 0.0f) {
+            parts << tr("turned %1°").arg(shortest(m_turned->value(), 0));
+        }
+    };
+    const auto length = [&] {
+        if (m_length.feet > 0.0) {
+            const double used
+                = terrainVerticalLengthFt(antenna(), antennaOptions(), m_frequency->value());
+            parts << tr("%1 tall").arg(heightText(used * perFoot()));
+        }
+    };
+    switch (antenna()) {
+    case TerrainAntenna::InvertedV:
+    case TerrainAntenna::EndFedHalfWave:
+    case TerrainAntenna::OffCenterFed:
+    case TerrainAntenna::HorizontalLoop:
+        if (m_cutFor->currentData().toDouble() > 0.0) {
+            parts << tr("cut for %1").arg(m_cutFor->currentText());
+        }
+        turned();
+        break;
+    case TerrainAntenna::VerticalOnGround:
+        length();
+        parts << tr("%1 radials").arg(antennaOptions().radials);
+        break;
+    case TerrainAntenna::VerticalRaised:
+        length();
+        break;
+    case TerrainAntenna::OwnGain:
+        parts = {tr("Own antenna, %1 dBi").arg(decimal(m_ownGain->value(), 1))};
+        break;
+    case TerrainAntenna::OwnModel:
+        parts = {m_antennaFileName};
+        turned();
+        break;
+    default:
+        break;
+    }
+    return parts.join(QStringLiteral(", "));
+}
+
+QString TerrainAnalysisWindow::antennaNote() const
+{
+    const TerrainAntenna type = antenna();
+    QStringList notes;
+    if (m_length.feet > 0.0
+        && (type == TerrainAntenna::VerticalOnGround || type == TerrainAntenna::VerticalRaised)) {
+        const double used = terrainVerticalLengthFt(type, antennaOptions(), m_frequency->value());
+        if (std::abs(used - m_length.feet) > 0.01) {
+            notes << tr("Calculated as %1 tall: a vertical can be 1/20 to 5/8 of a wavelength.")
+                         .arg(heightText(used * perFoot()));
+        }
+    }
+    if (type == TerrainAntenna::VerticalOnGround && antennaOptions().radials < kFewRadials) {
+        notes << tr("With so few radials on the ground, the gain can be off by several dB.");
+    }
+    return notes.join(QLatin1Char(' '));
+}
+
+QString TerrainAnalysisWindow::problemText() const
+{
+    const TerrainAntenna type = antenna();
+    if (type == TerrainAntenna::OwnModel) {
+        return !m_model->hasAntennaFile()
+            ? tr("Open a NEC file to see its pattern.")
+            : tr("This antenna could not be calculated. Its wires must stay above the ground and "
+                 "meet only at segment ends. It can have %1 segments, each shorter than half "
+                 "a wavelength.")
+                  .arg(static_cast<int>(kMaxWireSegments));
+    }
+    if (!terrainAntennaCovers(type, m_frequency->value())) {
+        return tr("The trap tribander is for 20, 15 and 10 m only.");
+    }
+    return usesWires(type) && type != TerrainAntenna::VerticalOnGround
+        ? tr("This antenna could not be calculated. It may be too low: no part of it can touch the "
+             "ground.")
+        : tr("This terrain could not be calculated.");
 }
 
 void TerrainAnalysisWindow::pushStation()
@@ -881,26 +1208,26 @@ void TerrainAnalysisWindow::pushStation()
     if (m_loading) {
         return;
     }
+    if (m_isFilesHeight != (antenna() == TerrainAntenna::OwnModel)) {
+        m_isFilesHeight = !m_isFilesHeight;
+        setHeight(0, std::exchange(m_otherHeightFt, m_heights[0].feet));
+        return;
+    }
+    showAntennaSettings();
     TerrainAnalysisModel::Station station;
     station.frequencyMhz = std::clamp(static_cast<double>(m_frequency->value()), kLowestMhz, kHighestMhz);
     station.antenna = antenna();
+    station.options = antennaOptions();
     station.elements.clear();
-    const bool vertical = isVerticalAntenna(station.antenna);
+    const bool wires = usesWires(station.antenna);
     for (std::size_t i = 0; i < m_heights.size(); ++i) {
         Height& height = m_heights[i];
         const bool up = isUp(i);
         height.knob->setLit(up);
-        height.knob->setEnabled(takesHeight(i));
-        const QString note = !takesHeight(i)
-            ? i == 0 ? tr("This vertical stands on the ground.") : tr("Verticals are not stacked.")
-            : vertical ? tr("Height of the radials above ground.") : QString();
-        height.knob->setToolTip(note.isEmpty() ? height.knob->accessibleName() : note);
-        height.knob->setAccessibleDescription(!takesHeight(i) ? note
-            : note.isEmpty() ? height.keys : note + QLatin1Char(' ') + height.keys);
         if (height.reversed) {
             height.reversed->setEnabled(up);
             const QString why = up ? tr("Fed the other way round from antenna 1.")
-                : vertical ? tr("Verticals are not stacked.") : tr("Give this antenna a height first.");
+                                   : tr("Give this antenna a height first.");
             height.reversed->setToolTip(why);
             height.reversed->setAccessibleDescription(why);
         }
@@ -912,18 +1239,18 @@ void TerrainAnalysisWindow::pushStation()
         station.elements = {{0.0, false}};
     }
     station.ground = {m_permittivity->value(), m_conductivity->value()};
-    if (vertical != m_methodBefore.has_value()) {
+    if (wires != m_methodBefore.has_value()) {
         const QSignalBlocker block(m_method);
-        if (vertical) {
+        if (wires) {
             m_methodBefore = m_method->currentIndex();
             m_method->setCurrentIndex(m_method->findData(static_cast<int>(TerrainModel::FullWave)));
         } else {
             m_method->setCurrentIndex(*std::exchange(m_methodBefore, std::nullopt));
         }
     }
-    m_method->setEnabled(!vertical);
-    m_method->setAccessibleDescription(vertical
-        ? tr("Verticals are calculated by full wave only.")
+    m_method->setEnabled(!wires);
+    m_method->setAccessibleDescription(wires
+        ? tr("This antenna is calculated by full wave only.")
         : tr("Full wave is the more accurate on most terrain. Rays can be better where the ground "
              "falls away steeply. Where the two differ, trust neither too much."));
     m_method->setToolTip(m_method->accessibleDescription());
@@ -960,10 +1287,10 @@ QString TerrainAnalysisWindow::curveName() const
     }
     if (heights.isEmpty()) {
         return tr("%1 MHz, %2, %3")
-            .arg(decimal(m_frequency->value(), 3), m_antenna->currentText(), m_terrainName);
+            .arg(decimal(m_frequency->value(), 3), antennaText(), m_terrainName);
     }
     return tr("%1 MHz, %2, %3 %4, %5")
-        .arg(decimal(m_frequency->value(), 3), m_antenna->currentText(),
+        .arg(decimal(m_frequency->value(), 3), antennaText(),
              heights.join(QLatin1Char('/')), heightUnit(), m_terrainName);
 }
 
@@ -995,7 +1322,7 @@ void TerrainAnalysisWindow::showTerrain()
     }
     double uprightFt = 0.0;
     if (isVerticalAntenna(antenna())) {
-        uprightFt = kQuarterWaveFtMhz / std::max(kLowestMhz, static_cast<double>(m_frequency->value()));
+        uprightFt = terrainVerticalLengthFt(antenna(), antennaOptions(), m_frequency->value());
         if (heights.empty()) {
             heights.push_back(0.0);
         }
@@ -1030,8 +1357,7 @@ void TerrainAnalysisWindow::showPatterns()
                            QLatin1String(style.token), style.dashes});
         }
     }
-    m_scene->setMessage(m_model->isCalculating() ? tr("Calculating...")
-                                                 : tr("This terrain could not be calculated."));
+    m_scene->setMessage(m_model->isCalculating() ? tr("Calculating...") : problemText());
     for (TerrainView* view : {static_cast<TerrainView*>(m_scene), static_cast<TerrainView*>(m_gain)}) {
         view->setCurves(curves);
         view->setDimmed(m_waiting);
@@ -1058,8 +1384,7 @@ void TerrainAnalysisWindow::showReadout()
     const std::optional<TerrainPattern>& pattern = m_model->pattern();
     const std::optional<TerrainPattern>& level = m_model->levelPattern();
     if (!pattern || m_waiting) {
-        const QString text = m_model->isCalculating() ? tr("Calculating...")
-                                                      : tr("This terrain could not be calculated.");
+        const QString text = m_model->isCalculating() ? tr("Calculating...") : problemText();
         m_readout->setText(text);
         m_scene->setSummary(text);
         m_gain->setSummary(text);
@@ -1076,8 +1401,11 @@ void TerrainAnalysisWindow::showReadout()
     for (qsizetype i = 0; i < m_kept.size(); ++i) {
         parts << tr("curve %1: %2").arg(i + 1).arg(gain(m_kept[i].pattern));
     }
-    const QString readout = tr("At %1°: %2").arg(decimal(TerrainPattern::angleDegrees(index), 2),
-                                                 parts.join(QStringLiteral(", ")));
+    QString readout = tr("At %1°: %2").arg(decimal(TerrainPattern::angleDegrees(index), 2),
+                                           parts.join(QStringLiteral(", ")));
+    if (const QString note = antennaNote(); !note.isEmpty()) {
+        readout += QStringLiteral(". ") + note;
+    }
     m_readout->setText(readout);
 
     const auto strongest = [](const TerrainPattern& p) {

@@ -19,7 +19,7 @@ It works with no radio connected, and it never transmits or controls the radio.
 
 ## Requirements
 
-- An antenna between 1.8 and 54 MHz: a dipole, a Yagi, a stack of up to four of the same kind, or a quarter-wave vertical.
+- An antenna between 1.8 and 54 MHz: a wire, a beam, a stack of up to four beams or dipoles, a vertical, or your own from a NEC file.
 - For your own ground, either a `.PRO` terrain profile, the format HFTA uses, or your position and an internet connection.
 
 ## Using Terrain Analysis
@@ -31,7 +31,7 @@ Open it from **Tools → Terrain Analysis...**. It starts with a dipole over lev
 *A dipole at 70 ft compared with the same dipole at 35 ft, over level ground.*
 
 1. Pick a band at the top, or set the exact frequency with the **MHz** knob.
-2. Choose the **Antenna** and set **Height 1**. For a stack, set **Height 2** to **Height 4** too, and press **Reversed** under an antenna fed opposite to the first.
+2. Choose the **Antenna** and set **Height 1**. For a stack, set **Height 2** to **Height 4** too, and press **Reversed** under an antenna fed opposite to the first. Antennas that are not stacked show their own settings there instead.
 3. Choose the terrain at the left, as described below. A lit dot marks the one in use.
 4. Pick your **Soil**.
 
@@ -54,7 +54,20 @@ Closing the window keeps the terrain and the kept curves until you quit AetherSD
 
 ### Choosing the antenna
 
-- **Yagis** are typical designs for one band, and your own may have another gain. Antennas for several bands often have less. The elements are:
+The antennas are typical designs, and your own may have another gain. If you know yours, use one of the two **My own** entries at the end of the list.
+
+#### Wires
+
+**Inverted V**, **End-fed half wave**, **Off-center-fed dipole** and **Horizontal loop** have two settings:
+
+- **Cut for** is the band that gives the wire its length. To see an 80 m wire on 20 m, pick **20m** at the top and **80m** here.
+- **Turned** is how far the antenna is turned away from the direction you look in. At 0 the wire runs across it. Away from the band it is cut for, a wire can be strong in one direction and weak in the next, so try several.
+
+The height of an inverted V is that of its middle. Its legs fall 30 degrees.
+
+#### Beams
+
+- **Yagis** are for one band. The elements are:
 
   | Yagi | Boom length | Gain in free space |
   |---|---|---|
@@ -65,9 +78,30 @@ Closing the window keeps the terrain and the kept curves until you quit AetherSD
   | 6 elements | 0.9 wavelength | 11.2 dBi |
   | 8 elements | 1.4 wavelengths | 12.6 dBi |
 
+- The smaller beams are:
+
+  | Beam | Gain in free space |
+  |---|---|
+  | Hexbeam | 5.2 dBi |
+  | Moxon | 6.1 dBi |
+  | 2-element quad | 7.4 dBi |
+  | Trap tribander, 3 elements on a 14 ft (4.2 m) boom | 6.9 dBi on 20 m, 5.8 dBi on 15 m, 7.8 dBi on 10 m |
+
 - **Stacks** count what the antennas do to each other, which depends on their spacing and on **Reversed**.
-- **Ground vertical** is a quarter wavelength tall and stands on the ground with many radials. With few radials or a short vertical, expect the whole curve to be lower by the same amount at every angle.
-- **Raised vertical** is a quarter wavelength tall over four radials in the air. **Height 1** is the height of the radials.
+
+#### Verticals
+
+- **Ground vertical** stands on the ground. **Radials** is how many lie on the soil around it, each a quarter wavelength long. With fewer than 8, the gain can be off by several dB.
+- **Raised vertical** stands over four radials in the air. **Height 1** is the height of the radials.
+- **Length** sets how tall either one is. At 0 it is a quarter wavelength. A shorter one is tuned with a coil at its foot, which costs some power. Lengths from 1/20 to 5/8 of a wavelength can be calculated.
+- **Vertical dipole** is a half wavelength tall. **Height 1** is the height of its lower end.
+
+#### Your own antenna
+
+- **My own, by gain** takes the **Gain** of a horizontal beam or dipole in free space, in dBi. If you have it in dBd, add 2.15.
+- **My own, NEC file** reads an antenna model made with EZNEC, 4nec2 or another NEC-2 program. Press **Open...** to choose it. The antenna must point along the file's x axis, or use **Turned** to turn it. **Height 1** is added to the heights in the file. It starts at 0 if the file has a ground, and its antenna is then at the height you gave it there.
+
+  The soil and the frequency come from the window, not from the file. Only antennas made of wires can be used, with up to 2,000 segments. For good results, keep each segment shorter than a tenth of a wavelength on the highest band you look at.
 
 ### Comparing heights, bands or directions
 
@@ -104,8 +138,9 @@ The map squares stay on your computer, so the same area works again without a do
 | **Level ground** | Goes back to flat ground. |
 | **Units** | Feet or meters, for heights and pictures. Remembered. |
 | **Height 1** to **Height 4** | Antenna heights above the ground at the antenna, up to 1,000 ft (304.8 m). |
+| **Cut for**, **Turned**, **Length**, **Radials**, **Gain** | Settings of the chosen antenna. See [Choosing the antenna](#choosing-the-antenna). |
 | **Soil** | Sets **Conduct.** (conductivity in siemens per meter) and **Dielectric** (the dielectric constant). Changing either one yourself selects **Custom**. |
-| **Method** | **Full wave** is the more accurate on most terrain. **Rays** can be better where the ground falls away steeply, by about 8 degrees or more. Verticals always use **Full wave**. |
+| **Method** | **Full wave** is the more accurate on most terrain. **Rays** can be better where the ground falls away steeply, by about 8 degrees or more. Wires, verticals, small beams and NEC files always use **Full wave**. |
 
 ### Limits
 
@@ -120,6 +155,15 @@ The map squares stay on your computer, so the same area works again without a do
 - Map heights can be of treetops or roofs in some regions.
 
 ## Troubleshooting
+
+### "This antenna could not be calculated"
+
+- Raise the antenna: no part of it can touch the ground. An 80 m quad needs more than 35 ft (11 m).
+- In a NEC file, wires must meet at the ends of segments. Split a wire where another one crosses it.
+
+### "Line ... is not supported" when opening a NEC file
+
+The file uses something other than wires, such as surface patches, or a feed other than a voltage. Change it in the program that made it.
 
 ### "This area is not saved on this computer"
 
@@ -143,7 +187,7 @@ The public map has a gap in this area. Try a position nearby, or use a `.PRO` fi
 
 ### "Calculating..." stays for several seconds
 
-Long profiles at high frequencies take longest, up to 12 seconds on a desktop computer and more on a Raspberry Pi. You can keep using AetherSDR meanwhile.
+Long profiles at high frequencies take longest, up to 12 seconds on a desktop computer and more on a Raspberry Pi. A NEC file with 2,000 segments takes about 4 seconds more. You can keep using AetherSDR meanwhile.
 
 ## See also
 
