@@ -45,6 +45,7 @@ namespace {
 constexpr double kMetersPerFoot = 0.3048;
 constexpr int kMaxKept = 4;
 constexpr double kLowestMhz = 1.8;
+constexpr double kQuarterWaveFtMhz = 983.5712 / 4.0;
 constexpr double kHighestMhz = 54.0;
 
 struct Soil {
@@ -285,9 +286,9 @@ TerrainAnalysisWindow::TerrainAnalysisWindow(RadioModel* radio, QWidget* parent)
     root->addWidget(words(tr(
         "Experimental: results do not match every published HFTA example. The terrain is a slice "
         "in one direction, with no trees, buildings or ground to the sides. Only the forward "
-        "direction is traced, which matters for a dipole. Stacked antennas are treated as not "
-        "affecting each other, which overstates the gain of close spacings. An antenna's own gain "
-        "is fixed, also when it is low. Angles below 1° are not shown."), "note"));
+        "direction is traced, which matters for a dipole. The Yagis are typical single-band designs: "
+        "yours may have another gain. Antennas lower than a tenth of a wavelength are less certain. "
+        "Angles below 1° are not shown."), "note"));
 
     // Most results are ready at once: only a wait is worth saying.
     m_wait.setSingleShot(true);
@@ -569,7 +570,10 @@ QLayout* TerrainAnalysisWindow::makeControls()
     m_antenna = new LightCombo;
     m_antenna->setObjectName(QStringLiteral("terrainAntenna"));
     m_antenna->setAccessibleName(tr("Antenna type"));
-    m_antenna->setToolTip(tr("Horizontally polarized antennas only."));
+    m_antenna->setAccessibleDescription(
+        tr("Yagis are typical single-band designs. Verticals are a quarter wavelength tall: on the "
+           "ground with many radials, or over four radials in the air."));
+    m_antenna->setToolTip(m_antenna->accessibleDescription());
     const auto add = [this](const QString& name, TerrainAntenna type) {
         m_antenna->addItem(name, static_cast<int>(type));
     };
@@ -580,6 +584,8 @@ QLayout* TerrainAnalysisWindow::makeControls()
     add(tr("5-element Yagi"), TerrainAntenna::Yagi5);
     add(tr("6-element Yagi"), TerrainAntenna::Yagi6);
     add(tr("8-element Yagi"), TerrainAntenna::Yagi8);
+    add(tr("Ground vertical"), TerrainAntenna::VerticalOnGround);
+    add(tr("Raised vertical"), TerrainAntenna::VerticalRaised);
     connect(m_antenna, &QComboBox::currentIndexChanged, this, &TerrainAnalysisWindow::pushStation);
 
     m_method = new LightCombo;
@@ -587,14 +593,10 @@ QLayout* TerrainAnalysisWindow::makeControls()
     m_method->setAccessibleName(tr("Calculation method"));
     m_method->addItem(tr("Full wave"), static_cast<int>(TerrainModel::FullWave));
     m_method->addItem(tr("Rays"), static_cast<int>(TerrainModel::LossyGround));
-    m_method->setAccessibleDescription(
-        tr("Full wave is the more accurate on most terrain. Rays can be better where the ground "
-           "falls away steeply. Where the two differ, trust neither too much."));
-    m_method->setToolTip(m_method->accessibleDescription());
     connect(m_method, &QComboBox::currentIndexChanged, this, &TerrainAnalysisWindow::pushStation);
     auto* method = new QHBoxLayout;
     method->addWidget(m_method);
-    choices(tr("Horizontal antenna"), m_antenna, tr("Method"), method);
+    choices(tr("Antenna"), m_antenna, tr("Method"), method);
 
     auto* knobs = new QGridLayout;
     knobs->setHorizontalSpacing(4);
@@ -854,6 +856,22 @@ void TerrainAnalysisWindow::showUnits()
     }
 }
 
+TerrainAntenna TerrainAnalysisWindow::antenna() const
+{
+    return static_cast<TerrainAntenna>(m_antenna->currentData().toInt());
+}
+
+bool TerrainAnalysisWindow::takesHeight(std::size_t index) const
+{
+    return antenna() != TerrainAntenna::VerticalOnGround
+        && (index == 0 || !isVerticalAntenna(antenna()));
+}
+
+bool TerrainAnalysisWindow::isUp(std::size_t index) const
+{
+    return takesHeight(index) && m_heights[index].feet > 0.0;
+}
+
 void TerrainAnalysisWindow::pushStation()
 {
     if (m_loading) {
@@ -861,15 +879,22 @@ void TerrainAnalysisWindow::pushStation()
     }
     TerrainAnalysisModel::Station station;
     station.frequencyMhz = std::clamp(static_cast<double>(m_frequency->value()), kLowestMhz, kHighestMhz);
-    station.antenna = static_cast<TerrainAntenna>(m_antenna->currentData().toInt());
+    station.antenna = antenna();
     station.elements.clear();
-    for (Height& height : m_heights) {
-        const bool up = height.feet > 0.0;
+    const bool vertical = isVerticalAntenna(station.antenna);
+    for (std::size_t i = 0; i < m_heights.size(); ++i) {
+        Height& height = m_heights[i];
+        const bool up = isUp(i);
         height.knob->setLit(up);
+        height.knob->setEnabled(takesHeight(i));
+        height.knob->setToolTip(!takesHeight(i)
+            ? i == 0 ? tr("This vertical stands on the ground.") : tr("Verticals are not stacked.")
+            : vertical ? tr("Height of the radials above ground") : height.knob->accessibleName());
+        height.knob->setAccessibleDescription(height.knob->toolTip());
         if (height.reversed) {
             height.reversed->setEnabled(up);
             const QString why = up ? tr("Fed the other way round from antenna 1.")
-                                   : tr("Give this antenna a height first.");
+                : vertical ? tr("Verticals are not stacked.") : tr("Give this antenna a height first.");
             height.reversed->setToolTip(why);
             height.reversed->setAccessibleDescription(why);
         }
@@ -877,7 +902,20 @@ void TerrainAnalysisWindow::pushStation()
             station.elements.push_back({height.feet, height.isReversed()});
         }
     }
+    if (station.antenna == TerrainAntenna::VerticalOnGround) {
+        station.elements = {{0.0, false}};
+    }
     station.ground = {m_permittivity->value(), m_conductivity->value()};
+    if (vertical) {
+        const QSignalBlocker block(m_method);
+        m_method->setCurrentIndex(m_method->findData(static_cast<int>(TerrainModel::FullWave)));
+    }
+    m_method->setEnabled(!vertical);
+    m_method->setAccessibleDescription(vertical
+        ? tr("Verticals are calculated by full wave only.")
+        : tr("Full wave is the more accurate on most terrain. Rays can be better where the ground "
+             "falls away steeply. Where the two differ, trust neither too much."));
+    m_method->setToolTip(m_method->accessibleDescription());
     station.method = static_cast<TerrainModel>(m_method->currentData().toInt());
 
     // The soil's name, if its two numbers have one.
@@ -903,11 +941,15 @@ void TerrainAnalysisWindow::pushStation()
 QString TerrainAnalysisWindow::curveName() const
 {
     QStringList heights;
-    for (const Height& height : m_heights) {
-        if (height.feet > 0.0) {
-            const QString text = shortest(height.feet * perFoot(), 2);
-            heights << (height.isReversed() ? QLatin1Char('-') + text : text);
+    for (std::size_t i = 0; i < m_heights.size(); ++i) {
+        if (isUp(i)) {
+            const QString text = shortest(m_heights[i].feet * perFoot(), 2);
+            heights << (m_heights[i].isReversed() ? QLatin1Char('-') + text : text);
         }
+    }
+    if (heights.isEmpty()) {
+        return tr("%1 MHz, %2, %3")
+            .arg(decimal(m_frequency->value(), 3), m_antenna->currentText(), m_terrainName);
     }
     return tr("%1 MHz, %2, %3 %4, %5")
         .arg(decimal(m_frequency->value(), 3), m_antenna->currentText(),
@@ -935,12 +977,19 @@ void TerrainAnalysisWindow::showTerrain()
     std::vector<double> heights;
     std::vector<TerrainMast::Antenna> antennas;
     for (std::size_t i = 0; i < m_heights.size(); ++i) {
-        if (m_heights[i].feet > 0.0) {
+        if (isUp(i)) {
             heights.push_back(m_heights[i].feet);
             antennas.push_back({static_cast<int>(i) + 1, heights.back(), m_heights[i].isReversed()});
         }
     }
-    m_scene->setTerrain(m_terrainName, profile, heights, m_metric);
+    double uprightFt = 0.0;
+    if (isVerticalAntenna(antenna())) {
+        uprightFt = kQuarterWaveFtMhz / std::max(kLowestMhz, static_cast<double>(m_frequency->value()));
+        if (heights.empty()) {
+            heights.push_back(0.0);
+        }
+    }
+    m_scene->setTerrain(m_terrainName, profile, heights, uprightFt, m_metric);
     m_mast->setAntennas(antennas, m_metric);
     showReadout();
 }

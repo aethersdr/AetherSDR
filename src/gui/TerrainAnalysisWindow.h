@@ -69,6 +69,10 @@ private:
     void setMetric(bool metric);
     void showUnits();
     void pushStation();
+    [[nodiscard]] TerrainAntenna antenna() const;
+    // Whether this antenna type uses that height, and has one there.
+    [[nodiscard]] bool takesHeight(std::size_t index) const;
+    [[nodiscard]] bool isUp(std::size_t index) const;
     void showTerrain();
     void showPatterns();
     void showReadout();

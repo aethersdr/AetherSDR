@@ -1,10 +1,9 @@
 # Terrain analysis
 
-`src/core/terrain/` computes the elevation pattern of horizontally polarized HF
-antennas over a terrain profile (RFC #8389). The ray models are a C++ port of
-[OpenHFTA](https://github.com/RioDXGroup/openhfta). The full wave and the
-antenna patterns come from
-[LU5DX Terrain Analyzer](https://github.com/LU5DX/lu5dx-terrain-analyzer).
+`src/core/terrain/` computes the elevation pattern of HF antennas over a
+terrain profile (RFC #8389). The ray models are a C++ port of
+[OpenHFTA](https://github.com/RioDXGroup/openhfta). The full wave comes
+from [LU5DX Terrain Analyzer](https://github.com/LU5DX/lu5dx-terrain-analyzer).
 
 The operator's window is **Tools → Terrain Analysis...**
 (`src/gui/TerrainAnalysisWindow.cpp`, user guide in
@@ -15,6 +14,43 @@ like AetherTX's: `TerrainSceneView` draws the ground and the pattern in one
 affine space, so a stretch of the heights bends the angles with them and a ray
 meets the hill it meets outside; `TerrainGainView` is the same pattern against
 the angle. They move from one result to the next, and not with reduced motion.
+
+## Antennas
+
+`terrainAntennaSources()` solves the currents of the whole antenna system and
+hands the engines each antenna's field as if in free space; the engines add the
+terrain. The square of that field is the gain, so the power the antennas really
+take is counted once, there.
+
+- **Horizontal antennas:** every element, of every antenna in the stack, is one
+  half-wave current. Mutual impedances are by the induced-EMF method. The real
+  ground under the antennas adds an exact Sommerfeld integral over plane waves,
+  with the ground taken as level.
+- **Yagis:** the designs in `TerrainAntennaModel.cpp` are given by each element's
+  reactance, so they hold at any frequency and tubing diameter.
+- **Verticals:** a quarter-wave current over a complete ground screen
+  (36.5 ohms), or over four raised radials, whose resistance comes from the same
+  integral. `FullWave` only: rays were not checked for them, and were up to 13 dB
+  off in LU5DX's own comparison.
+- **`Reference`** keeps OpenHFTA's fixed antennas.
+
+Checked against NEC-2 (nec2++ 2.3.6, Sommerfeld ground, aluminum tubing), at 1 to
+35 degrees within 10 dB of each peak. Soils are average, poor, good and sea water;
+most cases are at 14.2 MHz, with some at 3.6 and 28.5 MHz. Each case counts its
+worst angle:
+
+| Antenna | Cases | Median | 95th percentile | Worst |
+|---|---|---|---|---|
+| Dipole, 0.1 wavelength up or more | 30 | 0.01 dB | 0.03 dB | 0.03 dB |
+| Yagi, the same | 150 | 0.13 dB | 0.59 dB | 1.6 dB |
+| Two to four dipoles | 32 | 0.08 dB | 0.58 dB | 0.74 dB |
+| Two to four Yagis | 192 | 0.14 dB | 0.86 dB | 2.1 dB |
+| Raised vertical, 0.1 wavelength up or more | 22 | 0.31 dB | 0.59 dB | 0.64 dB |
+| Dipole or Yagi at 0.05 wavelength | 28 | | | 1.0 dB |
+| Raised vertical at 0.03 to 0.05 wavelength | 8 | 0.87 dB | 0.98 dB | 1.0 dB |
+
+The ground vertical has no such check, because NEC-2 cannot model buried radials.
+Over a perfect conductor it gives the textbook 5.1 dBi.
 
 ## Models
 
@@ -55,6 +91,9 @@ sometimes better.
 | Check | Result |
 |---|---|
 | `FullWave` against LU5DX's JavaScript: 16 cases | Equal to 8 digits |
+| The same, vertical polarization: 22 cases | Equal to 8 digits |
+| `FullWave`, vertical polarization, over five terrains with average soil, against LU5DX's boundary-integral solver, 5 to 35 degrees | 0.04 to 0.36 dB rms, worst 0.8 dB |
+| `FullWave`, level ground, against the sources and their Fresnel reflection, both polarizations, 4 to 35 degrees | Within 0.1 dB near the peak |
 | `FullWave`, level ground, against NEC-2 (Sommerfeld ground), dipole at 35 to 100 ft | Within 0.7 dB near the peak |
 | The same, 3-element Yagi, pattern shape only | Within 0.1 dB near the peak |
 | `FullWave`, one conducting wedge, 5 shapes, against the exact series | Median 0.03 to 1.1 dB, worst 7.9 dB near the peak |
@@ -77,11 +116,11 @@ do not all pass. The feature stays experimental.
 
 - One direction at a time, along a two-dimensional slice. No trees, buildings or
   ground to the sides.
-- Stacked antennas do not affect each other, which overstates the gain of close
-  spacings.
 - Only the forward direction is traced, which matters for a dipole.
-- An antenna's own gain is fixed, and does not follow how a low antenna changes
-  near the ground.
+- The antennas are typical designs, not the operator's. Their currents are solved
+  over level ground, also on a slope.
+- One kind of soil along the whole profile. LU5DX's engine also has sea beyond a
+  shore, which matters most for verticals and is not ported.
 - The first two angles, 0.25 and 0.5 degrees, are not modelled, and `FullWave` is
   unreliable up to about 1 degree.
 - `FullWave` is weaker where the ground falls steeply, by about 8 degrees or more.
@@ -143,6 +182,10 @@ cannot show this, because the rules and the results were committed together.
   before any was run.
 
 ### Result: not passed
+
+This comparison was made with the fixed antennas the engine had at first, as in
+`Reference`. It was not repeated with the solved ones, whose Yagis have 0.4 to
+1.5 dB more gain than those.
 
 Terrain and gain were both read off the published plots, so the terrain carries
 an error of one to two feet at each point. "Spread" is the range of results over

@@ -1,7 +1,7 @@
 ---
 title: "Terrain Analysis"
 slug: "/terrain-analysis"
-description: "Terrain Analysis shows how strong a horizontal HF antenna is at each takeoff angle, for its height and the shape of the ground in front of it."
+description: "Terrain Analysis shows how strong an HF antenna is at each takeoff angle, for its height and the shape of the ground in front of it."
 status: "Experimental"
 applies_to: ["All radios"]
 platforms: ["Linux", "macOS", "Windows"]
@@ -19,7 +19,7 @@ It works with no radio connected, and it never transmits or controls the radio.
 
 ## Requirements
 
-- A horizontally polarized antenna between 1.8 and 54 MHz: a dipole, a Yagi, or a stack of up to four of the same kind.
+- An antenna between 1.8 and 54 MHz: a dipole, a Yagi, a stack of up to four of the same kind, or a quarter-wave vertical.
 - For your own ground, either a `.PRO` terrain profile, the format HFTA uses, or your position and an internet connection.
 
 ## Using Terrain Analysis
@@ -31,7 +31,7 @@ Open it from **Tools → Terrain Analysis...**. It starts with a dipole over lev
 *A dipole at 70 ft compared with the same dipole at 35 ft, over level ground.*
 
 1. Pick a band at the top, or set the exact frequency with the **MHz** knob.
-2. Choose the **Horizontal antenna** and set **Height 1**. For a stack, set **Height 2** to **Height 4** too, and press **Reversed** under an antenna fed opposite to the first.
+2. Choose the **Antenna** and set **Height 1**. For a stack, set **Height 2** to **Height 4** too, and press **Reversed** under an antenna fed opposite to the first.
 3. Choose the terrain at the left, as described below. A lit dot marks the one in use.
 4. Pick your **Soil**.
 
@@ -51,6 +51,23 @@ The plot below it shows the same gain against takeoff angle, to read and compare
 Point at either picture to read the gain at an angle. With the keyboard, tab to one and use the arrow keys, **Page Up**, **Page Down**, **Home** and **End**.
 
 Closing the window keeps the terrain and the kept curves until you quit AetherSDR.
+
+### Choosing the antenna
+
+- **Yagis** are typical designs for one band, and your own may have another gain. Antennas for several bands often have less. The elements are:
+
+  | Yagi | Boom length | Gain in free space |
+  |---|---|---|
+  | 2 elements | 0.14 wavelength | 6.6 dBi |
+  | 3 elements | 0.35 wavelength | 8.5 dBi |
+  | 4 elements | 0.5 wavelength | 9.8 dBi |
+  | 5 elements | 0.7 wavelength | 10.8 dBi |
+  | 6 elements | 0.9 wavelength | 11.4 dBi |
+  | 8 elements | 1.4 wavelengths | 12.7 dBi |
+
+- **Stacks** count what the antennas do to each other, which depends on their spacing and on **Reversed**.
+- **Ground vertical** is a quarter wavelength tall and stands on the ground with many radials. With few radials or a short vertical, expect the whole curve to be lower by the same amount at every angle.
+- **Raised vertical** is a quarter wavelength tall over four radials in the air. **Height 1** is the height of the radials.
 
 ### Comparing heights, bands or directions
 
@@ -88,15 +105,16 @@ The map squares stay on your computer, so the same area works again without a do
 | **Units** | Feet or meters, for heights and pictures. Remembered. |
 | **Height 1** to **Height 4** | Antenna heights above the ground at the antenna, up to 1,000 ft (304.8 m). |
 | **Soil** | Sets **Conduct.** (conductivity in siemens per meter) and **Dielectric** (the dielectric constant). Changing either one yourself selects **Custom**. |
-| **Method** | **Full wave** is the more accurate on most terrain. **Rays** can be better where the ground falls away steeply, by about 8 degrees or more. |
+| **Method** | **Full wave** is the more accurate on most terrain. **Rays** can be better where the ground falls away steeply, by about 8 degrees or more. Verticals always use **Full wave**. |
 
 ### Limits
 
 - The results don't match every published HFTA example, so the tool is experimental.
 - The terrain is a slice in one direction. Trees, buildings and ground to the sides are left out.
 - Only the forward direction is traced, which matters for a dipole.
-- Stacked antennas are treated as not affecting each other, which overstates the gain of close spacings.
-- An antenna's own gain is fixed, and doesn't follow how a low antenna changes near the ground.
+- Antennas lower than about a tenth of a wavelength are less certain. A raised vertical there can read up to 1 dB too high.
+- The soil is the same all along the terrain. A vertical near the sea can be much stronger at low angles than shown.
+- The ground under the antenna is taken as level, also on a slope.
 - Angles below 1 degree are not shown.
 - From a high mountain the curve can look jagged, because the real peaks and nulls lie closer together than the 0.25 degree steps.
 - Map heights can be of treetops or roofs in some regions.
