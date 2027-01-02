@@ -1990,7 +1990,7 @@ void MainWindow::wireRadioModel()
                 ready && tx.isTransmitting());
             if (m_aetherialStrip) {
                 m_aetherialStrip->setMicInputReady(ready);
-                m_aetherialStrip->setTxActive(ready && tx.isTransmitting());
+                m_aetherialStrip->setTxActive((ready || sendingRecording()) && tx.isTransmitting());
             }
             updateTxAudioPathNotice();
 

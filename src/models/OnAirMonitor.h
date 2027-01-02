@@ -49,6 +49,8 @@ public:
     void togglePlay();
     // Ends the wait for a transmission. A recording goes on.
     void cancelWaiting();
+    // While a recording is transmitted neither REC nor PLAY acts.
+    void setSending(bool sending);
 
 signals:
     void changed();
@@ -67,6 +69,7 @@ private:
     State m_state{State::Idle};
     bool m_onAir{false};
     bool m_playWhenUnkeyed{false};
+    bool m_sending{false};
     QString m_notice;
     QString m_input;
     QTimer m_end;

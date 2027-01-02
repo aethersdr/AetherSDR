@@ -6,6 +6,8 @@
 #include "models/SliceModel.h"
 #include "models/TransmitModel.h"
 
+#include <utility>
+
 namespace AetherSDR {
 
 VoiceKeyerTxRoute::VoiceKeyerTxRoute(RadioModel& radio, AudioEngine* audio, QObject* parent)
@@ -23,7 +25,7 @@ QString VoiceKeyerTxRoute::startRefusal() const
     if (!s)
         return QStringLiteral("No transmit slice is assigned.");
     if (!isVoiceTransmitMode(s->mode(), m_radio.backendCapabilities().receiveOnlyModes)) {
-        return QStringLiteral("The transmit slice is in %1 — voice keyer playback needs a "
+        return QStringLiteral("The transmit slice is in %1 — a recording needs a "
                               "transmit-capable voice mode.").arg(s->mode());
     }
     if (m_radio.transmitModel().isTransmitting())
@@ -67,13 +69,23 @@ void VoiceKeyerTxRoute::claimAudioPath()
 
 void VoiceKeyerTxRoute::releaseAudioPath()
 {
-    m_radio.releaseTransmitDax(RadioModel::DaxTxFlagHolder::VoiceKeyer);
+    if (std::exchange(m_handOver, false)) {
+        m_radio.releaseTransmitDaxToMicrophone(RadioModel::DaxTxFlagHolder::VoiceKeyer);
+    } else {
+        m_radio.releaseTransmitDax(RadioModel::DaxTxFlagHolder::VoiceKeyer);
+    }
     if (m_audio)
         m_audio->setDaxTxMode(m_prevAudioDax);
 }
 
+void VoiceKeyerTxRoute::handOverToMicrophone()
+{
+    m_handOver = m_radio.pttHeldBesides(m_request);
+}
+
 bool VoiceKeyerTxRoute::admitOperation()
 {
+    m_handOver = false;
     if (!m_producer.valid())
         m_producer = m_radio.registerTxProducer(this);
     m_request = m_producer.request();

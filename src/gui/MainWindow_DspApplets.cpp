@@ -6,6 +6,7 @@
 
 #include "MainWindow.h"
 
+#include "DvkPanel.h"
 #include "AetherDspWidget.h"
 #include "AppletPanel.h"
 #include "AetherialAudioStrip.h"
@@ -15,6 +16,7 @@
 #include "FramelessResizer.h"
 #include "CanonWindow.h"
 #include "models/OnAirMonitor.h"
+#include "models/RecordingSender.h"
 #include "models/TxLinearityModel.h"
 #include "ClientCompApplet.h"
 #include "ClientCompEditor.h"
@@ -184,8 +186,13 @@ void MainWindow::updateTxAudioPathNotice()
     if (detail.isEmpty() && !m_onAirNotice.isEmpty()) {
         detail = compact = m_onAirNotice;
     }
+    // A recording on the air, or why it is not; then a blocked path comes
+    // first. Never a warning here, which would close the window.
+    const QString sending = m_recordingSender && (sendingRecording() || !warning)
+        ? m_recordingSender->notice() : QString();
     if (m_aetherialStrip) {
-        m_aetherialStrip->setAudioPathNotice(detail, warning || detail == m_onAirNotice);
+        const QString shown = sending.isEmpty() ? detail : sending;
+        m_aetherialStrip->setAudioPathNotice(shown, warning || !sending.isEmpty() || shown == m_onAirNotice);
     }
     if (m_appletPanel && m_appletPanel->clientChainApplet()) {
         m_appletPanel->clientChainApplet()->setTxAudioPathNotice(compact, warning);
@@ -225,8 +232,16 @@ void MainWindow::refreshTxMicReadyIndicators()
     }
     if (m_aetherialStrip) {
         m_aetherialStrip->setMicInputReady(ready);
-        m_aetherialStrip->setTxActive(txActive);
+        m_aetherialStrip->setTxActive(
+            txActive || (sendingRecording() && m_radioModel.transmitModel().isTransmitting()));
     }
+}
+
+// SEND's audio has been through the chain already, so AetherTX's TX lamp is
+// lit for it although the microphone is off the path.
+bool MainWindow::sendingRecording() const
+{
+    return m_recordingSender && m_recordingSender->sending();
 }
 
 void MainWindow::wireTxLinearity()
@@ -258,6 +273,14 @@ void MainWindow::wireTxLinearity()
         });
         m_onAirMonitor = std::make_unique<OnAirMonitor>(*m_finalMonitor, *m_txLinearity);
         connect(m_onAirMonitor.get(), &OnAirMonitor::changed, this, &MainWindow::refreshMonitorButtons);
+        m_recordingSender = std::make_unique<RecordingSender>(m_radioModel, *m_finalMonitor, *m_voiceKeyer);
+        connect(m_recordingSender.get(), &RecordingSender::changed, this, [this] {
+            const bool sending = m_recordingSender->sending();
+            m_onAirMonitor->setSending(sending);
+            if (m_dvkPanel) { m_dvkPanel->setSendingRecording(sending); }
+            refreshMonitorButtons();
+            updateTxAudioPathNotice();
+        });
         if (m_appletPanel && m_appletPanel->clientChainApplet()) {
             auto* chain = m_appletPanel->clientChainApplet();
             connect(chain, &ClientChainApplet::monitorRecordClicked,
@@ -317,6 +340,7 @@ void MainWindow::refreshMonitorButtons()
         m_aetherialStrip->setMonitorOnAir(m_onAirMonitor->available(), m_onAirMonitor->onAir(),
                                           waiting, state == State::Waiting,
                                           m_onAirMonitor->input());
+        m_aetherialStrip->setMonitorSend(m_recordingSender->canSend(), m_recordingSender->sending());
     }
     if (std::exchange(m_onAirNotice, m_onAirMonitor->notice()) != m_onAirMonitor->notice()) {
         updateTxAudioPathNotice();
@@ -510,7 +534,8 @@ bool MainWindow::computerMicVoiceKeyed() const
     const SliceModel* txSlice = m_radioModel.txSlice();
     const QString txMode = txSlice ? txSlice->mode() : tx.txSliceMode();
     const bool voiceKeyerPlaying = m_voiceKeyer && m_voiceKeyer->bound()
-        && m_voiceKeyer->bound()->status() == VoiceKeyer::Playback;
+        && (m_voiceKeyer->bound()->status() == VoiceKeyer::Playback
+            || sendingRecording());
     const bool pcAudioOn = AppSettings::instance()
         .value("PcAudioEnabled", "True").toString() == "True";
     return isMicVoiceKey(m_radioModel.isOperatorTransmitting(),
@@ -1125,7 +1150,7 @@ void MainWindow::wireDspApplets()
             ready && tx.isTransmitting());
         if (m_aetherialStrip) {
             m_aetherialStrip->setMicInputReady(ready);
-            m_aetherialStrip->setTxActive(ready && tx.isTransmitting());
+            m_aetherialStrip->setTxActive((ready || sendingRecording()) && tx.isTransmitting());
         }
     }
     // Pulse the TX endpoint red when we're transmitting AND PooDoo
@@ -1137,7 +1162,7 @@ void MainWindow::wireDspApplets()
         const bool ready = txMicChainReady();
         m_appletPanel->clientChainApplet()->setTxActive(ready && txActive);
         if (m_aetherialStrip)
-            m_aetherialStrip->setTxActive(ready && txActive);
+            m_aetherialStrip->setTxActive((ready || sendingRecording()) && txActive);
     });
 
     // ── PUDU monitor wiring ─────────────────────────────────────

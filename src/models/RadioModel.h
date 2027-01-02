@@ -835,6 +835,13 @@ public:
     };
     void acquireTransmitDax(DaxTxFlagHolder who);
     void releaseTransmitDax(DaxTxFlagHolder who);
+    // The same, for a hold that ends because the operator keyed over it: the
+    // flag goes back while the radio still transmits, so that their microphone
+    // is on the air now and not from the next over. Only while
+    // pttHeldBesides() is so; any other end must wait for receive.
+    void releaseTransmitDaxToMicrophone(DaxTxFlagHolder who);
+    // Whether PTT stays held, here or at the radio, without `request`.
+    bool pttHeldBesides(const TxCoordinator::Request& request) const;
     bool transmitDaxHeldBy(DaxTxFlagHolder who) const;
     bool prepareWsprTransmit(const TxCoordinator::Request& input);
     void releaseWsprTransmit(const TxCoordinator::Request& input);
@@ -1851,6 +1858,12 @@ signals:
     // Accepted local PTT intent, including re-engage during a deferred tail.
     // Not radio readback: never use this to publish observed transmit state.
     void localTransmitEngaged();
+    // The radio says its own PTT input (microphone, ACC, RCA) is held and the
+    // transmission is ours; repeated with its reports.
+    void ownedHardwarePttReported();
+    // MOX was switched off by an input that was not holding it: the operator
+    // ends what something else here is sending.
+    void unheldMoxReleased();
     // A backend's explicit keyed-state readback, including unchanged answers
     // hidden by the change-gated radioTransmittingChanged signal.
     void radioTransmitConfirmed(bool transmitting);
@@ -3546,7 +3559,7 @@ private:
     // and that newer choice is not the hold's to undo (#7822).
     quint64     m_transmitDaxOwnWriteMark{0};
     void        resetTransmitDaxSessionState();
-    void        finishTransmitDaxRelease();
+    void        finishTransmitDaxRelease(bool whileKeyed = false);
     bool        transmitDaxEffective() const;
     bool        radioReceivingForTransmitDax() const;
     bool        localTxCompletionDrained() const;

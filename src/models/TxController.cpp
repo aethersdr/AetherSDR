@@ -296,6 +296,7 @@ void TxController::Input::stop() const
         // is ending what the radio is sending.
         if (m_request.valid() && !m_radio->producerRequestHasWork(request)) {
             (void)m_radio->stopRttyTransmit();
+            emit m_radio->unheldMoxReleased();
         }
         m_radio->requestProducerPttOff(request, m_source);
         break;

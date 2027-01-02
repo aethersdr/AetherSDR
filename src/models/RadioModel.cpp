@@ -4245,6 +4245,9 @@ void RadioModel::applyInterlockStatus(const InterlockStatusDelta& d)
             emitInterlockNotification(tr("The RTTY transmission was ended by the radio's PTT input."),
                                       QStringLiteral("rtty-interrupted"));
         }
+        if (d.source && ownedHardwarePtt()) {
+            emit ownedHardwarePttReported();
+        }
         if (d.state && !m_afterRtty.empty() && radioReceivingForTransmitDax()) {
             runAfterRtty();
         }
@@ -13766,6 +13769,12 @@ void RadioModel::acquireTransmitDax(DaxTxFlagHolder who)
     }
 }
 
+void RadioModel::releaseTransmitDaxToMicrophone(DaxTxFlagHolder who)
+{
+    releaseTransmitDax(who);
+    finishTransmitDaxRelease(/*whileKeyed=*/true);
+}
+
 void RadioModel::releaseTransmitDax(DaxTxFlagHolder who)
 {
     const quint8 bit = transmitDaxHolderBit(who);
@@ -13801,15 +13810,16 @@ bool RadioModel::radioReceivingForTransmitDax() const
         || m_interlockState == QLatin1String("NOT_READY");
 }
 
-void RadioModel::finishTransmitDaxRelease()
+void RadioModel::finishTransmitDaxRelease(bool whileKeyed)
 {
     // Pending only ever follows the last release; any acquire clears it.
     if (!m_transmitDaxRestorePending) {
         return;
     }
     // The abort paths release while the carrier may still be up; switching
-    // the modulator to the mic mid-over would put the room on the air.
-    if (!radioReceivingForTransmitDax()) {
+    // the modulator to the mic mid-over would put the room on the air, which is
+    // right only when the operator's own PTT took the over.
+    if (!whileKeyed && !radioReceivingForTransmitDax()) {
         return;
     }
     m_transmitDaxRestorePending = false;

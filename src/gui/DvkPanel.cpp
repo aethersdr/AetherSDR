@@ -427,6 +427,10 @@ DvkPanel::DvkPanel(VoiceKeyer* keyer, QWidget* parent)
     m_escShortcut->setContext(Qt::ApplicationShortcut);
     m_escShortcut->setEnabled(false);
     connect(m_escShortcut, &QShortcut::activated, this, [this]() {
+        if (m_sendingRecording) {
+            emit stopSendingRequested();
+            return;
+        }
         if (m_renameEdit) {
             cancelRename();
             return;
@@ -577,6 +581,12 @@ void DvkPanel::setShortcutsEnabled(bool enabled, bool stopKeysAllowed)
     refreshTransport();
 }
 
+void DvkPanel::setSendingRecording(bool sending)
+{
+    m_sendingRecording = sending;
+    refreshTransport();
+}
+
 bool DvkPanel::slotsEditable() const
 {
     return m_unavailableReason.isEmpty() || m_slotsEditableWhileUnavailable;
@@ -633,7 +643,7 @@ void DvkPanel::refreshTransport()
         }
     }
     if (m_escShortcut) {
-        m_escShortcut->setEnabled(m_shortcutsWanted || stopKeys);
+        m_escShortcut->setEnabled(m_shortcutsWanted || stopKeys || m_sendingRecording);
     }
 }
 

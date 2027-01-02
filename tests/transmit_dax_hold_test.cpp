@@ -233,6 +233,23 @@ int main(int argc, char** argv)
                tx.daxOn() && writes.count == 0, state(tx, writes));
     }
 
+    // The operator keyed over the holder: the flag goes back during the over,
+    // where an ordinary release waits for RX.
+    for (const bool handOver : {true, false}) {
+        RadioModel radio;
+        TransmitModel& tx = radio.transmitModel();
+        tx.setDax(false);
+        radio.acquireTransmitDax(Holder::VoiceKeyer);
+        FlexStatusTestPeer::status(radio, "interlock", {{"state", "TRANSMITTING"}});
+        if (handOver) {
+            radio.releaseTransmitDaxToMicrophone(Holder::VoiceKeyer);
+        } else {
+            radio.releaseTransmitDax(Holder::VoiceKeyer);
+        }
+        report(handOver ? "handover_to_the_microphone_does_not_wait_for_rx"
+                        : "ordinary_release_waits_for_rx", tx.daxOn() != handOver);
+    }
+
     // An outside write while a restore waits for RX, then a key-up that finds
     // the flag already on: the re-acquire writes nothing, so the mark is still
     // the first hold's and the outside 1 stands at the final release.

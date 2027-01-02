@@ -2033,6 +2033,12 @@
   "split": "",
   "confidence": "high"
  },
+ "models/RecordingSender.h": {
+  "tag": "universal",
+  "note": "AetherTX's SEND: transmits the recording once through the voice keyer's route and transmitter, with its stop rules and the hand-over to the operator's microphone. No radio type",
+  "split": "",
+  "confidence": "high"
+ },
  "models/RttyRxModel.h": {
   "tag": "universal",
   "note": "Receive RTTY backend facade over generic 24 kHz decoder PCM: tone, baud and REV setters in, text and statistics out; decoder workers remain private.",

@@ -77,6 +77,9 @@ public:
     // radio puts out; PLAY plays that version. `waiting` for it now, `ready`
     // when they may key. `input` is what is listened to: the transmit antenna
     // is the radio alone, a coupler behind the amplifier is both.
+    // SEND puts AetherTX's recording on the air. `can`: there is one. While it
+    // transmits, REC and PLAY wait and SEND is the stop button.
+    void setMonitorSend(bool can, bool sending);
     void setMonitorOnAir(bool available, bool on, bool waiting, bool ready,
                          const QString& input = {});
 
@@ -113,6 +116,7 @@ signals:
     void monitorRecordClicked();
     void monitorPlayClicked();
     void monitorOnAirClicked(bool on);
+    void monitorSendClicked();
     void stripHidden();
 
 
@@ -131,12 +135,13 @@ protected:
 private:
     void refreshIndicators();
 
-    // REC and PLAY on one row, ON AIR under them, at the foot of the stage column, above
+    // REC and PLAY on one row, SEND and ON AIR under them, at the foot of the stage column, above
     // BYPASS. Owned by the StageTabBar; lit by MainWindow through the
     // setMonitor* setters.
     QPushButton* m_monRecBtn{nullptr};
     QPushButton* m_monPlayBtn{nullptr};
     QPushButton* m_monOnAirBtn{nullptr};
+    QPushButton* m_monSendBtn{nullptr};
 
     QLabel* m_micDot{nullptr};
     QLabel* m_pcAudioNotice{nullptr};

@@ -928,6 +928,11 @@ bool RadioModel::hasOtherPttHolds(const TxCoordinator::Operation& operation,
     return m_txCoordinator.hasOtherIntents(operation, excluded, kHoldingActivities, false);
 }
 
+bool RadioModel::pttHeldBesides(const TxCoordinator::Request& request) const
+{
+    return hasOtherPttHolds(m_txOperation, m_txCoordinator.requestIntent(request)) || ownedHardwarePtt();
+}
+
 void RadioModel::completeLocalTxIfDrained()
 {
     if (!m_txCoordinator.hasIntents(m_txOperation) && m_pendingTxDeliveries == 0) {
