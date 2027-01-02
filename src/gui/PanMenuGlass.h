@@ -21,6 +21,10 @@ enum class Lit { Blue, Green };
 
 // The glass templates. `padding` is a QSS value.
 QString keySheet(int fontPx, Lit lit = Lit::Blue, const QString& padding = QStringLiteral("0"));
+// The same for a key that lies right on the waterfall: with a dark ground of its
+// own, or a strong signal behind it would drown the text. Build it again when
+// the theme changes.
+[[nodiscard]] QString floatingKeySheet(const QWidget* scope, int fontPx);
 QString bandKeySheet();
 QString openKeySheet(int fontPx);          // its panel is open
 QString amberKeySheet(int fontPx);         // starts something, such as a sweep

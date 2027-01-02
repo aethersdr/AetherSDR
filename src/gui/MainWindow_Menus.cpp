@@ -2078,7 +2078,7 @@ void MainWindow::buildMenuBar()
         tm.applyStyleSheet(
             logbookButton,
             "QPushButton { background: {{color.canon.key|color.canon.control}}; color: {{color.canon.keyInk|color.canon.cyan}}; "
-            "border: 1px solid {{color.canon.lineHi}}; border-radius: 4px; padding: 7px 18px; "
+            "border: 1px solid {{color.canon.lineHi}}; border-radius: {{sizing.key.radius|4}}px; padding: 7px 18px; "
             "font-weight: bold; font-size: 12px; }"
             "QPushButton:hover { background: {{color.canon.key|color.canon.nested}}; color: {{color.canon.aqua}}; }"
             "QPushButton:focus { border-color: {{color.canon.sparkGold}}; }");

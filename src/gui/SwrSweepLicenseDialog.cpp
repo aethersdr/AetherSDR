@@ -58,7 +58,7 @@ SwrSweepLicenseDialog::SwrSweepLicenseDialog(QWidget* parent)
 
     auto* cancelBtn = new QPushButton("Cancel");
     AetherSDR::ThemeManager::instance().applyStyleSheet(cancelBtn, "QPushButton { background: {{color.canon.key|color.background.1}}; color: {{color.text.primary}}; "
-        "border: 1px solid {{color.background.2}}; border-radius: 3px;"
+        "border: 1px solid {{color.background.2}}; border-radius: {{sizing.key.radius|3}}px; font-weight: {{style.keyWeight|400}};"
         " padding: 6px 16px; font-size: 11px; }"
         "QPushButton:hover { background: {{color.canon.key|color.background.1}}; border-color: {{color.accent.dim}}; }");
     connect(cancelBtn, &QPushButton::clicked, this, &QDialog::reject);

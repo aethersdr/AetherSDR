@@ -54,7 +54,7 @@ PassiveAmpApplet::PassiveAmpApplet(QWidget* parent)
     m_inLineButton->setToolTip(m_inLineButton->accessibleDescription());
     ThemeManager::instance().applyStyleSheet(m_inLineButton,
         "QPushButton { background: {{color.tile.key|color.background.2}}; border: 1px solid {{color.tile.keyEdge|color.border.strong}}; "
-        "border-radius: 3px; color: {{color.tile.keyInk|color.text.primary}}; font-size: 10px; font-weight: bold; "
+        "border-radius: {{sizing.key.radius|3}}px; color: {{color.tile.keyInk|color.text.primary}}; font-size: 10px; font-weight: bold; "
         "padding: 2px 8px; }"
         "QPushButton:checked { background: {{color.tile.on|color.background.1}}; border: 1px solid {{color.tile.onEdge|color.accent.warning}}; }");
     connect(m_inLineButton, &QPushButton::toggled, this, [this](bool on) {

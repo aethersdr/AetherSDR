@@ -68,7 +68,7 @@ void LiveCwContactsDialog::applyTheme()
         QStringLiteral("QLabel { color: {{color.canon.inkSoft}}; font-size: %1px; }").arg(m_textFontPx));
     tm.applyStyleSheet(m_closeBtn,
         QStringLiteral("QPushButton { background: {{color.canon.key|color.canon.control}}; color: {{color.canon.keyInk|color.canon.cyan}};"
-                       " border: 1px solid {{color.canon.lineHi}}; border-radius: 4px;"
+                       " border: 1px solid {{color.canon.lineHi}}; border-radius: {{sizing.key.radius|4}}px; font-weight: {{style.keyWeight|400}};"
                        " padding: 8px 14px; font-size: %1px; }"
                        "QPushButton:hover { background: {{color.canon.key|color.canon.nested}}; color: {{color.canon.aqua}}; }")
             .arg(m_textFontPx));

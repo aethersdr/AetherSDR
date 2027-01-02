@@ -458,7 +458,7 @@ Kpa500Applet::Kpa500Applet(QWidget* parent) : CanonApplet(parent)
             "QScrollBar::add-page, QScrollBar::sub-page { background: transparent; }"
             "QLabel { color: {{color.canon.muted}}; background: transparent; font-size: 10px; }"
             "QPushButton, QComboBox { background: {{color.tile.key|color.canon.control}}; "
-            "color: {{color.canon.inkSoft}}; border: 1px solid {{color.canon.lineHi}}; border-radius: 3px; padding: 0 4px; font-size: 10px; font-weight: bold; }"
+            "color: {{color.canon.inkSoft}}; border: 1px solid {{color.canon.lineHi}}; border-radius: {{sizing.key.radius|3}}px; padding: 0 4px; font-size: 10px; font-weight: bold; }"
             "QPushButton:hover { background: {{color.tile.keyHover|color.canon.nested}}; color: {{color.canon.aqua}}; }"
             "QPushButton:checked { background: {{color.tile.good|color.accessory.key.meffa.active.background}}; color: {{color.tile.goodInk|color.accessory.key.meffa.active.foreground}}; border-color: {{color.tile.goodEdge|color.accessory.key.meffa.active.border}}; }"
             "QPushButton:checked:hover { background: {{color.tile.goodHover|color.accessory.key.meffa.active.hover}}; }"

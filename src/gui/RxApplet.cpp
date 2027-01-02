@@ -81,7 +81,7 @@ public:
         setFlat(false);
         setFixedSize(22, 22);
         AetherSDR::ThemeManager::instance().applyStyleSheet(this, "QPushButton { background: {{color.tile.key|color.background.1}}; border: 1px solid {{color.tile.keyEdge|color.background.1}}; "
-            "border-radius: 3px; padding: 0; margin: 0; min-width: 0; min-height: 0; }"
+            "border-radius: {{sizing.key.radius|3}}px; font-weight: {{style.keyWeight|400}}; padding: 0; margin: 0; min-width: 0; min-height: 0; }"
             "QPushButton:hover { background: {{color.tile.keyHover|color.background.1}}; }"
             "QPushButton:pressed { background: {{color.tile.on|color.accent}}; }");
     }
@@ -123,7 +123,7 @@ static const QString& kButtonBase()
     static const QString s = QStringLiteral(
         "QPushButton { background: {{color.tile.key|color.background.1}}; "
         "border: 1px solid {{color.tile.keyEdge|color.background.2}}; "
-        "border-radius: 3px; color: {{color.tile.keyInk|color.text.primary}}; "
+        "border-radius: {{sizing.key.radius|3}}px; color: {{color.tile.keyInk|color.text.primary}}; "
         "font-size: 10px; font-weight: bold; padding: 1px 2px; }"
         "QPushButton:hover { background: {{color.tile.keyHover|color.background.2}}; }");
     return s;
@@ -150,7 +150,7 @@ static QString sliceButtonStyle(const QString& color)
 {
     return QStringLiteral(
         "QToolButton { background: {{color.tile.key|#2a2a2a}}; color: %1; border: 1px solid %1; "
-        "border-radius: 3px; font-weight: bold; font-size: 10px; padding: 0; }"
+        "border-radius: {{sizing.key.radius|3}}px; font-weight: bold; font-size: 10px; padding: 0; }"
         "QToolButton:checked { background: %1; color: #000000; }"
         "QToolButton:disabled { background: {{color.tile.clear|#1a1a1a}}; color: {{color.tile.off|#444444}}; "
         "border-color: {{color.tile.line|#333333}}; }"
@@ -530,7 +530,7 @@ void RxApplet::buildUI()
         m_txBadge = new QPushButton("TX");
         m_txBadge->setFixedSize(20, 20);
         AetherSDR::ThemeManager::instance().applyStyleSheet(m_txBadge, "QPushButton { background: {{color.meter.bar.fill}}; color: {{color.tile.keyInk|color.text.primary}}; "
-            "border-radius: 3px; border: none; font-weight: bold; font-size: 10px;"
+            "border-radius: {{sizing.key.radius|3}}px; border: none; font-weight: bold; font-size: 10px;"
             " padding: 0px; margin: 0px; }"
             "QPushButton:hover { background: {{color.tile.keyHover|color.background.3}}; }");
         connect(m_txBadge, &QPushButton::clicked, this, [this] {
@@ -938,7 +938,7 @@ void RxApplet::buildUI()
         });
         m_muteBtn->setFixedSize(18, 18);
         AetherSDR::ThemeManager::instance().applyStyleSheet(m_muteBtn, "QPushButton { background: transparent; border: none; font-size: 12px; padding: 0px; }"
-            "QPushButton:hover { background: {{color.tile.keyHover|color.background.1}}; border-radius: 3px; }");
+            "QPushButton:hover { background: {{color.tile.keyHover|color.background.1}}; border-radius: {{sizing.key.radius|3}}px; }");
         // Single click toggles this slice, double click all owned slices; the
         // single-click action is deferred by the double-click interval. The
         // icon flips on SliceModel::audioMuteChanged (radio ack), not on click.
@@ -1385,7 +1385,7 @@ void RxApplet::applySqlModeVisuals()
         m_sqlBtn->setText("SQL");
         ThemeManager::instance().applyStyleSheet(m_sqlBtn,
             "QPushButton { background: {{color.tile.good|#006040}}; color: {{color.tile.goodInk|#00ff88}}; "
-            "border: 1px solid {{color.tile.goodEdge|#00a060}}; border-radius: 3px; "
+            "border: 1px solid {{color.tile.goodEdge|#00a060}}; border-radius: {{sizing.key.radius|3}}px; "
             "font-size: 10px; font-weight: bold; padding: 1px 2px; }"
             "QPushButton:hover { background: {{color.tile.goodHover|#007050}}; }"
             + kDisabledBtn);
@@ -1394,7 +1394,7 @@ void RxApplet::applySqlModeVisuals()
         m_sqlBtn->setText("AUTO");
         ThemeManager::instance().applyStyleSheet(m_sqlBtn,
             "QPushButton { background: {{color.tile.warn|#604000}}; color: {{color.tile.warnInk|#ffb800}}; "
-            "border: 1px solid {{color.tile.warnEdge|#906000}}; border-radius: 3px; "
+            "border: 1px solid {{color.tile.warnEdge|#906000}}; border-radius: {{sizing.key.radius|3}}px; "
             "font-size: 10px; font-weight: bold; padding: 1px 2px; }"
             "QPushButton:hover { background: {{color.tile.warnHover|#705000}}; }"
             + kDisabledBtn);
@@ -2867,11 +2867,11 @@ void RxApplet::connectSlice(SliceModel* s)
     auto updateTxBadge = [this](bool tx) {
         ThemeManager::instance().applyStyleSheet(m_txBadge, tx
             ? "QPushButton { background: {{color.tile.danger|#c03030}}; color: {{color.tile.dangerInk|#ffffff}}; "
-              "border-radius: 3px; border: none; font-weight: bold; font-size: 10px;"
+              "border-radius: {{sizing.key.radius|3}}px; border: none; font-weight: bold; font-size: 10px;"
               " padding: 0px; margin: 0px; }"
               "QPushButton:hover { background: {{color.tile.dangerHover|#d04040}}; }"
             : "QPushButton { background: {{color.tile.key|#405060}}; color: {{color.tile.keyInk|#ffffff}}; "
-              "border-radius: 3px; border: none; font-weight: bold; font-size: 10px;"
+              "border-radius: {{sizing.key.radius|3}}px; border: none; font-weight: bold; font-size: 10px;"
               " padding: 0px; margin: 0px; }"
               "QPushButton:hover { background: {{color.tile.keyHover|#506070}}; }");
     };

@@ -249,7 +249,7 @@ AcomApplet::AcomApplet(QWidget* parent)
     // ── Button row: STANDBY / OPERATE / OFF ─────────────────────────────────
     static const char* kBtnStyle =
         "QPushButton { background: {{color.tile.key|color.background.2}}; border: 1px solid {{color.tile.keyEdge|color.background.2}}; "
-        "border-radius: 3px; color: {{color.tile.keyInk|color.text.primary}}; font-size: 10px; font-weight: bold; }"
+        "border-radius: {{sizing.key.radius|3}}px; color: {{color.tile.keyInk|color.text.primary}}; font-size: 10px; font-weight: bold; }"
         "QPushButton:hover { background: {{color.tile.keyHover|color.background.1}}; }";
 
     auto* btnRow = new QHBoxLayout;

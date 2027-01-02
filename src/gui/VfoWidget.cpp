@@ -1,4 +1,6 @@
 #include "VfoWidget.h"
+#include "RoundedMenu.h"
+#include "CanonIndicators.h"
 #include "DspAdvancedControls.h"
 #include "AudioButtonIcon.h"
 
@@ -506,8 +508,8 @@ static QString flagSheet(QString sheet, bool glass)
         const char* glass;
     };
     static constexpr Role kRoles[] = {
-        {"radius2", "2px", "5px"},
-        {"radius3", "3px", "5px"},
+        {"radius2", "2px", "6px"},
+        {"radius3", "3px", "6px"},
         // resting
         {"key", "#1a2a3a", "{{color.vfoFlag.key}}"},
         {"line", "#304050", "{{color.vfoFlag.line}}"},
@@ -543,6 +545,22 @@ static QString flagSheet(QString sheet, bool glass)
                       QLatin1String(glass ? role.glass : role.flat));
     }
     return sheet;
+}
+
+// A plain key of the flag on glass themes; `flat` on the others.
+static QString flagKeySheet(const QString& flat, int fontPx, const QString& padding)
+{
+    if (!glassMenus()) {
+        return flat;
+    }
+    return flagSheet(QStringLiteral(
+        "QPushButton { background: $key$; color: $ink$; border: 1px solid $line$; border-radius: $radius3$;"
+        " font-size: %1px; font-weight: bold; padding: %2; }"
+        "QPushButton:hover { background: $hoverKey$; border-color: $hoverLine$; }"
+        "QPushButton:pressed, QPushButton:checked { background: $blueKey$; color: {{color.vfoFlag.inkHot}};"
+        " border-color: $hoverLine$; }"
+        "QPushButton:disabled { background: $offKey$; color: {{color.vfoFlag.inkDim}}; border-color: $offLine$; }")
+        .arg(fontPx).arg(padding), true);
 }
 
 enum class TabLook { Normal, Active, DspActive };
@@ -2399,7 +2417,9 @@ void VfoWidget::buildTabContent()
             "QPushButton:disabled { color: {{color.canon.muted}}; }"
             "QPushButton:focus, QComboBox:focus { border-color: {{color.canon.cyan}}; }");
         ThemeManager::instance().applyStyleSheet(m_dspResetTarget, resetStyle);
-        ThemeManager::instance().applyStyleSheet(m_dspResetButton, resetStyle);
+        applyCanonSheet(m_dspResetButton, [resetStyle] {
+            return flagKeySheet(resetStyle, 11, QStringLiteral("1px 4px"));
+        });
         ThemeManager::instance().applyStyleSheet(resetLabel,
             QStringLiteral("QLabel { color: {{color.canon.muted}}; }"));
         resetRow->addWidget(m_dspResetButton);
@@ -7254,13 +7274,18 @@ void VfoWidget::rebuildFilterButtons()
             "QPushButton:hover { background: #253545; }"
             "QPushButton:pressed { background: #00607a; }"
             "QPushButton:checked { background: #00607a; color: #e0f0ff; border-color: #00b4d8; }";
+        const auto glassOrFlat = [](const QString& flat) {
+            return [flat] {
+                return flagKeySheet(flat, 10, QStringLiteral("0 8px"));
+            };
+        };
 
         if (m_cwAutotuneLicensed || m_cwLoopRequested) {
             m_autotuneOnceBtn = new QPushButton("Once");
             m_autotuneOnceBtn->setAccessibleName(tr("CW auto-tune once"));
             m_autotuneOnceBtn->setObjectName(QStringLiteral("cwAutoTuneOnce"));
             m_autotuneOnceBtn->setFixedHeight(26);
-            m_autotuneOnceBtn->setStyleSheet(btnStyle);
+            applyCanonSheet(m_autotuneOnceBtn, glassOrFlat(btnStyle));
             connect(m_autotuneOnceBtn, &QPushButton::clicked, this, [this]() {
                 emit autotuneOnceRequested();
             });
@@ -7272,7 +7297,7 @@ void VfoWidget::rebuildFilterButtons()
             m_autotuneLoopBtn->setCheckable(true);
             m_autotuneLoopBtn->setChecked(m_cwLoopRequested);
             m_autotuneLoopBtn->setFixedHeight(26);
-            m_autotuneLoopBtn->setStyleSheet(btnStyle);
+            applyCanonSheet(m_autotuneLoopBtn, glassOrFlat(btnStyle));
             connect(m_autotuneLoopBtn, &QPushButton::toggled, this, [this](bool on) {
                 emit autotuneRequested(on);
             });
@@ -7281,8 +7306,8 @@ void VfoWidget::rebuildFilterButtons()
             m_zeroBeatBtn = new QPushButton("Zero Beat");
             m_zeroBeatBtn->setFixedHeight(26);
             applyZeroBeatState();
-            ThemeManager::instance().applyStyleSheet(m_zeroBeatBtn, btnStyle
-                + QStringLiteral("QPushButton:disabled { color: {{color.control.unavailable}}; }"));
+            applyCanonSheet(m_zeroBeatBtn, glassOrFlat(btnStyle
+                + QStringLiteral("QPushButton:disabled { color: {{color.control.unavailable}}; }")));
             connect(m_zeroBeatBtn, &QPushButton::clicked, this, [this]() {
                 emit zeroBeatRequested();
             });

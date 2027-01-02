@@ -87,6 +87,7 @@ private:
     void showFailControls(bool failBypass);
     void setAbortButtonAbortMode();
     void setAbortButtonCloseMode();
+    QString abortButtonSheet() const;
 
     QPointer<RadioModel> m_radio;
     QPointer<Kat500TxController> m_kat500;
@@ -121,6 +122,7 @@ private:
     QPushButton* m_tuneBtn{nullptr};
     QPushButton* m_skipBtn{nullptr};
     QPushButton* m_abortBtn{nullptr};
+    bool m_abortCloses{false};
     QPushButton* m_continueAfterFailBtn{nullptr};
 
     struct Point {

@@ -198,6 +198,14 @@ pages do; `StageView` (`src/gui/StageView.h`) is the base class.
   `color.canon.nested` (#6764) does not apply to it.
 - **Terrain Analysis** uses the same pictures and controls. It has no audio:
   its motion is the way from one result to the next.
+- **The rest of the app matches them on AetherSDR 2027.** `GlassControls` draws
+  every `QComboBox`, `QCheckBox` and `QRadioButton` the same way, whatever its
+  sheet says, so a new one needs nothing more. The one with focus has a ring.
+  If a sheet colors a combo's text to say something, such as an unsent change,
+  name that token in `glasscontrol::kCueInkProperty` too. A button names the key tokens
+  with its own look as the fallback (`color.canon.key` or `color.tile.key`,
+  `sizing.key.radius`, `style.keyWeight`), or takes its whole sheet from
+  `keySheet()` in `GlassKeys.h`.
 
 **The Updates window's** primary action (File → Update..., RFC #5304),
 **Get AetherSDR x**, uses the brand gradient under the same accepted

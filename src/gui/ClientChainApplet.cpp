@@ -27,7 +27,7 @@ namespace {
 // chain reads at a glance.
 const QString kModeBtnStyle = QStringLiteral(
     "QPushButton {"
-    "  background: {{color.tile.key|#1a2a3a}}; border: 1px solid {{color.tile.keyEdge|#2a4458}}; border-radius: 3px;"
+    "  background: {{color.tile.key|#1a2a3a}}; border: 1px solid {{color.tile.keyEdge|#2a4458}}; border-radius: {{sizing.key.radius|3}}px;"
     "  color: {{color.tile.keyInk|#8aa8c0}}; font-size: 10px; font-weight: bold;"
     "  padding: 2px 10px; min-width: 30px;"
     "}"
@@ -67,7 +67,7 @@ constexpr const char* kMonPlayActiveDim =
 // amber border + fill so an active bypass can't be missed.
 const QString kBypassBtnStyle = QStringLiteral(
     "QPushButton {"
-    "  background: {{color.tile.key|#1a2a3a}}; border: 1px solid {{color.tile.keyEdge|#4a3020}}; border-radius: 3px;"
+    "  background: {{color.tile.key|#1a2a3a}}; border: 1px solid {{color.tile.keyEdge|#4a3020}}; border-radius: {{sizing.key.radius|3}}px;"
     "  color: #c8a070; font-size: 10px; font-weight: bold;"
     "  padding: 2px 10px;"
     "}"

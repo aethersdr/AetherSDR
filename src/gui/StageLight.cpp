@@ -14,11 +14,12 @@
 
 namespace AetherSDR::stagelight {
 
-Palette paletteFor(const QWidget* widget)
+namespace {
+
+template <typename Color, typename Value>
+Palette collect(const Color& colorOf, const Value& valueOf)
 {
-    const auto token = [widget](const char* name) {
-        return ThemeManager::instance().color(widget, QString::fromLatin1(name));
-    };
+    const auto token = [&colorOf](const char* name) { return colorOf(QString::fromLatin1(name)); };
     Palette c;
     c.ground = token("color.canon.ground");
     c.control = token("color.canon.control");
@@ -32,9 +33,25 @@ Palette paletteFor(const QWidget* widget)
     c.muted = token("color.canon.muted");
     c.line = token("color.canon.line");
     c.lineHi = token("color.canon.lineHi");
-    const QString glint = ThemeManager::instance().value(widget, QStringLiteral("color.canon.glass.glint"));
+    const QString glint = valueOf(QStringLiteral("color.canon.glass.glint"));
     c.glint = glint.isEmpty() ? QColor() : QColor(glint);
     return c;
+}
+
+} // namespace
+
+Palette paletteFor(const QWidget* widget)
+{
+    auto& theme = ThemeManager::instance();
+    return collect([&](const QString& token) { return theme.color(widget, token); },
+                   [&](const QString& token) { return theme.value(widget, token); });
+}
+
+Palette paletteAt(const QString& scope)
+{
+    auto& theme = ThemeManager::instance();
+    return collect([&](const QString& token) { return theme.colorAt(scope, token); },
+                   [&](const QString& token) { return theme.valueAt(scope, token); });
 }
 
 QFont sized(const QWidget* w, int px, QFont::Weight weight)

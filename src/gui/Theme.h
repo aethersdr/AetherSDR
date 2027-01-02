@@ -289,7 +289,7 @@ inline QString primaryToggleButtonStyleTemplate(ToggleTribe tribe = ToggleTribe:
         " background: {{color.tile.key|color.toggle.background}};"
         " color: {{color.toggle.foreground}};"
         " border: 1px solid {{color.toggle.border}};"
-        " border-radius: 3px;"
+        " border-radius: {{sizing.key.radius|3}}px;"
         " padding: 2px 8px;"
         " font-size: 11px;"
         " font-weight: bold;"

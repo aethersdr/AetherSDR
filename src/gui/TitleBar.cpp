@@ -1,4 +1,6 @@
 #include "TitleBar.h"
+#include "CanonIndicators.h"
+#include "GlassKeys.h"
 #include "AudioButtonIcon.h"
 #include "RoundedMenu.h"
 #include "BrandMark.h"
@@ -102,15 +104,20 @@ protected:
 
         const bool on = isChecked();
         const bool hovered = isEnabled() && underMouse();
-        const QColor fill = tm.color(
-            this, on ? QStringLiteral("color.background.success")
+        // A theme made from 2027 before it had these tokens keeps its green.
+        const auto keyToken = [&](const QString& name, const QString& before) {
+            return tm.isOverriddenAt(QString(), name)
+                || tm.isOverriddenAt(tm.containerPathFor(this), name) ? name : before;
+        };
+        const QBrush fill = tm.brush(
+            this, on ? keyToken(QStringLiteral("color.key.on"), QStringLiteral("color.background.success"))
                      : (hovered ? QStringLiteral("color.background.2")
-                                : QStringLiteral("color.background.1")));
+                                : QStringLiteral("color.background.1")), rect());
         const QColor border = tm.color(
-            this, on ? QStringLiteral("color.accent.success")
+            this, on ? keyToken(QStringLiteral("color.key.onEdge"), QStringLiteral("color.accent.success"))
                      : QStringLiteral("color.border.strong"));
         const QColor textColor = tm.color(
-            this, on ? QStringLiteral("color.text.primary")
+            this, on ? keyToken(QStringLiteral("color.key.onInk"), QStringLiteral("color.text.primary"))
                      : QStringLiteral("color.text.secondary"));
 
         p.setPen(Qt::NoPen);
@@ -1946,6 +1953,7 @@ void TitleBar::showFeatureRequestDialogImpl()
         "border-radius: 3px; color: #c8d8e8; font-size: 12px; font-weight: bold; "
         "padding: 6px 12px; }"
         "QPushButton:hover { background: #203040; }";
+    const auto glassOrFlat = [btnStyle] { return keySheet(btnStyle, 12, QStringLiteral("6px 12px")); };
 
     auto* btnRow1 = new QHBoxLayout;
     struct { const char* name; const char* url; } providers[] = {
@@ -1957,7 +1965,7 @@ void TitleBar::showFeatureRequestDialogImpl()
     };
     for (const auto& p : providers) {
         auto* btn = new QPushButton(p.name, dlg);
-        btn->setStyleSheet(btnStyle);
+        applyCanonSheet(btn, glassOrFlat);
         QString url = p.url;
         const QString& prompt = kPrompt;  // local ref for lambda capture
         connect(btn, &QPushButton::clicked, dlg, [url, statusLabel, prompt] {
@@ -1977,9 +1985,11 @@ void TitleBar::showFeatureRequestDialogImpl()
     auto* btnRow2 = new QHBoxLayout;
 
     auto* submitBtn = new QPushButton("Submit Your Idea", dlg);
-    AetherSDR::ThemeManager::instance().applyStyleSheet(submitBtn, "QPushButton { background: {{color.accent}}; color: {{color.background.0}}; font-weight: bold; "
+    applyCanonSheet(submitBtn, [] {
+        return keySheet(QStringLiteral("QPushButton { background: {{color.accent}}; color: {{color.background.0}}; font-weight: bold; "
         "border-radius: 4px; padding: 8px 20px; font-size: 13px; }"
-        "QPushButton:hover { background: {{color.accent.bright}}; }");
+        "QPushButton:hover { background: {{color.accent.bright}}; }"), 13, QStringLiteral("8px 20px"), GlassKey::Main);
+    });
     connect(submitBtn, &QPushButton::clicked, dlg, [dlg] {
         QDesktopServices::openUrl(QUrl(
             "https://github.com/aethersdr/AetherSDR/issues/new?template=feature_request.yml"));
@@ -1988,9 +1998,11 @@ void TitleBar::showFeatureRequestDialogImpl()
     btnRow2->addWidget(submitBtn);
 
     auto* bugBtn = new QPushButton("Report a Bug", dlg);
-    AetherSDR::ThemeManager::instance().applyStyleSheet(bugBtn, "QPushButton { background: #cc4040; color: {{color.text.primary}}; font-weight: bold; "
+    applyCanonSheet(bugBtn, [] {
+        return keySheet(QStringLiteral("QPushButton { background: #cc4040; color: {{color.text.primary}}; font-weight: bold; "
         "border-radius: 4px; padding: 8px 20px; font-size: 13px; }"
-        "QPushButton:hover { background: #dd5050; }");
+        "QPushButton:hover { background: #dd5050; }"), 13, QStringLiteral("8px 20px"), GlassKey::Danger);
+    });
     connect(bugBtn, &QPushButton::clicked, dlg, [dlg] {
         QDesktopServices::openUrl(QUrl(
             "https://github.com/aethersdr/AetherSDR/issues/new?template=bug_report.yml"));
@@ -1999,7 +2011,7 @@ void TitleBar::showFeatureRequestDialogImpl()
     btnRow2->addWidget(bugBtn);
 
     auto* closeBtn = new QPushButton("Close", dlg);
-    closeBtn->setStyleSheet(btnStyle);
+    applyCanonSheet(closeBtn, glassOrFlat);
     connect(closeBtn, &QPushButton::clicked, dlg, &QDialog::close);
     btnRow2->addWidget(closeBtn);
     vbox->addLayout(btnRow2);

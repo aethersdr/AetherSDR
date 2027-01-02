@@ -206,6 +206,9 @@ functions or inline combo stylesheets — always use `applyComboStyle()`.
 > in narrow combo boxes (e.g., AGC mode at 52px width). If text is clipped,
 > widen the combo rather than increasing global padding.
 
+On AetherSDR 2027, `GlassControls` draws every combo box like `LightCombo`, over
+this style. The other themes show this style.
+
 ### HGauge (Horizontal Bar Gauge)
 
 Reusable widget from `src/gui/HGauge.h`.
