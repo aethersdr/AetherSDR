@@ -1059,8 +1059,9 @@ void WaveformWidget::drawBarsGrid(QPainter& painter, const QRectF& plotRect) con
         painter.setPen(QPen(db >= -12 ? kGridMajor(this) : kGridMinor(this), 1.0));
         painter.drawLine(QPointF(plotRect.left(), y), QPointF(plotRect.right(), y));
 
-        if (lastLabelY - y < labelRoom)
+        if (lastLabelY - y < labelRoom) {
             continue;
+        }
         lastLabelY = y;
         painter.setPen(kMutedLabel(this));
         painter.drawText(QRectF(plotRect.right() + 4.0, y - 7.0,
@@ -1125,8 +1126,9 @@ void WaveformWidget::drawGrid(QPainter& painter,
                              QPointF(plotRect.right(), plotRect.bottom()));
         }
 
-        if (lastLabelY - yTop < labelRoom)
+        if (lastLabelY - yTop < labelRoom) {
             continue;
+        }
         lastLabelY = yTop;
         painter.setPen(kMutedLabel(this));
         painter.drawText(QRectF(plotRect.right() + 4.0, yTop - 7.0,

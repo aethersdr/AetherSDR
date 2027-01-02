@@ -6,6 +6,7 @@
 #include "WaveformWidget.h"
 #include "core/AppSettings.h"
 #include "core/AudioEngine.h"
+#include "core/SettingsHelpers.h"
 
 #include <QHBoxLayout>
 #include <QJsonDocument>
@@ -286,12 +287,13 @@ void StripWaveformPanel::addZoom()
     };
     m_zoomSlider->setValue(rxSettings().value(QStringLiteral("zoomPercent")).toInt(170));
     apply(m_zoomSlider->value());
-    connect(m_zoomSlider, &QSlider::valueChanged, this, [apply](int percent) {
-        apply(percent);
+    connectSliderSetting(m_zoomSlider, apply, [](int percent) {
         QJsonObject settings = rxSettings();
         settings.insert(QStringLiteral("zoomPercent"), percent);
-        AppSettings::instance().setValue(
-            kRxSettingsKey, QString::fromUtf8(QJsonDocument(settings).toJson(QJsonDocument::Compact)));
+        auto& store = AppSettings::instance();
+        store.setValue(kRxSettingsKey,
+                       QString::fromUtf8(QJsonDocument(settings).toJson(QJsonDocument::Compact)));
+        store.save();
     });
 }
 
