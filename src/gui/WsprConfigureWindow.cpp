@@ -4,6 +4,7 @@
 #include "CanonMessageBox.h"
 #include "CanonTableStyle.h"
 #include "ReceiverDaxCombo.h"
+#include "RoundedMenu.h"
 #include "ScopedChildWidget.h"
 
 #include "core/TailnetShimTokenStore.h"
@@ -166,7 +167,10 @@ WsprConfigureWindow::WsprConfigureWindow(RadioModel* model, QWidget* parent)
     bodyWidget()->setObjectName(QStringLiteral("wsprBody"));
     applyCanonSheet(bodyWidget(), [] {
         return QString::fromLatin1(kWsprStyle) + canonIndicatorRules() + canonSpinArrowRules()
-             + canonItemCheckRules(QStringLiteral("QTableWidget")) + canonTableRules();
+             + canonItemCheckRules(QStringLiteral("QTableWidget")) + canonTableRules()
+             + (glassMenus() ? QStringLiteral("QTableCornerButton::section { background: {{color.canon.raised}};"
+                                              " border: none; border-bottom: 1px solid {{color.canon.line}}; }")
+                             : QString());
     });
 
     QWidget* body = bodyWidget();
