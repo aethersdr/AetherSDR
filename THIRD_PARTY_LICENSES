@@ -1172,3 +1172,46 @@ TerrainElevationSource::attribution().
   License:   Public domain, CC-BY, OGL and others, by region; the full list is at
              https://github.com/tilezen/joerd/blob/master/docs/attribution.md
   Source:    https://registry.opendata.aws/terrain-tiles/
+
+
+53. libarchive — opens KDE theme downloads (read-only subset)
+-------------------------------------------------------------------------------
+Version 3.8.12, in third_party/libarchive. Files not covered by the text below
+carry their own notices; see third_party/libarchive/COPYING.
+
+  Author:    Tim Kientzle and contributors
+  License:   BSD 2-Clause
+  Source:    https://github.com/libarchive/libarchive
+
+  Copyright (c) 2003-2018 <author(s)>
+  All rights reserved.
+
+  Redistribution and use in source and binary forms, with or without
+  modification, are permitted provided that the following conditions
+  are met:
+  1. Redistributions of source code must retain the above copyright
+     notice, this list of conditions and the following disclaimer
+     in this position and unchanged.
+  2. Redistributions in binary form must reproduce the above copyright
+     notice, this list of conditions and the following disclaimer in the
+     documentation and/or other materials provided with the distribution.
+
+  THIS SOFTWARE IS PROVIDED BY THE AUTHOR(S) ``AS IS'' AND ANY EXPRESS OR
+  IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE IMPLIED WARRANTIES
+  OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE ARE DISCLAIMED.
+  IN NO EVENT SHALL THE AUTHOR(S) BE LIABLE FOR ANY DIRECT, INDIRECT,
+  INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL DAMAGES (INCLUDING, BUT
+  NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES; LOSS OF USE,
+  DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND ON ANY
+  THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
+  (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE OF
+  THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
+
+
+54. liblzma (XZ Utils) — unpacks .tar.xz theme downloads (decoder only)
+-------------------------------------------------------------------------------
+Version 5.8.5, in third_party/liblzma. See third_party/liblzma/COPYING.0BSD.
+
+  Author:    Lasse Collin and contributors
+  License:   0BSD
+  Source:    https://github.com/tukaani-project/xz

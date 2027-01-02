@@ -3443,6 +3443,16 @@ add_test(NAME theme_manager_test COMMAND theme_manager_test)
 set_tests_properties(theme_manager_test PROPERTIES
     ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 
+# KDE theme downloads are untrusted (RFC #8394): no file or network access, no
+# escape from the archive, bounded size, and no transmit or status colors.
+add_executable(plasma_theme_package_test tests/plasma_theme_package_test.cpp)
+target_include_directories(plasma_theme_package_test PRIVATE src)
+target_link_libraries(plasma_theme_package_test PRIVATE
+    aetherdesktop_support Qt6::Core Qt6::Gui Qt6::Test)
+add_test(NAME plasma_theme_package_test COMMAND plasma_theme_package_test)
+set_tests_properties(plasma_theme_package_test PROPERTIES
+    ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+
 # CanonWindow (RFC #6226): the title-bar-less window falls back to the manual
 # move when startSystemMove() is unavailable, and closes on QKeySequence::Close.
 add_executable(canon_window_test

@@ -205,7 +205,7 @@ An explicit `CMAKE_PREFIX_PATH` always wins over the cached release Qt;
 
 | Package | Feature |
 |---------|---------|
-| qt6-base, qt6-multimedia | Core application (required) |
+| qt6-base, qt6-multimedia, qt6-svg | Core application (required) |
 | qt6-base-private-dev | GPU-accelerated spectrum/waterfall (QRhi) |
 | qt6-shadertools-dev | GPU shader compilation |
 | qt6-websockets-dev | TCI server, FreeDV Reporter spots |
