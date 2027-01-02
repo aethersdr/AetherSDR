@@ -1041,11 +1041,14 @@ void WaveformWidget::drawBarsGrid(QPainter& painter, const QRectF& plotRect) con
         }
     }
 
-    const int refs[] = {0, -6, -12, -24, -48};
+    // Quietest first: of those zoomed off the top, the nearest keeps its number.
+    const int refs[] = {-48, -24, -12, -6, 0};
 
     QFont labelFont = font();
     labelFont.setPointSizeF(std::max(7.0, labelFont.pointSizeF() - 2.0));
     painter.setFont(labelFont);
+    const qreal labelRoom = painter.fontMetrics().ascent();
+    qreal lastLabelY = plotRect.bottom() - 6.0;  // "dBFS"
 
     for (int db : refs) {
         const qreal rawHeight = dbToAmplitude(static_cast<float>(db)) * m_amplitudeZoom * plotRect.height();
@@ -1056,6 +1059,9 @@ void WaveformWidget::drawBarsGrid(QPainter& painter, const QRectF& plotRect) con
         painter.setPen(QPen(db >= -12 ? kGridMajor(this) : kGridMinor(this), 1.0));
         painter.drawLine(QPointF(plotRect.left(), y), QPointF(plotRect.right(), y));
 
+        if (lastLabelY - y < labelRoom)
+            continue;
+        lastLabelY = y;
         painter.setPen(kMutedLabel(this));
         painter.drawText(QRectF(plotRect.right() + 4.0, y - 7.0,
                                 width() - plotRect.right() - 5.0, 14.0),
@@ -1091,11 +1097,14 @@ void WaveformWidget::drawGrid(QPainter& painter,
 
     const qreal centerY = plotRect.center().y();
     const qreal halfHeight = std::max<qreal>(1.0, plotRect.height() * 0.5 - 2.0);
-    const int refs[] = {0, -6, -12, -24, -48};
+    // Quietest first: of those zoomed off the top, the nearest keeps its number.
+    const int refs[] = {-48, -24, -12, -6, 0};
 
     QFont labelFont = font();
     labelFont.setPointSizeF(std::max(7.0, labelFont.pointSizeF() - 2.0));
     painter.setFont(labelFont);
+    const qreal labelRoom = painter.fontMetrics().ascent();
+    qreal lastLabelY = plotRect.bottom() + labelRoom;
 
     for (int db : refs) {
         const qreal rawOffset = dbToAmplitude(static_cast<float>(db)) * m_amplitudeZoom * halfHeight;
@@ -1116,6 +1125,9 @@ void WaveformWidget::drawGrid(QPainter& painter,
                              QPointF(plotRect.right(), plotRect.bottom()));
         }
 
+        if (lastLabelY - yTop < labelRoom)
+            continue;
+        lastLabelY = yTop;
         painter.setPen(kMutedLabel(this));
         painter.drawText(QRectF(plotRect.right() + 4.0, yTop - 7.0,
                                 width() - plotRect.right() - 5.0, 14.0),
