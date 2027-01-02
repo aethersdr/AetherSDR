@@ -76,6 +76,19 @@ public:
     // The slice it works on, or would: of a diversity pair the main one.
     [[nodiscard]] SliceModel* slice() const;
     [[nodiscard]] QString antenna(bool second) const;
+    [[nodiscard]] SliceModel* linkedSlice() const;  // the other one of that pair
+
+    // ESC by hand, or off again. Off ends Auto ESC too, and both antennas play.
+    void setEscOn(bool on);
+
+    // What the radio's S-meters say of both antennas while ESC is off.
+    struct Level {
+        qint64 atMs{0};  // steady_clock
+        float firstDbm{0.0f};
+        float secondDbm{0.0f};
+    };
+    static constexpr qint64 kLevelsMs = 30000;
+    [[nodiscard]] const std::deque<Level>& levels() const { return m_levels; }
 
     // The last minute, oldest first; empty entries while it wasn't measuring.
     static constexpr int kSampleMs = 500;
@@ -91,6 +104,7 @@ public:
 signals:
     void changed();
     void sampled();  // history() and latest() moved on
+    void leveled();  // levels() did
 
 private:
     // Phase or gain: what the radio has reported, and what we sent since.
@@ -120,7 +134,7 @@ private:
     void start(SliceModel* slice);
     void borrowSecond();
     void secondReady(const QString& sourceId);
-    void stop();
+    void stop(bool escStaysOff = false);
     void letGo(const QString& why);
     // What is borrowed stands in the radio's settings meanwhile. If the program
     // ends before giving it back, the radio brings it along at the next
@@ -139,6 +153,8 @@ private:
     void giveBackOwed();
     // The main slice plays again, with ESC.
     void playMain(SliceModel* main, SliceModel* second);
+    // Each antenna in its own ear, when ESC is to stay off.
+    void playBoth(SliceModel* main, SliceModel* second);
     void spotChanged();
     void beginSpot(std::optional<EscAutopilot::Setting> start = std::nullopt);
     void followBeam();
@@ -151,6 +167,11 @@ private:
     void keepSound();
     void correctOnce(SliceModel* main);
     void setEsc(SliceModel& main, bool on);
+    void noteLevel(int sliceId, float dbm);
+    void followPair(SliceModel* main, SliceModel* second);
+    // The radio leaves the second slice muted at level 50 when ESC goes off.
+    void soundAfterEsc(SliceModel* main);
+    void watchEsc(SliceModel* slice);
     [[nodiscard]] bool escByOthers() const;
     void sendEsc(double phaseRad, double gain);
     void escChangedByHand();
@@ -177,6 +198,15 @@ private:
     bool m_testing{false};
     bool m_comparing{false};
     bool m_writing{false};
+    bool m_settingEsc{false};
+    QPointer<QObject> m_soundLate;  // see correctOnce()
+    QPointer<QObject> m_soundOnce;  // soundAfterEsc() waits
+    QPointer<SliceModel> m_levelMain;
+    QPointer<SliceModel> m_levelSecond;
+    QString m_levelAntennas[2];
+    double m_levelMhz{0.0};
+    std::optional<std::pair<qint64, float>> m_firstLevel;
+    std::deque<Level> m_levels;
     bool m_secondAlone{false};
     bool m_secondShown{false};
     bool m_wasShown{false};  // in this run: then its width is no longer ours
@@ -224,6 +254,7 @@ private:
         QPointer<PanadapterModel> pan;  // null: nothing to unbind
         int channel{0};
         bool alone{false};
+        bool both{false};               // and ESC is to stay off
         bool test{false};               // these two were a test, `kept` is not
         float phaseRad{0.0f};
         float gain{0.0f};

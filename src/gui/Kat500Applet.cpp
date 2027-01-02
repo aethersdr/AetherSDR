@@ -599,7 +599,7 @@ Kat500Applet::Kat500Applet(QWidget* parent) : CanonApplet(parent)
             "QLabel[katTone=error] { color: {{color.accent.danger}}; }"
             "QPushButton { padding: 0 4px; font-size: 10px; font-weight: bold; "
             "color: {{color.canon.inkSoft}}; background: {{color.tile.key|color.canon.control}}; "
-            "border-radius: 3px; border: 1px solid {{color.canon.lineHi}}; } "
+            "border-radius: {{sizing.key.radius|3}}px; border: 1px solid {{color.canon.lineHi}}; } "
             "QPushButton:hover { background: {{color.tile.keyHover|color.canon.nested}}; color: {{color.canon.aqua}}; } "
             "QSpinBox { font-size: 10px; min-height: 18px; color: {{color.canon.inkSoft}}; "
             "background: {{color.canon.nested}}; border: 1px solid {{color.canon.inkSoft}}; border-radius: 3px; } "

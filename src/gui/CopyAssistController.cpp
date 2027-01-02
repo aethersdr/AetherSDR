@@ -196,7 +196,7 @@ CopyAssistController::CopyAssistController(AudioEngine* audio, CopyAssistPanel* 
     // so the on state is visibly distinct.
     const QString appletToggleStyle = QStringLiteral(
         "QPushButton { background: {{color.tile.key|color.background.1}};"
-        " border: 1px solid {{color.tile.keyEdge|color.background.2}}; border-radius: 3px;"
+        " border: 1px solid {{color.tile.keyEdge|color.background.2}}; border-radius: {{sizing.key.radius|3}}px;"
         " padding: 3px 10px; font-weight: bold; color: {{color.text.primary}}; }"
         "QPushButton:hover { background: {{color.tile.keyHover|color.background.2}}; }"
         "QPushButton:checked { background: {{color.tile.on|color.accent.dim}};"
@@ -215,7 +215,7 @@ CopyAssistController::CopyAssistController(AudioEngine* audio, CopyAssistPanel* 
     ThemeManager::instance().applyStyleSheet(m_panel->settingsButton(),
         QStringLiteral(
             "QPushButton { background: {{color.tile.key|color.background.1}};"
-            " border: 1px solid {{color.tile.keyEdge|color.background.2}}; border-radius: 3px;"
+            " border: 1px solid {{color.tile.keyEdge|color.background.2}}; border-radius: {{sizing.key.radius|3}}px;"
             " padding: 3px 8px; font-weight: bold; color: {{color.text.secondary}}; }"
             "QPushButton:hover { background: {{color.tile.keyHover|color.background.2}};"
             " color: {{color.text.primary}}; }"));

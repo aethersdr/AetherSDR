@@ -37,7 +37,7 @@ constexpr int kDefaultHeight = 380;
 // itself tells you which mode you're in without reading the label.
 const QString kFlipStyle = QStringLiteral(
     "QPushButton {"
-    "  background: {{color.tile.good|#006040}}; border: 1px solid {{color.tile.goodEdge|#00a060}}; border-radius: 3px;"
+    "  background: {{color.tile.good|#006040}}; border: 1px solid {{color.tile.goodEdge|#00a060}}; border-radius: {{sizing.key.radius|3}}px;"
     "  color: {{color.tile.goodInk|#00ff88}}; font-size: 10px; font-weight: bold; padding: 3px 6px;"
     "}"
     "QPushButton:hover { background: {{color.tile.goodHover|#007050}}; }"

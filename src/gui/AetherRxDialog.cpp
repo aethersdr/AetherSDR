@@ -357,7 +357,8 @@ AetherRxDialog::AetherRxDialog(AudioEngine* audio, QWidget* parent)
                            static_cast<QWidget*>(m_voice)}) {
         tidyEmbeddedPanel(panel);
     }
-    // The Out page stacks two, and their plates are what say which is which.
+    // The last page stacks two: the output keeps its plate, the waveform below
+    // needs none.
     tidyEmbeddedPanel(m_output, /*keepTitle=*/true);
     tidyEmbeddedPanel(m_waveform, /*keepTitle=*/true);
 
@@ -576,16 +577,23 @@ void AetherRxDialog::setStageEnabled(Stage stage, bool on)
 
 void AetherRxDialog::showSettings()
 {
+    if (findChild<AetherRxSettingsDialog*>()) {
+        return;
+    }
     // Modeless would let the operator load a profile while a stage page is
     // mid-drag; modal keeps the chain still while it is being rewritten.
-    AetherRxSettingsDialog dlg(m_audio, this);
-    connect(&dlg, &AetherRxSettingsDialog::profileApplied, this, [this]() {
+    // On the heap and not exec()'d: closing AetherRX deletes this window, and
+    // its children with it, while the settings are still open.
+    auto* dlg = new AetherRxSettingsDialog(m_audio, this);
+    dlg->setAttribute(Qt::WA_DeleteOnClose);
+    dlg->setModal(true);
+    connect(dlg, &AetherRxSettingsDialog::profileApplied, this, [this]() {
         // A profile can reorder the chain and flip every enable, so the whole
         // window re-reads the engine rather than waiting for the poll.
         syncFromEngine();
         m_tabs->refreshFromHost();
     });
-    dlg.exec();
+    dlg->show();
 }
 
 void AetherRxDialog::setRecordOn(bool on)
@@ -641,6 +649,12 @@ void AetherRxDialog::syncFromEngine()
     if (m_widget) m_widget->syncFromEngine();
 }
 
+void AetherRxDialog::setDiversityShown(bool shown)
+{
+    m_tabs->setStageShown(Diversity, shown);
+    if (!shown && m_tabs->currentStage() == Diversity) { selectTab(QStringLiteral("AGC")); }
+}
+
 void AetherRxDialog::selectTab(const QString& name)
 {
     // Both spellings resolve. These stages were AGC-G, AGC-C, AetherVoice and
@@ -658,6 +672,7 @@ void AetherRxDialog::selectTab(const QString& name)
         if (name.compare(QLatin1String(entry.label), Qt::CaseInsensitive) != 0) {
             continue;
         }
+        if (!m_tabs->isStageShown(entry.stage)) { return; }
         m_tabs->setCurrentStage(entry.stage);
         if (m_stack) m_stack->setCurrentIndex(entry.stage);
         return;

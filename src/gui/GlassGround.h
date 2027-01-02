@@ -43,6 +43,8 @@ public:
     // the other kind of surface, drop the native window so the next show makes it.
     static void remakeWindow(QWidget* window);
     static void dropWindow(QWidget* window);
+    // For one that is being shown: drops it and makes it again at once.
+    static void recreateWindow(QWidget* window);
 
     // For a window whose own plain ground is not color.background.0.
     void setPlainGround(const QColor& color) { m_plain = color; }

@@ -24,7 +24,7 @@ void apply(QWidget* control)
         // Built here each time: the arrow picture depends on the theme.
         ThemeManager::instance().applyStyleSheet(combo, comboStyleTemplate(glass ? QStringLiteral(
             "QComboBox { background: {{color.vfoFlag.key}}; color: {{color.vfoFlag.ink}};"
-            " border: 1px solid {{color.vfoFlag.line}}; border-radius: 5px;"
+            " border: 1px solid {{color.vfoFlag.line}}; border-radius: 6px;"
             // A list, not a menu: Qt ignores the selection colors on a menu.
             " combobox-popup: 0; }"
             "QComboBox:hover, QComboBox:on { border: 1px solid {{color.vfoFlag.lightHot}}; }"
@@ -94,7 +94,7 @@ QString keySheet(int fontPx, Lit lit, const QString& padding)
     const bool green = lit == Lit::Green;
     return QStringLiteral(
         "QPushButton { background: {{color.vfoFlag.key}}; border: 1px solid {{color.vfoFlag.line}};"
-        " border-radius: 5px; color: {{color.vfoFlag.ink}}; font-size: %1px; font-weight: bold;"
+        " border-radius: 6px; color: {{color.vfoFlag.ink}}; font-size: %1px; font-weight: bold;"
         " padding: %2; }"
         "QPushButton:hover { background: {{color.vfoFlag.keyHover}};"
         " border: 1px solid {{color.vfoFlag.lightHot}}; }"
@@ -110,6 +110,41 @@ QString keySheet(int fontPx, Lit lit, const QString& padding)
              green ? QStringLiteral("keyGreenEdge") : QStringLiteral("lightHot"));
 }
 
+QString floatingKeySheet(const QWidget* scope, int fontPx)
+{
+    const auto& theme = ThemeManager::instance();
+    QColor ground = theme.color(scope, QStringLiteral("color.spectrum.zoomButton.disabled.background"));
+    ground.setAlpha(180);
+    const auto onGround = [&](const QString& token) {
+        ThemeGradient glass = theme.gradient(scope, token);
+        if (glass.stops.isEmpty()) {
+            const QColor flat = theme.color(scope, token);
+            glass.stops = {{0.0, flat}, {1.0, flat}};
+        }
+        QString css = QStringLiteral("qlineargradient(x1:0, y1:0, x2:0, y2:1");
+        for (const auto& stop : glass.stops) {
+            const double over = stop.color.alphaF();
+            const double alpha = over + ground.alphaF() * (1.0 - over);
+            const auto part = [&](double top, double under) {
+                return alpha <= 0.0 ? 0
+                    : qRound(255.0 * (top * over + under * ground.alphaF() * (1.0 - over)) / alpha);
+            };
+            css += QStringLiteral(", stop:%1 rgba(%2, %3, %4, %5)").arg(stop.at)
+                       .arg(part(stop.color.redF(), ground.redF()))
+                       .arg(part(stop.color.greenF(), ground.greenF()))
+                       .arg(part(stop.color.blueF(), ground.blueF()))
+                       .arg(qRound(255.0 * alpha));
+        }
+        return css + QLatin1Char(')');
+    };
+    QString sheet = keySheet(fontPx);
+    for (const char* name : {"key", "keyHover", "keyBlue", "keyOff"}) {
+        const QString token = QStringLiteral("color.vfoFlag.") + QLatin1String(name);
+        sheet.replace(QStringLiteral("background: {{%1}}").arg(token), QStringLiteral("background: ") + onGround(token));
+    }
+    return sheet;
+}
+
 QString bandKeySheet()
 {
     // The current band has a heavier edge, as on the flat themes.
@@ -121,7 +156,7 @@ QString openKeySheet(int fontPx)
 {
     return QStringLiteral(
         "QPushButton { background: {{color.vfoFlag.keyBlue}}; color: {{color.vfoFlag.inkHot}};"
-        " border: 1px solid {{color.vfoFlag.lightHot}}; border-radius: 5px;"
+        " border: 1px solid {{color.vfoFlag.lightHot}}; border-radius: 6px;"
         " font-size: %1px; font-weight: bold; }").arg(fontPx);
 }
 
@@ -129,7 +164,7 @@ QString amberKeySheet(int fontPx)
 {
     return QStringLiteral(
         "QPushButton { background: {{color.vfoFlag.key}}; border: 1px solid {{color.vfoFlag.keyAmberEdge}};"
-        " border-radius: 5px; color: {{color.vfoFlag.keyAmberInk}}; font-size: %1px; font-weight: bold;"
+        " border-radius: 6px; color: {{color.vfoFlag.keyAmberInk}}; font-size: %1px; font-weight: bold;"
         " padding: 1px 4px; }"
         "QPushButton:hover { background: {{color.vfoFlag.keyAmber}}; color: {{color.vfoFlag.inkHot}}; }"
         "QPushButton:disabled { background: {{color.vfoFlag.keyOff}}; color: {{color.vfoFlag.inkDim}};"
@@ -139,7 +174,7 @@ QString amberKeySheet(int fontPx)
 QString swatchSheet(const QString& colorHex)
 {
     return QStringLiteral(
-        "QPushButton { background: %1; border: 1px solid {{color.vfoFlag.chromeMid}}; border-radius: 5px; }"
+        "QPushButton { background: %1; border: 1px solid {{color.vfoFlag.chromeMid}}; border-radius: 6px; }"
         "QPushButton:hover { border: 1px solid {{color.vfoFlag.lightHot}}; }").arg(colorHex);
 }
 

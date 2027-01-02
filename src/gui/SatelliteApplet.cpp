@@ -192,7 +192,7 @@ SatelliteApplet::SatelliteApplet(QWidget* parent)
     const QString button = QStringLiteral(
         "QPushButton { background: {{color.tile.key|color.background.1}}; "
         "color: {{color.tile.keyInk|color.text.primary}}; "
-        "border: 1px solid {{color.tile.keyEdge|color.border.strong}}; border-radius: 3px; font-size: 10px; "
+        "border: 1px solid {{color.tile.keyEdge|color.border.strong}}; border-radius: {{sizing.key.radius|3}}px; font-weight: {{style.keyWeight|400}}; font-size: 10px; "
         "padding: 3px 6px; }"
         "QPushButton:hover { background: {{color.tile.keyHover|color.background.2}}; }"
         "QPushButton:disabled { color: {{color.tile.off|color.text.label}}; }");
@@ -266,7 +266,7 @@ SatelliteApplet::SatelliteApplet(QWidget* parent)
         theme.applyStyleSheet(box, QStringLiteral(
             "QPushButton { background: {{color.tile.key|color.background.1}}; "
             "color: {{color.tile.inkSoft|color.text.secondary}}; "
-            "border: 1px solid {{color.tile.keyEdge|color.border.strong}}; border-radius: 3px; font-size: 10px; "
+            "border: 1px solid {{color.tile.keyEdge|color.border.strong}}; border-radius: {{sizing.key.radius|3}}px; font-weight: {{style.keyWeight|400}}; font-size: 10px; "
             "padding: 1px 2px; }"
             "QPushButton:hover { background: {{color.tile.keyHover|color.background.2}}; }"
             // The chosen box is not told apart by colour alone: its text is

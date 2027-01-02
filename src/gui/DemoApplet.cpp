@@ -87,7 +87,7 @@ void DemoApplet::buildUI()
         auto* b = new QPushButton(p, this);
         ThemeManager::instance().applyStyleSheet(b, QStringLiteral(
             "QPushButton{background:{{color.tile.key|#234}};color:{{color.tile.keyInk|#bdf}};border:1px solid {{color.tile.keyEdge|#456}};"
-            "border-radius:4px;padding:3px 7px;font-size:11px;}"
+            "border-radius:{{sizing.key.radius|4}}px; font-weight: {{style.keyWeight|400}};padding:3px 7px;font-size:11px;}"
             "QPushButton:hover{background:{{color.tile.keyHover|#2a4a6a}};}"));
         connect(b, &QPushButton::clicked, this, [this, p]() {
             emit demoPresetRequested(p);
@@ -113,7 +113,7 @@ void DemoApplet::buildUI()
         row.toggle->setToolTip(QString::fromUtf8(spec.tip));
         ThemeManager::instance().applyStyleSheet(row.toggle, QStringLiteral(
             "QPushButton{text-align:left;padding:2px 6px;border:1px solid {{color.tile.keyEdge|#345}};"
-            "border-radius:3px;background:{{color.tile.key|#1a2332}};color:{{color.tile.keyInk|#bcd}};font-size:12px;}"
+            "border-radius:{{sizing.key.radius|3}}px; font-weight: {{style.keyWeight|400}};background:{{color.tile.key|#1a2332}};color:{{color.tile.keyInk|#bcd}};font-size:12px;}"
             "QPushButton:checked{background:{{color.tile.good|#1a5}};color:{{color.tile.goodInk|#fff}};}"));
         connect(row.toggle, &QPushButton::toggled, this,
                 [this, name = row.name](bool on) { emit demoNoiseToggled(name, on); });
@@ -188,10 +188,10 @@ void DemoApplet::buildUI()
         const bool isClear = QLatin1String(fb.fault) == QLatin1String("clear");
         ThemeManager::instance().applyStyleSheet(b, isClear
             ? QStringLiteral("QPushButton{background:{{color.tile.key|#243}};color:{{color.tile.ink|#bfb}};border:1px solid {{color.tile.keyEdge|#465}};"
-                             "border-radius:4px;padding:3px 7px;font-size:11px;}"
+                             "border-radius:{{sizing.key.radius|4}}px; font-weight: {{style.keyWeight|400}};padding:3px 7px;font-size:11px;}"
                              "QPushButton:hover{background:{{color.tile.keyHover|#2a5a2a}};}")
             : QStringLiteral("QPushButton{background:{{color.tile.key|#432}};color:{{color.tile.warnInk|#fdb}};border:1px solid {{color.tile.keyEdge|#654}};"
-                             "border-radius:4px;padding:3px 7px;font-size:11px;}"
+                             "border-radius:{{sizing.key.radius|4}}px; font-weight: {{style.keyWeight|400}};padding:3px 7px;font-size:11px;}"
                              "QPushButton:hover{background:{{color.tile.keyHover|#6a4a2a}};}"));
         const QString fault = QString::fromLatin1(fb.fault);
         const QString arg = QString::fromLatin1(fb.arg);

@@ -86,25 +86,25 @@ constexpr int kKeyPaddingDesignPx = 18;
 // swaps between them in two places.
 constexpr const char* kTuneIdleStyle =
     "QPushButton { background: {{color.tile.key|color.background.2}}; border: 1px solid {{color.tile.keyEdge|color.background.2}}; "
-    "border-radius: 3px; color: {{color.tile.keyInk|color.text.primary}}; font-weight: bold; }"
+    "border-radius: {{sizing.key.radius|3}}px; color: {{color.tile.keyInk|color.text.primary}}; font-weight: bold; }"
     "QPushButton:hover { background: {{color.tile.keyHover|color.background.1}}; }";
 constexpr const char* kTuneBusyStyle =
     "QPushButton { background: {{color.tile.danger|#cc2222}}; border: 1px solid {{color.tile.dangerEdge|color.accent.danger}}; "
-    "border-radius: 3px; color: {{color.tile.dangerInk|color.text.primary}}; font-weight: bold; }";
+    "border-radius: {{sizing.key.radius|3}}px; color: {{color.tile.dangerInk|color.text.primary}}; font-weight: bold; }";
 
 // The expanded presentation's STBY / BYP keys: resting, and lit while the
 // tuner is in the state that key selects.
 constexpr const char* kPanelKeyIdleStyle =
     "QPushButton { background: {{color.tile.key|color.background.2}}; border: 1px solid {{color.tile.keyEdge|color.background.2}}; "
-    "border-radius: 3px; color: {{color.tile.keyInk|color.text.primary}}; font-weight: bold; }"
+    "border-radius: {{sizing.key.radius|3}}px; color: {{color.tile.keyInk|color.text.primary}}; font-weight: bold; }"
     "QPushButton:hover { background: {{color.tile.keyHover|color.background.1}}; }";
 constexpr const char* kStandbyActiveStyle =
     "QPushButton { background: {{color.tile.warn|color.accessory.key.standby.background}}; "
-    "border: 1px solid {{color.tile.warnEdge|color.accessory.key.standby.foreground}}; border-radius: 3px; "
+    "border: 1px solid {{color.tile.warnEdge|color.accessory.key.standby.foreground}}; border-radius: {{sizing.key.radius|3}}px; "
     "color: {{color.tile.warnInk|color.accessory.key.standby.foreground}}; font-weight: bold; }";
 constexpr const char* kBypassActiveStyle =
     "QPushButton { background: {{color.tile.warn|color.accessory.key.bypass.background}}; "
-    "border: 1px solid {{color.tile.warnEdge|color.accessory.key.bypass.foreground}}; border-radius: 3px; "
+    "border: 1px solid {{color.tile.warnEdge|color.accessory.key.bypass.foreground}}; border-radius: {{sizing.key.radius|3}}px; "
     "color: {{color.tile.warnInk|color.accessory.key.bypass.foreground}}; font-weight: bold; }";
 
 }  // namespace
@@ -366,7 +366,7 @@ void TunerApplet::buildUI()
     // then silently wins.
     applyRailStyle(m_operateBtn, QStringLiteral(
         "QPushButton { background: {{color.tile.key|color.background.2}}; border: 1px solid {{color.tile.keyEdge|color.background.2}}; "
-        "border-radius: 3px; color: {{color.tile.keyInk|color.text.primary}}; font-weight: bold; }"
+        "border-radius: {{sizing.key.radius|3}}px; color: {{color.tile.keyInk|color.text.primary}}; font-weight: bold; }"
         "QPushButton:hover { background: {{color.tile.keyHover|color.background.1}}; }"));
     btnCol->addWidget(m_operateBtn);
 
@@ -391,7 +391,7 @@ void TunerApplet::buildUI()
             btn->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
             btn->setFixedHeight(22);
             AetherSDR::ThemeManager::instance().applyStyleSheet(btn, "QPushButton { background: {{color.tile.key|color.background.1}}; border: 1px solid {{color.tile.keyEdge|color.background.2}}; "
-                "border-radius: 3px; color: {{color.tile.keyInk|color.text.primary}}; font-size: 10px; font-weight: bold; }"
+                "border-radius: {{sizing.key.radius|3}}px; color: {{color.tile.keyInk|color.text.primary}}; font-size: 10px; font-weight: bold; }"
                 "QPushButton:hover { background: {{color.tile.keyHover|color.background.1}}; }");
             return btn;
         };
@@ -1428,14 +1428,14 @@ void TunerApplet::syncFromModel()
         m_operateBtn->setText(tr("OPERATE"));
         applyRailStyle(m_operateBtn, QStringLiteral(
             "QPushButton { background: {{color.tile.good|#006030}}; border: 1px solid {{color.tile.goodEdge|#008040}}; "
-            "border-radius: 3px; color: {{color.tile.goodInk|color.text.primary}}; font-weight: bold; }"
+            "border-radius: {{sizing.key.radius|3}}px; color: {{color.tile.goodInk|color.text.primary}}; font-weight: bold; }"
             "QPushButton:hover { background: {{color.tile.goodHover|#007040}}; }"));
     } else if (operate && bypass) {
         m_operateBtn->setAccessibleDescription(tr("Bypass. Activate for standby."));
         m_operateBtn->setText(tr("BYPASS"));
         applyRailStyle(m_operateBtn, QStringLiteral(
             "QPushButton { background: {{color.tile.warn|#8a6000}}; border: 1px solid {{color.tile.warnEdge|#a07000}}; "
-            "border-radius: 3px; color: {{color.tile.warnInk|color.text.primary}}; font-weight: bold; }"
+            "border-radius: {{sizing.key.radius|3}}px; color: {{color.tile.warnInk|color.text.primary}}; font-weight: bold; }"
             "QPushButton:hover { background: {{color.tile.warnHover|#9a7000}}; }"));
     } else {
         m_operateBtn->setAccessibleDescription(tr("Standby. Activate to operate."));
@@ -1677,16 +1677,16 @@ void TunerApplet::updateAntennaButtons(int antA)
     // antA is 0-indexed: 0=ANT1, 1=ANT2, 2=ANT3
     static constexpr const char* kDefault =
         "QPushButton { background: {{color.tile.key|#1a2a3a}}; border: 1px solid {{color.tile.keyEdge|#205070}}; "
-        "border-radius: 3px; color: {{color.tile.keyInk|#c8d8e8}}; font-size: 10px; font-weight: bold; }"
+        "border-radius: {{sizing.key.radius|3}}px; color: {{color.tile.keyInk|#c8d8e8}}; font-size: 10px; font-weight: bold; }"
         "QPushButton:hover { background: {{color.tile.keyHover|#204060}}; }";
     static constexpr const char* kActive =
         "QPushButton { background: {{color.tile.good|#006030}}; border: 1px solid {{color.tile.goodEdge|#008040}}; "
-        "border-radius: 3px; color: {{color.tile.goodInk|#ffffff}}; font-size: 10px; font-weight: bold; }";
+        "border-radius: {{sizing.key.radius|3}}px; color: {{color.tile.goodInk|#ffffff}}; font-size: 10px; font-weight: bold; }";
     // Mirror the hardware display: the active antenna button turns red while
     // the radio is transmitting through the tuner.
     static constexpr const char* kActiveTx =
         "QPushButton { background: {{color.highlight.tx}}; border: 1px solid {{color.highlight.tx}}; "
-        "border-radius: 3px; color: {{color.highlight.fg}}; font-size: 10px; font-weight: bold; }";
+        "border-radius: {{sizing.key.radius|3}}px; color: {{color.highlight.fg}}; font-size: 10px; font-weight: bold; }";
 
     // m_antTxActive covers TCI-only setups where the TGXL hardware interlock
     // cable is not wired (pttA/pttB stay 0); the ptt fallback covers setups

@@ -820,7 +820,7 @@ void AntennaGeniusApplet::refreshPortHeader(int portId, bool announceChanges)
     ui.bandButton->setAccessibleDescription(hint.isEmpty() ? bandName : bandName + QStringLiteral(". ") + hint);
     applyStyleIfChanged(ui.bandButton, QStringLiteral(
         "QPushButton { background: {{color.tile.key|color.background.1}}; "
-        "border: 1px solid {{color.tile.keyEdge|color.toggle.border}}; border-radius: 3px; padding: 0px; "
+        "border: 1px solid {{color.tile.keyEdge|color.toggle.border}}; border-radius: {{sizing.key.radius|3}}px; padding: 0px; "
         "font-size: 11px; font-weight: bold; color: {{%1}}; }"
         "QPushButton:hover:enabled { background: {{color.tile.keyHover|color.background.2}}; }").arg(token));
 
@@ -829,7 +829,7 @@ void AntennaGeniusApplet::refreshPortHeader(int portId, bool announceChanges)
         QSignalBlocker b(ui.autoButton);
         applyStyleIfChanged(ui.autoButton, QStringLiteral(
             "QPushButton { background: {{color.tile.key|color.toggle.background}}; "
-            "border: 1px solid {{color.tile.keyEdge|color.toggle.border}}; border-radius: 3px; padding: 2px; "
+            "border: 1px solid {{color.tile.keyEdge|color.toggle.border}}; border-radius: {{sizing.key.radius|3}}px; padding: 2px; "
             "font-size: 10px; font-weight: bold; color: {{color.tile.keyInk|color.toggle.foreground}}; }"
             "QPushButton:hover { background: {{color.tile.keyHover|color.background.2}}; }"
             "QPushButton:checked { background: {{%1}}; "

@@ -116,7 +116,7 @@ QPushButton {
     color: {{color.canon.keyInk|color.canon.cyan}};
     background: {{color.canon.key|color.canon.control}};
     border: 1px solid {{color.canon.lineHi}};
-    border-radius: 4px;
+    border-radius: {{sizing.key.radius|4}}px;
     padding: 5px 12px;
     font-weight: 600;
 }

@@ -321,7 +321,7 @@ PanadapterApplet::PanadapterApplet(QWidget* parent)
     m_lockPitchBtn->setToolTip("Lock decoder pitch to current frequency");
     const QString lockStyle =
         "QPushButton { background: {{color.tile.key|color.background.1}}; color: {{color.tile.keyInk|color.text.label}}; border: 1px solid {{color.tile.keyEdge|color.background.1}};"
-        " border-radius: 2px; font-size: 8px; padding: 0; }"
+        " border-radius: {{sizing.key.radius|2}}px; font-weight: {{style.keyWeight|400}}; font-size: 8px; padding: 0; }"
         "QPushButton:checked { background: {{color.tile.on|color.background.1}}; color: {{color.tile.onInk|color.accent}}; border-color: {{color.tile.onEdge|color.accent}}; }"
         "QPushButton:hover { color: {{color.text.primary}}; }";
     AetherSDR::ThemeManager::instance().applyStyleSheet(m_lockPitchBtn, lockStyle);
@@ -368,7 +368,7 @@ PanadapterApplet::PanadapterApplet(QWidget* parent)
 
     const QString cwBtnStyle =
         "QPushButton { background: {{color.tile.key|#1a2a3a}}; color: {{color.tile.keyInk|#8090a0}}; border: 1px solid {{color.tile.keyEdge|#203040}};"
-        " border-radius: 2px; font-size: 9px; font-weight: bold;"
+        " border-radius: {{sizing.key.radius|2}}px; font-size: 9px; font-weight: bold;"
         " padding: 1px 6px; }"
         "QPushButton:hover { color: {{color.tile.ink|#c8d8e8}}; background: {{color.tile.keyHover|#2a3a4a}}; }";
 
@@ -415,7 +415,7 @@ PanadapterApplet::PanadapterApplet(QWidget* parent)
     auto* closeBtn = new QPushButton("\u2715");
     closeBtn->setToolTip("Close CW decoder");
     AetherSDR::ThemeManager::instance().applyStyleSheet(closeBtn, "QPushButton { background: {{color.tile.key|color.background.1}}; color: {{color.tile.keyInk|color.text.secondary}}; border: 1px solid {{color.tile.keyEdge|color.background.1}};"
-        " border-radius: 2px; font-size: 9px; font-weight: bold;"
+        " border-radius: {{sizing.key.radius|2}}px; font-size: 9px; font-weight: bold;"
         " padding: 1px 6px; }"
         "QPushButton:hover { color: #ff6060; background: {{color.tile.keyHover|color.background.1}}; }");
     connect(closeBtn, &QPushButton::clicked, this, [this]() {
@@ -572,7 +572,7 @@ PanadapterApplet::PanadapterApplet(QWidget* parent)
     m_rttyRevBtn->setToolTip("Reverse: swap mark and space, for a station sending them the other way round");
     AetherSDR::ThemeManager::instance().applyStyleSheet(m_rttyRevBtn,
         "QPushButton { background: {{color.tile.key|color.background.1}}; color: {{color.tile.keyInk|color.text.label}};"
-        " border: 1px solid {{color.tile.keyEdge|color.background.1}}; border-radius: 2px; font-size: 8px; padding: 0; }"
+        " border: 1px solid {{color.tile.keyEdge|color.background.1}}; border-radius: {{sizing.key.radius|2}}px; font-weight: {{style.keyWeight|400}}; font-size: 8px; padding: 0; }"
         "QPushButton:checked { background: {{color.tile.on|color.background.1}}; color: {{color.tile.onInk|color.accent}}; border-color: {{color.tile.onEdge|color.accent}}; }"
         "QPushButton:hover   { color: {{color.text.primary}}; }");
     restoreRttyBaudAndReverse();
@@ -636,7 +636,7 @@ PanadapterApplet::PanadapterApplet(QWidget* parent)
     m_rttyOptionsBtn->setFixedSize(22, 16);
     AetherSDR::ThemeManager::instance().applyStyleSheet(m_rttyOptionsBtn,
         "QPushButton { background: {{color.tile.key|color.background.1}}; color: {{color.tile.keyInk|color.text.secondary}};"
-        " border: 1px solid {{color.tile.keyEdge|color.background.1}}; border-radius: 2px; font-size: 13px; padding: 0; }"
+        " border: 1px solid {{color.tile.keyEdge|color.background.1}}; border-radius: {{sizing.key.radius|2}}px; font-weight: {{style.keyWeight|400}}; font-size: 13px; padding: 0; }"
         "QPushButton:hover { color: {{color.text.primary}}; }");
     connect(m_rttyOptionsBtn, &QPushButton::clicked, this, &PanadapterApplet::showRttyOptionsMenu);
     rttyBar->addWidget(m_rttyOptionsBtn);
@@ -653,7 +653,7 @@ PanadapterApplet::PanadapterApplet(QWidget* parent)
     m_rttyModelAction->setFixedHeight(16);
     AetherSDR::ThemeManager::instance().applyStyleSheet(m_rttyModelAction,
         "QPushButton { background: {{color.tile.key|color.background.1}}; color: {{color.tile.keyInk|color.text.secondary}};"
-        " border: 1px solid {{color.tile.keyEdge|color.background.1}}; border-radius: 2px; font-size: 9px; padding: 0 6px; }"
+        " border: 1px solid {{color.tile.keyEdge|color.background.1}}; border-radius: {{sizing.key.radius|2}}px; font-weight: {{style.keyWeight|400}}; font-size: 9px; padding: 0 6px; }"
         "QPushButton:hover { color: {{color.text.primary}}; }");
     m_rttyModelAction->hide();
     connect(m_rttyModelAction, &QPushButton::clicked, this, &PanadapterApplet::rttyModelActionRequested);
@@ -672,7 +672,7 @@ PanadapterApplet::PanadapterApplet(QWidget* parent)
 
     const QString rttBtnStyle =
         "QPushButton { background: {{color.tile.key|#1a2a3a}}; color: {{color.tile.keyInk|#8090a0}}; border: 1px solid {{color.tile.keyEdge|#203040}};"
-        " border-radius: 2px; font-size: 9px; font-weight: bold; padding: 1px 6px; }"
+        " border-radius: {{sizing.key.radius|2}}px; font-size: 9px; font-weight: bold; padding: 1px 6px; }"
         "QPushButton:hover { color: {{color.tile.ink|#c8d8e8}}; background: {{color.tile.keyHover|#2a3a4a}}; }";
 
     auto* rttyCopyAllBtn = new QPushButton("CPY ALL");
@@ -692,7 +692,7 @@ PanadapterApplet::PanadapterApplet(QWidget* parent)
     rttyCloseBtn->setToolTip("Close RTTY decoder");
     AetherSDR::ThemeManager::instance().applyStyleSheet(rttyCloseBtn,
         "QPushButton { background: {{color.tile.key|color.background.1}}; color: {{color.tile.keyInk|color.text.secondary}};"
-        " border: 1px solid {{color.tile.keyEdge|color.background.1}}; border-radius: 2px; font-size: 9px;"
+        " border: 1px solid {{color.tile.keyEdge|color.background.1}}; border-radius: {{sizing.key.radius|2}}px; font-size: 9px;"
         " font-weight: bold; padding: 1px 6px; }"
         "QPushButton:hover { color: #ff6060; background: {{color.tile.keyHover|color.background.1}}; }");
     connect(rttyCloseBtn, &QPushButton::clicked, this, [this] {
@@ -1596,7 +1596,7 @@ void PanadapterApplet::buildRttyTxLine(QVBoxLayout* rttyLayout)
 {
     const QString buttonStyle =
         "QPushButton { background: {{color.tile.key|color.background.1}}; color: {{color.tile.keyInk|color.text.secondary}};"
-        " border: 1px solid {{color.tile.keyEdge|color.background.1}}; border-radius: 2px; font-size: 9px; padding: 0 6px; }"
+        " border: 1px solid {{color.tile.keyEdge|color.background.1}}; border-radius: {{sizing.key.radius|2}}px; font-weight: {{style.keyWeight|400}}; font-size: 9px; padding: 0 6px; }"
         "QPushButton:checked { background: {{color.tile.on|color.background.1}}; color: {{color.tile.onInk|color.accent}}; border-color: {{color.tile.onEdge|color.accent}}; }"
         "QPushButton:hover { color: {{color.text.primary}}; }"
         "QPushButton:disabled { color: {{color.control.unavailable}}; }";

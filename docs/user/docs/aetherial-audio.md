@@ -885,7 +885,8 @@ when you unkey. Right-click **QUIN** to set:
 
 Output **Trim** (−12 to +12 dB), **MUTE** and **BOOST**, with a level meter
 (the gold mark is the peak) and a waveform scope, so you can match the processed receive path against the
-dry one.
+dry one. **Zoom** (1 to 6x) makes the waveform taller, **Window** (1 to 20 s) sets how
+much time it shows. Neither changes the sound.
 
 ### Starting points by mic and voice
 

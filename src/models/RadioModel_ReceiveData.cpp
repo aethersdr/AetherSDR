@@ -29,7 +29,12 @@ void RadioModel::cancelReceiveRange(PanadapterModel* pan)
 
 void RadioModel::setReceiveHeight(PanadapterModel* pan, int pixels)
 {
-    if (ownsReceivePan(pan) && pixels > 1) { m_backend->setReceiveHeight(pan->panStreamId(), pixels); }
+    if (!ownsReceivePan(pan) || pixels <= 1) { return; }
+    // Keep the model in step with the decoder. A radio need not report a new
+    // height back, and a stale model would hide the next change from the resize
+    // fallback, leaving the decoder on the old height (#8024).
+    pan->setFftYPixels(pixels);
+    m_backend->setReceiveHeight(pan->panStreamId(), pixels);
 }
 
 void RadioModel::setReceiveBufferBytes(int bytes)

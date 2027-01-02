@@ -340,7 +340,7 @@ AppletPanel::AppletPanel(QWidget* parent) : QWidget(parent)
     const QString kBarBtnStyle =
         QStringLiteral(
             "QPushButton { background: {{color.tile.key|color.background.1}}; "
-            "border: 1px solid {{color.tile.keyEdge|color.background.2}}; border-radius: 3px; "
+            "border: 1px solid {{color.tile.keyEdge|color.background.2}}; border-radius: {{sizing.key.radius|3}}px; "
             "padding: 2px 3px; font-size: 11px; font-weight: bold; "
             "color: {{color.tile.keyInk|color.text.primary}}; }"
             "QPushButton:hover { background: {{color.tile.keyHover|color.background.2}}; }"

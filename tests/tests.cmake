@@ -3907,9 +3907,9 @@ add_test(NAME panadapter_message_overlay_test COMMAND panadapter_message_overlay
 set_tests_properties(panadapter_message_overlay_test PROPERTIES
     ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 
-# Selection is drawn from the palette (follow-up to #6312): the Customize Button
-# Bar lists are rendered, and src/ is scanned for selected-item rules on the
-# accent.
+# Selection is drawn from the palette on flat themes (follow-up to #6312): the
+# Customize Button Bar lists are rendered, and src/ is scanned for selected-item
+# rules on the accent.
 add_executable(favorites_picker_selection_test
     tests/favorites_picker_selection_test.cpp
     src/gui/FavoritesPickerDialog.cpp
@@ -15083,6 +15083,7 @@ add_executable(rx_showcase_ui_test
     src/gui/ClientLevelMeter.cpp
     src/gui/EditorFramelessTitleBar.cpp
     src/gui/AetherAgcView.cpp
+    src/gui/DiversityLevelsView.cpp
     src/gui/DiversityView.cpp
     src/gui/AgcKneeView.cpp
     src/gui/GateView.cpp

@@ -41,7 +41,7 @@ NetReminderBanner::NetReminderBanner(QWidget* parent)
         ThemeManager::instance().applyStyleSheet(this, glass ? QStringLiteral(
             "#NetReminderBanner > QLabel { background: transparent; }"
             "#NetReminderBanner > QPushButton { background: {{color.tile.key|color.background.1}}; color: {{color.tile.keyInk|color.text.primary}};"
-            " border: 1px solid {{color.tile.keyEdge|color.border.strong}}; border-radius: 4px; padding: 3px 10px; }"
+            " border: 1px solid {{color.tile.keyEdge|color.border.strong}}; border-radius: {{sizing.key.radius|4}}px; font-weight: {{style.keyWeight|400}}; padding: 3px 10px; }"
             "#NetReminderBanner > QPushButton:hover { background: {{color.tile.keyHover|color.background.2}}; }"
             "#NetReminderBanner > QPushButton:default { border-color: {{color.tile.accent|color.border.accent}}; }"
             "#NetReminderBanner > QPushButton:focus { border: 2px solid {{color.canon.ink|color.text.primary}}; padding: 2px 9px; }"

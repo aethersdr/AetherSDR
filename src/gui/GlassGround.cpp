@@ -29,7 +29,7 @@ QString GlassGround::bodyRules(const QWidget* scope)
         "QGroupBox { border: 1px solid {{color.canon.line}}; border-radius: 8px; }"
         "QGroupBox::title { color: {{color.canon.cyan}}; }"
         "QPushButton, QToolButton { background: {{color.canon.key|color.canon.control}}; color: {{color.canon.keyInk|color.canon.ink}};"
-        " border: 1px solid {{color.canon.lineHi}}; border-radius: 6px; padding: 4px 10px; }"
+        " border: 1px solid {{color.canon.lineHi}}; border-radius: 6px; padding: 4px 10px; font-weight: 600; }"
         "QPushButton:hover, QToolButton:hover { color: {{color.canon.aqua}}; border-color: {{color.canon.cyan}}; }"
         "QPushButton:pressed, QPushButton:checked, QToolButton:checked { background: {{color.canon.keyOn|color.canon.control}};"
         " color: {{color.canon.keyOnInk|color.canon.ink}}; border-color: {{color.canon.cyan}}; }"
@@ -96,6 +96,16 @@ void GlassGround::dropWindow(QWidget* window)
         static void drop(QWidget* w) { (w->*(&NativeWindow::destroy))(true, true); }
     };
     NativeWindow::drop(window);
+}
+
+void GlassGround::recreateWindow(QWidget* window)
+{
+    // QWidget::create() is protected.
+    struct NativeWindow : QWidget {
+        static void make(QWidget* w) { (w->*(&NativeWindow::create))(0, true, true); }
+    };
+    dropWindow(window);
+    NativeWindow::make(window);
 }
 
 void GlassGround::remakeWindow(QWidget* window)

@@ -1,6 +1,7 @@
 #include "LightCombo.h"
 
 #include "CanonScrollBarStyle.h"
+#include "LightComboPaint.h"
 #include "StageLight.h"
 #include "core/ThemeManager.h"
 
@@ -25,6 +26,7 @@
 namespace AetherSDR {
 
 using namespace stagelight;
+using namespace lightcombo;
 
 namespace {
 
@@ -35,13 +37,8 @@ constexpr int kChevron = 8;
 constexpr int kRight = 7;           // after the chevron
 constexpr int kGap = 5;
 
-constexpr int kHalo = 12;           // around the list, for its glow
-constexpr int kInside = 5;          // from the list's edge to its rows
-constexpr int kRowHeight = 26;
 constexpr int kRowPixels = 11;
-constexpr int kMaxRows = 10;
 constexpr int kDrop = 4;            // between the field and the list
-constexpr int kOpenMs = 140;
 
 void drawChevron(QPainter& p, const QPointF& at, bool up, const QColor& color)
 {
@@ -63,6 +60,178 @@ QLinearGradient lightLine(const QRectF& along, const QColor& color, double stren
 
 } // namespace
 
+namespace lightcombo {
+
+void drawField(QPainter& p, const Palette& c, const QSize& size, const Field& field)
+{
+    p.setRenderHint(QPainter::Antialiasing);
+    const bool on = field.enabled;
+    const bool near = on && (field.open || field.pointed);
+    const QRectF box = QRectF(QPointF(), QSizeF(size)).adjusted(0.5, 0.5, -0.5, -0.5);
+    const double radius = std::min(kRadius, 0.5 * box.height());
+
+    QLinearGradient fill(box.topLeft(), box.bottomLeft());
+    const QColor base = mixed(c.ground, c.ink, on ? 0.10 : 0.04);
+    fill.setColorAt(0.0, near ? mixed(base, c.accent, 0.12) : base);
+    fill.setColorAt(1.0, mixed(c.ground, c.ink, 0.03));
+    if (!field.key.isEmpty()) {
+        // The same glass as the keys beside it.
+        QGradientStops stops = field.key;
+        for (QGradientStop& stop : stops) {
+            stop.second = withAlpha(stop.second, on ? 1.0 : 0.4);
+        }
+        fill.setStops(stops);
+    }
+    p.setBrush(fill);
+    p.setPen(QPen(!on ? c.line : near ? c.accent : c.lineHi, 1.0));
+    p.drawRoundedRect(box, radius, radius);
+    p.setBrush(Qt::NoBrush);
+    if (on) {
+        const QRectF foot(box.left() + 8.0, box.bottom() - 1.2, box.width() - 16.0, 1.6);
+        p.fillRect(foot, lightLine(foot, c.accent, near ? 1.0 : 0.45));
+    }
+    if (field.focused && !field.open) {
+        p.setPen(QPen(c.ink, 2.0));
+        p.drawRoundedRect(box.adjusted(0.5, 0.5, -0.5, -0.5), radius, radius);
+    }
+
+    const QFontMetricsF metrics(field.font);
+    const double icon = field.icon.isNull() ? 0.0 : std::min(16.0, size.height() - 4.0);
+    const double lead = icon > 0.0 ? icon + 5.0 : 0.0;
+    // A field sized for a plain drop-down has less room beside its text.
+    const double around = kLeft + kGap + kChevron + kRight - 1.0;
+    const bool tight = field.snug && metrics.horizontalAdvance(field.text) + lead > size.width() - around;
+    const double left = tight ? 5.0 : kLeft;
+    const double right = tight ? 4.0 : kRight;
+    const double gap = tight ? 2.0 : kGap;
+    if (icon > 0.0) {
+        field.icon.paint(&p, QRectF(left, 0.5 * (size.height() - icon), icon, icon).toRect(),
+                         Qt::AlignCenter, on ? QIcon::Normal : QIcon::Disabled);
+    }
+    const QRectF text(left + lead, 0.0, size.width() - left - lead - gap - kChevron - right + 1.0, size.height());
+    p.setFont(field.font);
+    p.setPen(!on || field.quiet ? c.muted : field.ink.isValid() ? field.ink : c.ink);
+    p.drawText(text, Qt::AlignLeft | Qt::AlignVCenter,
+               metrics.elidedText(field.text, Qt::ElideRight, text.width()));
+    drawChevron(p, QPointF(size.width() - right - 0.5 * kChevron, 0.5 * size.height()), field.open,
+                !on ? c.muted : near ? c.accent : c.soft);
+}
+
+QRectF panel(const QSize& size, double progress)
+{
+    const QRectF whole = QRectF(QPointF(), QSizeF(size)).adjusted(kHalo, kHalo, -kHalo, -kHalo);
+    return {whole.topLeft(), QSizeF(whole.width(), whole.height() * (0.35 + 0.65 * progress))};
+}
+
+void drawPanel(QPainter& p, const Palette& c, const QRectF& box, double progress)
+{
+    p.setRenderHint(QPainter::Antialiasing);
+    p.setBrush(Qt::NoBrush);
+    for (int i = kHalo - 1; i > 0; --i) {
+        const double fade = 1.0 - double(i) / kHalo;
+        p.setPen(QPen(withAlpha(c.accent, 0.10 * fade * fade * progress), 1.6));
+        p.drawRoundedRect(box.adjusted(-i, -i, i, i), 9.0 + i, 9.0 + i);
+    }
+    QPainterPath shape;
+    shape.addRoundedRect(box.adjusted(0.5, 0.5, -0.5, -0.5), 9.0, 9.0);
+    QLinearGradient fill(box.topLeft(), box.bottomLeft());
+    fill.setColorAt(0.0, mixed(mixed(c.ground, c.ink, 0.07), c.accent, 0.10));
+    fill.setColorAt(1.0, mixed(c.ground, c.ink, 0.045));
+    p.fillPath(shape, fill);
+    p.setPen(QPen(mixed(c.lineHi, c.accent, 0.45), 1.0));
+    p.drawPath(shape);
+    const QRectF top(box.left() + 10.0, box.top(), box.width() - 20.0, 1.6);
+    p.fillRect(top, lightLine(top, c.accent, 0.95));
+}
+
+double arrived(double progress, int row)
+{
+    return std::clamp(2.0 * progress - 0.12 * std::min(row, 8), 0.0, 1.0);
+}
+
+void drawRow(QPainter& p, const Palette& c, const QStyleOptionViewItem& option, const QModelIndex& index,
+             const Row& look)
+{
+    const bool usable = index.flags() & Qt::ItemIsEnabled;
+    const bool pointed = usable && (option.state & QStyle::State_Selected);
+    const QRectF row = QRectF(option.rect).adjusted(0.0, 1.0, 0.0, -1.0)
+                           .translated(-8.0 * (1.0 - look.arrived), 0.0);
+    p.save();
+    p.setRenderHint(QPainter::Antialiasing);
+    p.setOpacity(look.arrived);
+    p.setClipRect(QRectF(option.rect).intersected(QRectF(0.0, 0.0, option.rect.right() + 1.0, look.bottom)),
+                  Qt::IntersectClip);
+    if (pointed) {
+        QLinearGradient wash(row.topLeft(), row.topRight());
+        wash.setColorAt(0.0, withAlpha(c.accent, 0.34));
+        wash.setColorAt(1.0, withAlpha(c.accent, 0.07));
+        p.setPen(QPen(withAlpha(c.accent, 0.55), 1.0));
+        p.setBrush(wash);
+        p.drawRoundedRect(row.adjusted(0.5, 0.5, -0.5, -0.5), 5.0, 5.0);
+    }
+    if (look.chosen) {
+        const QPointF at(row.left() + 6.0, row.center().y());
+        QRadialGradient glow(at, 11.0);
+        glow.setColorAt(0.0, withAlpha(c.accent, 0.45));
+        glow.setColorAt(1.0, withAlpha(c.accent, 0.0));
+        p.setPen(Qt::NoPen);
+        p.setBrush(glow);
+        p.drawEllipse(at, 11.0, 11.0);
+        p.setBrush(c.bright);
+        p.drawRoundedRect(QRectF(at.x() - 1.25, at.y() - 6.0, 2.5, 12.0), 1.25, 1.25);
+    }
+    QRectF text = row.adjusted(14.0, 0.0, -8.0, 0.0);
+    if (const QIcon icon = index.data(Qt::DecorationRole).value<QIcon>(); !icon.isNull()) {
+        icon.paint(&p, QRect(qRound(text.left()), qRound(row.center().y() - 8.0), 16, 16),
+                   Qt::AlignCenter, usable ? QIcon::Normal : QIcon::Disabled);
+        text.setLeft(text.left() + 21.0);
+    }
+    p.setFont(look.font);
+    p.setPen(!usable ? c.muted : look.chosen ? c.bright : pointed ? c.ink : c.soft);
+    p.drawText(text, Qt::AlignLeft | Qt::AlignVCenter,
+               QFontMetricsF(look.font).elidedText(index.data(Qt::DisplayRole).toString(), Qt::ElideRight,
+                                                   text.width()));
+    p.restore();
+}
+
+QFont rowFont(QFont field, bool chosen)
+{
+    field.setPixelSize(std::max(field.pixelSize(), kRowPixels));
+    field.setWeight(chosen ? QFont::DemiBold : QFont::Normal);
+    return field;
+}
+
+QRect listGeometry(const QComboBox* combo, const QSize& content, bool scrolls)
+{
+    const int around = 2 * (kHalo + kInside);
+    const auto sized = [&](int height, bool scrolling) {
+        return QSize(std::max(combo->width() + 2 * kHalo, content.width() + 26 + around + (scrolling ? 12 : 0)), height);
+    };
+    QSize size = sized(content.height() + around, scrolls);
+    QPoint at = combo->mapToGlobal(QPoint(-kHalo, combo->height() + kDrop - kHalo));
+    if (const QScreen* screen = combo->screen()) {
+        const QRect room = screen->availableGeometry();
+        const int foot = combo->mapToGlobal(QPoint(0, -kDrop + kHalo)).y();
+        // For the whole window, whose halo may leave the screen.
+        const int below = room.bottom() + kHalo - at.y();
+        const int above = foot + kHalo - room.top();
+        if (size.height() > below) {
+            const bool up = size.height() <= above || above > below;
+            if (size.height() > above) {
+                const int most = std::max(up ? above : below, kRowHeight + around);
+                size = sized(around + (most - around) / kRowHeight * kRowHeight, true);
+            }
+            if (up) {
+                at.setY(foot - size.height());
+            }
+        }
+        at.setX(std::max(room.left() - kHalo, std::min(at.x(), room.right() + kHalo - size.width())));
+    }
+    return {at, size};
+}
+
+} // namespace lightcombo
+
 // The open list: a window of its own around a list view on the combo's model.
 class LightComboPopup final : public QWidget
 {
@@ -70,11 +239,9 @@ public:
     explicit LightComboPopup(LightCombo* combo);
 
     void open();
-    // How far row `row` has come in, 0 to 1: they follow each other.
-    [[nodiscard]] double arrived(int row) const
-    { return std::clamp(2.0 * m_progress - 0.12 * std::min(row, 8), 0.0, 1.0); }
+    [[nodiscard]] double progress() const { return m_progress; }
     // The panel as far as it has unrolled.
-    [[nodiscard]] QRectF panel() const;
+    [[nodiscard]] QRectF panel() const { return lightcombo::panel(size(), m_progress); }
     [[nodiscard]] LightCombo* combo() const { return m_combo; }
     // The field's, but never smaller than kRowPixels.
     [[nodiscard]] QFont rowFont(bool chosen) const;
@@ -102,44 +269,10 @@ public:
 
     void paint(QPainter* p, const QStyleOptionViewItem& option, const QModelIndex& index) const override
     {
-        const Palette c = paletteFor(m_popup);
-        const double here = m_popup->arrived(index.row());
         const bool chosen = index.row() == m_popup->combo()->currentIndex();
-        const bool usable = index.flags() & Qt::ItemIsEnabled;
-        const bool pointed = usable && (option.state & QStyle::State_Selected);
-        const QRectF row = QRectF(option.rect).adjusted(0.0, 1.0, 0.0, -1.0).translated(-8.0 * (1.0 - here), 0.0);
-        p->save();
-        p->setRenderHint(QPainter::Antialiasing);
-        p->setOpacity(here);
-        const double end = m_popup->panel().bottom() - option.widget->mapTo(m_popup, QPoint()).y();
-        p->setClipRect(QRectF(option.rect).intersected(QRectF(0.0, 0.0, option.rect.right() + 1.0, end)),
-                       Qt::IntersectClip);
-        if (pointed) {
-            QLinearGradient wash(row.topLeft(), row.topRight());
-            wash.setColorAt(0.0, withAlpha(c.accent, 0.34));
-            wash.setColorAt(1.0, withAlpha(c.accent, 0.07));
-            p->setPen(QPen(withAlpha(c.accent, 0.55), 1.0));
-            p->setBrush(wash);
-            p->drawRoundedRect(row.adjusted(0.5, 0.5, -0.5, -0.5), 5.0, 5.0);
-        }
-        if (chosen) {
-            const QPointF at(row.left() + 6.0, row.center().y());
-            QRadialGradient glow(at, 11.0);
-            glow.setColorAt(0.0, withAlpha(c.accent, 0.45));
-            glow.setColorAt(1.0, withAlpha(c.accent, 0.0));
-            p->setPen(Qt::NoPen);
-            p->setBrush(glow);
-            p->drawEllipse(at, 11.0, 11.0);
-            p->setBrush(c.bright);
-            p->drawRoundedRect(QRectF(at.x() - 1.25, at.y() - 6.0, 2.5, 12.0), 1.25, 1.25);
-        }
-        const QFont words = m_popup->rowFont(chosen);
-        p->setFont(words);
-        p->setPen(!usable ? c.muted : chosen ? c.bright : pointed ? c.ink : c.soft);
-        const QRectF text = row.adjusted(14.0, 0.0, -8.0, 0.0);
-        p->drawText(text, Qt::AlignLeft | Qt::AlignVCenter,
-                    QFontMetricsF(words).elidedText(index.data(Qt::DisplayRole).toString(), Qt::ElideRight, text.width()));
-        p->restore();
+        drawRow(*p, paletteFor(m_popup), option, index,
+                {m_popup->rowFont(chosen), arrived(m_popup->progress(), index.row()),
+                 m_popup->panel().bottom() - option.widget->mapTo(m_popup, QPoint()).y(), chosen});
     }
 
 private:
@@ -197,19 +330,7 @@ LightComboPopup::LightComboPopup(LightCombo* combo)
     });
 }
 
-QRectF LightComboPopup::panel() const
-{
-    const QRectF whole = QRectF(rect()).adjusted(kHalo, kHalo, -kHalo, -kHalo);
-    return {whole.topLeft(), QSizeF(whole.width(), whole.height() * (0.35 + 0.65 * m_progress))};
-}
-
-QFont LightComboPopup::rowFont(bool chosen) const
-{
-    QFont f = m_combo->textFont();
-    f.setPixelSize(std::max(f.pixelSize(), kRowPixels));
-    f.setWeight(chosen ? QFont::DemiBold : QFont::Normal);
-    return f;
-}
+QFont LightComboPopup::rowFont(bool chosen) const { return lightcombo::rowFont(m_combo->textFont(), chosen); }
 
 void LightComboPopup::open()
 {
@@ -220,19 +341,7 @@ void LightComboPopup::open()
         widest = std::max(widest, metrics.horizontalAdvance(m_combo->itemText(i)));
     }
     const int rows = std::min(count, kMaxRows);
-    const int around = 2 * (kHalo + kInside);
-    QSize size(std::max(m_combo->width() + 2 * kHalo, widest + 26 + around + (count > rows ? 12 : 0)),
-               rows * kRowHeight + around);
-    QPoint at = m_combo->mapToGlobal(QPoint(-kHalo, m_combo->height() + kDrop - kHalo));
-    if (const QScreen* screen = m_combo->screen()) {
-        const QRect room = screen->availableGeometry();
-        const int above = m_combo->mapToGlobal(QPoint(0, -kDrop + kHalo)).y() - size.height();
-        if (at.y() + size.height() - kHalo > room.bottom() && above + kHalo >= room.top()) {
-            at.setY(above);
-        }
-        at.setX(std::max(room.left() - kHalo, std::min(at.x(), room.right() + kHalo - size.width())));
-    }
-    setGeometry(QRect(at, size));
+    setGeometry(listGeometry(m_combo, QSize(widest, rows * kRowHeight), count > rows));
     setAccessibleName(m_combo->accessibleName());
     m_list->setAccessibleName(m_combo->accessibleName());
     // The bridge's name for an open list.
@@ -291,25 +400,7 @@ bool LightComboPopup::eventFilter(QObject* watched, QEvent* event)
 void LightComboPopup::paintEvent(QPaintEvent*)
 {
     QPainter p(this);
-    p.setRenderHint(QPainter::Antialiasing);
-    const Palette c = paletteFor(this);
-    const QRectF box = panel();
-    p.setBrush(Qt::NoBrush);
-    for (int i = kHalo - 1; i > 0; --i) {
-        const double fade = 1.0 - double(i) / kHalo;
-        p.setPen(QPen(withAlpha(c.accent, 0.10 * fade * fade * m_progress), 1.6));
-        p.drawRoundedRect(box.adjusted(-i, -i, i, i), 9.0 + i, 9.0 + i);
-    }
-    QPainterPath shape;
-    shape.addRoundedRect(box.adjusted(0.5, 0.5, -0.5, -0.5), 9.0, 9.0);
-    QLinearGradient fill(box.topLeft(), box.bottomLeft());
-    fill.setColorAt(0.0, mixed(mixed(c.ground, c.ink, 0.07), c.accent, 0.10));
-    fill.setColorAt(1.0, mixed(c.ground, c.ink, 0.045));
-    p.fillPath(shape, fill);
-    p.setPen(QPen(mixed(c.lineHi, c.accent, 0.45), 1.0));
-    p.drawPath(shape);
-    const QRectF top(box.left() + 10.0, box.top(), box.width() - 20.0, 1.6);
-    p.fillRect(top, lightLine(top, c.accent, 0.95));
+    drawPanel(p, paletteFor(this), panel(), m_progress);
 }
 
 // ── The field ───────────────────────────────────────────────────────────
@@ -411,51 +502,24 @@ void LightCombo::leaveEvent(QEvent* event)
 
 void LightCombo::paintEvent(QPaintEvent*)
 {
-    QPainter p(this);
-    p.setRenderHint(QPainter::Antialiasing);
     const Palette c = paletteFor(this);
-    const bool on = isEnabled();
-    const bool open = isOpen();
-    const bool near = on && (open || underMouse());
-    const QRectF box = QRectF(rect()).adjusted(0.5, 0.5, -0.5, -0.5);
-
-    QLinearGradient fill(box.topLeft(), box.bottomLeft());
-    const QColor base = mixed(c.ground, c.ink, on ? 0.10 : 0.04);
-    fill.setColorAt(0.0, near ? mixed(base, c.accent, 0.12) : base);
-    fill.setColorAt(1.0, mixed(c.ground, c.ink, 0.03));
+    Field field;
+    field.font = textFont();
+    field.text = currentText();
+    field.enabled = isEnabled();
+    field.open = isOpen();
+    field.pointed = underMouse();
+    field.focused = hasFocus();
     if (c.glint.isValid()) {
-        // The same glass as the keys beside it.
+        const bool near = field.enabled && (field.open || field.pointed);
         const ThemeGradient key = ThemeManager::instance().gradient(
             this, near ? QStringLiteral("color.canon.keyOn") : QStringLiteral("color.canon.key"));
-        QGradientStops stops;
         for (const auto& stop : key.stops) {
-            stops << QGradientStop(stop.at, withAlpha(stop.color, on ? 1.0 : 0.4));
-        }
-        if (!stops.isEmpty()) {
-            fill.setStops(stops);
+            field.key << QGradientStop(stop.at, stop.color);
         }
     }
-    p.setBrush(fill);
-    p.setPen(QPen(!on ? c.line : near ? c.accent : c.lineHi, 1.0));
-    p.drawRoundedRect(box, kRadius, kRadius);
-    p.setBrush(Qt::NoBrush);
-    if (on) {
-        const QRectF foot(box.left() + 8.0, box.bottom() - 1.2, box.width() - 16.0, 1.6);
-        p.fillRect(foot, lightLine(foot, c.accent, near ? 1.0 : 0.45));
-    }
-    if (hasFocus() && !open) {
-        p.setPen(QPen(c.ink, 2.0));
-        p.drawRoundedRect(box.adjusted(0.5, 0.5, -0.5, -0.5), kRadius, kRadius);
-    }
-
-    const QFont words = textFont();
-    const QRectF text(kLeft, 0.0, width() - kLeft - kGap - kChevron - kRight + 1.0, height());
-    p.setFont(words);
-    p.setPen(on ? c.ink : c.muted);
-    p.drawText(text, Qt::AlignLeft | Qt::AlignVCenter,
-               QFontMetricsF(words).elidedText(currentText(), Qt::ElideRight, text.width()));
-    drawChevron(p, QPointF(width() - kRight - 0.5 * kChevron, 0.5 * height()), open,
-                !on ? c.muted : near ? c.accent : c.soft);
+    QPainter p(this);
+    drawField(p, c, size(), field);
 }
 
 } // namespace AetherSDR

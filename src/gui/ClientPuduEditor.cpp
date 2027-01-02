@@ -32,7 +32,7 @@ constexpr int kDefaultHeight = 360;
 
 const QString kModeStyle = QStringLiteral(
     "QPushButton {"
-    "  background: {{color.tile.key|#1a2a3a}}; border: 1px solid {{color.tile.keyEdge|#2a4458}}; border-radius: 3px;"
+    "  background: {{color.tile.key|#1a2a3a}}; border: 1px solid {{color.tile.keyEdge|#2a4458}}; border-radius: {{sizing.key.radius|3}}px;"
     "  color: {{color.tile.keyInk|#8aa8c0}}; font-size: 12px; font-weight: bold;"
     "  padding: 4px 20px; min-width: 34px;"
     "}"

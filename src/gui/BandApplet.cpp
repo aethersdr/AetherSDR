@@ -52,7 +52,7 @@ const QString kBandAppletStyle = QStringLiteral(
     "QPushButton {"
     "  background: {{color.tile.key|color.background.1}};"
     "  border: 1px solid {{color.tile.keyEdge|color.background.2}};"
-    "  border-radius: 3px;"
+    "  border-radius: {{sizing.key.radius|3}}px;"
     "  color: {{color.tile.keyInk|color.text.primary}};"
     "  font-size: 10px;"
     "  font-weight: bold;"

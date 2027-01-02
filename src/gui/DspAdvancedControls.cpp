@@ -1,5 +1,6 @@
 #include "DspAdvancedControls.h"
 
+#include "GlassControls.h"
 #include "ControlAvailabilityRegistry.h"
 #include "GuardedSlider.h"
 #include "core/ThemeManager.h"
@@ -59,6 +60,7 @@ void markUnsent(QWidget* widget, bool unsent)
         return;
     }
     widget->setProperty("unsent", unsent);
+    widget->setProperty(glasscontrol::kCueInkProperty, unsent ? QStringLiteral("color.canon.aqua") : QString());
     widget->style()->unpolish(widget);
     widget->style()->polish(widget);
     widget->update();

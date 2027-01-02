@@ -27,7 +27,7 @@ inline QString ampPillStyle(AmpPillState state)
                 "border-radius: 3px; font-size: 9px; font-weight: bold; padding: 2px 6px; }");
         case AmpPillState::OperateRx:
             return QStringLiteral(
-                "QLabel { background: {{color.tile.good|#0f2a1c}}; color: {{color.tile.goodInk|#6be899}}; border: 1px solid {{color.tile.goodEdge|#4dd87a}}; "
+                "QLabel { background: {{color.tile.ok|#0f2a1c}}; color: {{color.tile.okInk|#6be899}}; border: 1px solid {{color.tile.okEdge|#4dd87a}}; "
                 "border-radius: 3px; font-size: 9px; font-weight: bold; padding: 2px 6px; }");
         case AmpPillState::Standby:
             return QStringLiteral(
@@ -44,7 +44,7 @@ inline QString ampPillStyle(AmpPillState state)
 inline QString ampActiveBtnStyle(const QString& bg, const QString& border)
 {
     return QStringLiteral(
-        "QPushButton { background: %1; border: 1px solid %2; border-radius: 3px; "
+        "QPushButton { background: %1; border: 1px solid %2; border-radius: {{sizing.key.radius|3}}px; "
         "color: {{color.text.primary}}; font-size: 10px; font-weight: bold; } "
         "QPushButton:hover { background: %1; }").arg(bg, border);
 }
@@ -60,7 +60,7 @@ inline QString ampNeutralBtnStyle()
 {
     return QStringLiteral(
         "QPushButton { background: {{color.tile.key|color.background.2}}; border: 1px solid {{color.tile.keyEdge|color.background.2}}; "
-        "border-radius: 3px; color: {{color.text.primary}}; font-size: 10px; font-weight: bold; }"
+        "border-radius: {{sizing.key.radius|3}}px; color: {{color.text.primary}}; font-size: 10px; font-weight: bold; }"
         "QPushButton:hover { background: {{color.tile.keyHover|color.background.1}}; }");
 }
 
@@ -71,7 +71,7 @@ inline QString ampStandbyBtnStyle()
 {
     return QStringLiteral(
         "QPushButton { background: {{color.tile.warn|color.accessory.key.standby.background}}; "
-        "border: 1px solid {{color.tile.warnEdge|color.accessory.key.standby.foreground}}; border-radius: 3px; "
+        "border: 1px solid {{color.tile.warnEdge|color.accessory.key.standby.foreground}}; border-radius: {{sizing.key.radius|3}}px; "
         "color: {{color.tile.warnInk|color.accessory.key.standby.foreground}}; font-size: 10px; font-weight: bold; }"
         "QPushButton:hover { background: {{color.tile.keyHover|color.background.1}}; }");
 }
@@ -82,7 +82,7 @@ inline QString ampClearFaultBtnStyle()
 {
     return QStringLiteral(
         "QPushButton { background: {{color.tile.key|#2a2210}}; border: 1px solid {{color.tile.keyEdge|#5a4a1a}}; "
-        "border-radius: 3px; color: {{color.tile.warnInk|#ffb84d}}; font-size: 9px; font-weight: bold; padding: 1px 4px; }"
+        "border-radius: {{sizing.key.radius|3}}px; color: {{color.tile.warnInk|#ffb84d}}; font-size: 9px; font-weight: bold; padding: 1px 4px; }"
         "QPushButton:hover { background: {{color.tile.keyHover|#3a2e14}}; }"
         "QPushButton:disabled { background: {{color.tile.clear|#181c22}}; border: 1px solid {{color.tile.line|#232a33}}; color: {{color.tile.off|#3a4552}}; }");
 }

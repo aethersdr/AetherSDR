@@ -1,5 +1,6 @@
 #include "StripDiversityPanel.h"
 
+#include "DiversityLevelsView.h"
 #include "DiversityView.h"
 #include "StageControls.h"
 #include "core/ThemeManager.h"
@@ -38,6 +39,9 @@ StripDiversityPanel::StripDiversityPanel(QWidget* parent)
     m_div->setObjectName(QStringLiteral("aetherDiversityDiv"));
     m_div->setAccessibleName(tr("Diversity"));
     m_div->setToolTip(tr("Receive this slice on both antennas."));
+    m_esc = new QPushButton(tr("ESC"));
+    m_esc->setObjectName(QStringLiteral("aetherDiversityEsc"));
+    m_esc->setAccessibleName(tr("ESC"));
     m_auto = new QPushButton(tr("Auto ESC"));
     m_auto->setObjectName(QStringLiteral("aetherDiversityAutoEsc"));
     m_auto->setAccessibleName(tr("Auto ESC"));
@@ -48,7 +52,7 @@ StripDiversityPanel::StripDiversityPanel(QWidget* parent)
     m_show = new QPushButton;
     m_show->setObjectName(QStringLiteral("aetherDiversityShow"));
     m_show->setAccessibleName(tr("Second antenna in the panadapter"));
-    for (QPushButton* button : {m_div, m_auto, m_compare, m_show}) {
+    for (QPushButton* button : {m_div, m_esc, m_auto, m_compare, m_show}) {
         button->setCheckable(true);
         stagelight::styleToggle(button);
         toolbar->addWidget(button);
@@ -56,6 +60,12 @@ StripDiversityPanel::StripDiversityPanel(QWidget* parent)
     connect(m_div, &QPushButton::clicked, this, [this](bool on) {
         if (SliceModel* slice = m_model ? m_model->slice() : nullptr) {
             slice->setDiversity(on);
+        }
+        refresh();
+    });
+    connect(m_esc, &QPushButton::clicked, this, [this](bool on) {
+        if (m_model) {
+            m_model->setEscOn(on);
         }
         refresh();
     });
@@ -80,6 +90,8 @@ StripDiversityPanel::StripDiversityPanel(QWidget* parent)
     toolbar->addStretch(1);
     root->addLayout(toolbar);
 
+    m_levels = new DiversityLevelsView;
+    root->addWidget(m_levels, 1);
     m_view = new DiversityView;
     root->addWidget(m_view, 1);
 
@@ -139,6 +151,7 @@ void StripDiversityPanel::setModel(DiversityModel* model)
     if (model) {
         connect(model, &DiversityModel::changed, this, &StripDiversityPanel::refresh);
         connect(model, &DiversityModel::sampled, this, &StripDiversityPanel::showSamples);
+        connect(model, &DiversityModel::leveled, this, &StripDiversityPanel::showLevels);
     }
     refresh();
 }
@@ -147,6 +160,7 @@ void StripDiversityPanel::showEvent(QShowEvent* event)
 {
     QWidget::showEvent(event);
     m_tick->start();
+    showLevels();  // it took none while hidden
     refresh();
 }
 
@@ -172,6 +186,38 @@ void StripDiversityPanel::showSamples()
     }
 }
 
+void StripDiversityPanel::showLevels()
+{
+    if (!isVisible() || !m_model) { return; }
+    std::vector<DiversityLevelsView::Level> levels;
+    levels.reserve(m_model->levels().size());
+    for (const DiversityModel::Level& level : m_model->levels()) {
+        levels.push_back({level.atMs, level.firstDbm, level.secondDbm});
+    }
+    m_levels->setLevels(std::move(levels), DiversityModel::kLevelsMs);
+}
+
+std::pair<QString, QString> StripDiversityPanel::levelWords() const
+{
+    const std::optional<DiversityLevelsView::Balance>& balance = m_levels->balance();
+    if (!balance) { return {tr("Waiting"), tr("No S-meter readings of both antennas yet.")}; }
+    const double lead = balance->leadDb();
+    const QString first = m_model->antenna(false);
+    const QString second = m_model->antenna(true);
+    const QString title = std::abs(lead) < DiversityLevelsView::kEqualDb
+        ? tr("Both antennas are equally strong")
+        : tr("%1 is stronger by %2 dB").arg(lead > 0.0 ? first : second).arg(std::lround(std::abs(lead)));
+    const long percent[2]{std::lround(100.0 * balance->firstShare), std::lround(100.0 * balance->secondShare)};
+    const bool firstMore = percent[0] > percent[1];
+    return {title, balance->seconds < 5.0 ? tr("Each antenna plays for itself.")
+                       : percent[0] == percent[1]
+                       ? tr("Neither was the stronger one more often in the last %1 seconds.")
+                             .arg(std::lround(balance->seconds))
+                       : tr("%1 was the stronger one %2 % of the last %3 seconds.")
+                             .arg(firstMore ? first : second).arg(percent[firstMore ? 0 : 1])
+                             .arg(std::lround(balance->seconds))};
+}
+
 void StripDiversityPanel::refresh()
 {
     using Activity = DiversityModel::Activity;
@@ -179,15 +225,19 @@ void StripDiversityPanel::refresh()
     const bool pair = slice && slice->isDiversityParent();
     const bool esc = pair && slice->escEnabled();
     const bool on = m_model && m_model->isOn();
+    // Auto ESC turns the radio's ESC off to play the second antenna alone.
+    const bool combining = esc || on;
     const QString against = m_model ? m_model->reasonAgainst() : tr("Connect a radio first.");
     {
         const QSignalBlocker div(m_div);
+        const QSignalBlocker escOn(m_esc);
         const QSignalBlocker automatic(m_auto);
         const QSignalBlocker compare(m_compare);
         const QSignalBlocker show(m_show);
         const QSignalBlocker phase(m_phase);
         const QSignalBlocker gain(m_gain);
         m_div->setChecked(pair);
+        m_esc->setChecked(combining);
         m_auto->setChecked(on);
         m_show->setChecked(on && m_model->isSecondShown());
         m_compare->setChecked(on && m_model->isComparing());
@@ -204,6 +254,9 @@ void StripDiversityPanel::refresh()
         control->setAccessibleDescription(why);
     };
     offer(m_div, againstPair, tr("Receive this slice on both antennas."));
+    offer(m_esc, pair ? QString() : againstPair.isEmpty() ? tr("Turn on DIV first.") : againstPair,
+          on ? tr("Ends Auto ESC and goes back to one antenna in each ear.")
+              : esc ? tr("Back to one antenna in each ear.") : tr("Combine both antennas into one signal."));
     m_auto->setEnabled(on || against.isEmpty());
     offer(m_compare, !on ? tr("Turn on Auto ESC first.")
               : m_model->isComparing() || m_model->canCompare() ? QString() : tr("Nothing measured here yet."),
@@ -216,7 +269,10 @@ void StripDiversityPanel::refresh()
     for (LightKnob* knob : {m_phase, m_gain}) {
         offer(knob, pair ? QString() : againstPair.isEmpty() ? tr("Turn on DIV first.") : againstPair, {});
         knob->setLit(esc);
+        knob->setVisible(combining);
     }
+    m_view->setVisible(combining);
+    m_levels->setVisible(!combining);
     const QString first = m_model ? m_model->antenna(false) : QString();
     const QString second = m_model ? m_model->antenna(true) : QString();
     m_view->setAntennas(first, second);
@@ -278,6 +334,19 @@ void StripDiversityPanel::refresh()
         detail = std::abs(gained) < 0.5 ? tr("Auto ESC would be about the same.")
             : gained > 0.0 ? tr("Auto ESC would be about %1 dB better.").arg(gained, 0, 'f', 1)
                            : tr("Auto ESC would be about %1 dB worse.").arg(-gained, 0, 'f', 1);
+    }
+    if (pair && !combining) {
+        const auto ear = [](const SliceModel* heard) {
+            return !heard ? QString() : heard->audioMute() ? tr("muted") : heard->audioPan() < 50 ? tr("left ear")
+                : heard->audioPan() > 50 ? tr("right ear") : tr("both ears");
+        };
+        m_levels->setSides({first, ear(slice)}, {second, ear(m_model->linkedSlice())});
+        if (!m_levels->balance()) { showLevels(); }
+        std::tie(title, detail) = levelWords();
+        m_levels->setMessage(detail);
+    } else if (!combining) {
+        m_levels->setLevels({}, DiversityModel::kLevelsMs);
+        m_levels->setMessage(againstPair.isEmpty() ? tr("Turn on DIV to hear both antennas.") : againstPair);
     }
     if (m_title->text() != title) { m_title->setText(title); }
     if (m_detail->text() != detail) { m_detail->setText(detail); }

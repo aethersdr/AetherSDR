@@ -4,6 +4,7 @@
 #include "FramelessMessageBox.h"
 #include "FramelessResizer.h"
 #include "FramelessWindowTitleBar.h"
+#include "GlassControls.h"
 #include "GlassDialogIcons.h"
 #include "GlassGround.h"
 #include "GlassMenus.h"
@@ -11,8 +12,11 @@
 #include "core/AppSettings.h"
 #include "core/ThemeManager.h"
 
+#include <QAbstractButton>
 #include <QApplication>
+#include <QCheckBox>
 #include <QColorDialog>
+#include <QComboBox>
 #include <QEvent>
 #include <QFileDialog>
 #include <QFontDialog>
@@ -22,6 +26,7 @@
 #include <QMessageBox>
 #include <QProgressDialog>
 #include <QPushButton>
+#include <QRadioButton>
 #include <QTimer>
 
 namespace AetherSDR {
@@ -69,15 +74,6 @@ QString popupRules(const QWidget* scope)
 
 // Brings a dialog's own layout margins level with the title above them.
 constexpr int kSideMarginPx = 5;
-
-// QWidget::destroy() and create() are protected.
-struct NativeWindow : QWidget {
-    static void remake(QWidget* window)
-    {
-        (window->*(&NativeWindow::destroy))(true, true);
-        (window->*(&NativeWindow::create))(0, true, true);
-    }
-};
 
 // Keeps one dressed pop-up's header in place, and hands the dialog back its own
 // style sheet if the theme changes to one without glass while it is open.
@@ -222,7 +218,7 @@ private:
         if (m_frameless || m_wasFrameless) {
             m_dialog->setAttribute(Qt::WA_TranslucentBackground, glass || m_wasTranslucent);
             if (m_dialog->testAttribute(Qt::WA_WState_Created)) {
-                NativeWindow::remake(m_dialog);
+                GlassGround::recreateWindow(m_dialog);
             }
         }
         m_ground->setVisible(glass || m_wasTranslucent);
@@ -292,12 +288,20 @@ bool GlassPopups::eventFilter(QObject* watched, QEvent* event)
 {
     // Most pop-ups are plain Qt dialogs created at the call site. Only their
     // initial polish needs inspection, so reject other events before casting.
-    if (event->type() == QEvent::Polish && watched->isWidgetType()
-        && static_cast<QWidget*>(watched)->isWindow()) {
+    if (event->type() != QEvent::Polish || !watched->isWidgetType()) {
+        return QObject::eventFilter(watched, event);
+    }
+    if (auto* combo = qobject_cast<QComboBox*>(watched)) {
+        glasscontrol::dress(combo);
+    } else if (qobject_cast<QCheckBox*>(watched) || qobject_cast<QRadioButton*>(watched)) {
+        glasscontrol::dressIndicator(static_cast<QAbstractButton*>(watched));
+    } else if (static_cast<QWidget*>(watched)->isWindow()) {
         if (auto* dialog = qobject_cast<QDialog*>(watched)) {
             dress(dialog);
         } else if (auto* menu = qobject_cast<QMenu*>(watched)) {
             glassmenu::dress(menu);
+        } else if (watched->inherits("QComboBoxPrivateContainer")) {
+            glasscontrol::dressList(static_cast<QWidget*>(watched));
         }
     }
     return QObject::eventFilter(watched, event);
