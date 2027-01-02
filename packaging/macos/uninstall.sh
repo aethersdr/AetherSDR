@@ -85,6 +85,10 @@ if [ "$answer" = "y" ] || [ "$answer" = "Y" ]; then
         while security delete-generic-password -s "$service" >/dev/null 2>&1; do
             :
         done
+        # The loop also stops when a delete is refused, so look for leftovers.
+        if security find-generic-password -s "$service" >/dev/null 2>&1; then
+            echo "  Some saved passwords were not removed. Delete the \"$service\" items in Keychain Access." >&2
+        fi
     done
     echo "  Removed user settings and caches"
 fi
