@@ -31,6 +31,8 @@ constexpr qint64 kEscEchoMs = 1000;     // a report from before our ESC on or of
 constexpr qint64 kBehindMs = 5000;      // then the computer is too slow for it
 constexpr double kSecondWidthMhz = 0.2;
 constexpr int kTickMs = 100;
+constexpr qint64 kPairMs = 500;         // two S-meter readings of one moment, at most this far apart
+constexpr qint64 kLevelEveryMs = 50;
 constexpr qint64 kMovingMs = 300;       // until both panadapters are where they were sent
 constexpr int kLeftoversMs = 4000;      // after connecting, until the radio has restored its panadapters
 const QString kFeature = QStringLiteral("AutoEsc");
@@ -190,6 +192,7 @@ DiversityModel::DiversityModel(RadioModel& radio, QObject* parent)
     });
     // While the radio can still be told.
     connect(&m_radio, &RadioModel::aboutToDisconnect, this, [this] { setOn(false); });
+    connect(&m_radio.meterModel(), &MeterModel::sLevelChanged, this, &DiversityModel::noteLevel);
     // It would keep the second antenna's panadapter.
     connect(&m_radio, &RadioModel::globalProfileAboutToBeStored, this, [this] { letGo(tr("A profile was saved.")); });
     connect(&m_radio, &RadioModel::panBandAboutToDispatch, this, [this](const QString& panId) {
@@ -227,6 +230,97 @@ QString DiversityModel::antenna(bool second) const
     const SliceModel* main = slice();
     const SliceModel* heard = main && second ? partner(*main) : main;
     return heard ? heard->rxAntenna() : QString();
+}
+
+SliceModel* DiversityModel::linkedSlice() const
+{
+    const SliceModel* main = slice();
+    return main && main->isDiversityParent() ? partner(*main) : nullptr;
+}
+
+void DiversityModel::setEscOn(bool on)
+{
+    if (!on) { setOn(false); }
+    SliceModel* main = slice();
+    if (main && main->isDiversityParent() && reasonForRadio().isEmpty()) { main->setEscEnabled(on); }
+    emit changed();
+}
+
+void DiversityModel::followPair(SliceModel* main, SliceModel* second)
+{
+    const QString antennas[2]{main ? main->rxAntenna() : QString(), second ? second->rxAntenna() : QString()};
+    if (main == m_levelMain && second == m_levelSecond && antennas[0] == m_levelAntennas[0]
+        && antennas[1] == m_levelAntennas[1]) {
+        return;
+    }
+    m_levelMain = main;
+    m_levelSecond = second;
+    m_levelAntennas[0] = antennas[0];
+    m_levelAntennas[1] = antennas[1];
+    m_firstLevel.reset();
+    m_levels.clear();
+    disconnect(m_escAsked);
+    if (!main) { return; }
+    // Also from the flag in the panadapter.
+    m_escAsked = connect(main, &SliceModel::controlRequested, this, [this](const SliceControlRequest& request) {
+        if (request.field == SliceControlRequest::Field::EscEnabled && !m_settingEsc
+            && !std::get<bool>(request.value)) {
+            soundAfterEsc();
+        }
+    });
+}
+
+void DiversityModel::noteLevel(int sliceId, float dbm)
+{
+    SliceModel* second = linkedSlice();
+    SliceModel* main = second ? slice() : nullptr;
+    followPair(main, second);
+    // With ESC on the main slice is both antennas, or muted for the other.
+    if (!main || m_on || main->escEnabled() || m_radio.isRadioTransmitting()) {
+        m_firstLevel.reset();
+        return;
+    }
+    const qint64 now = steadyMs();
+    if (sliceId == main->sliceId()) {
+        m_firstLevel = {now, dbm};
+        return;
+    }
+    if (sliceId != second->sliceId() || !m_firstLevel || now - m_firstLevel->first > kPairMs
+        || (!m_levels.empty() && now - m_levels.back().atMs < kLevelEveryMs)) {
+        return;
+    }
+    m_levels.push_back({now, m_firstLevel->second, dbm});
+    while (now - m_levels.front().atMs > kLevelsMs + kPairMs) { m_levels.pop_front(); }
+    emit leveled();
+}
+
+void DiversityModel::soundAfterEsc()
+{
+    delete m_soundLate.data();
+    delete m_soundOnce.data();
+    if (!m_levelSecond) { return; }
+    auto* once = new QObject(this);
+    m_soundOnce = once;
+    const auto match = [this, once, main = m_levelMain, second = m_levelSecond](bool last) {
+        if (m_soundOnce != once || (!last && main && main->escEnabled())) { return; }
+        m_soundOnce.clear();
+        once->deleteLater();
+        if (!main || !second || m_on || main->escEnabled() || !main->isDiversityParent()
+            || !second->isDiversityChild() || main->externalReceiveReplacementActive()
+            || second->externalReceiveReplacementActive() || !m_radio.isConnected()
+            || m_radio.profileLoadRadioStateWritesHeld()) {
+            return;
+        }
+        second->setAudioGain(main->audioGain());
+        if (main && second) { second->setAudioMute(main->audioMute()); }
+        // One antenna in each ear, as when DIV is turned on.
+        if (main && second && main->audioPan() == 0 && second->audioPan() == 50) { second->setAudioPan(100); }
+    };
+    // After the radio's word on it, which has its own idea of the sound.
+    connect(m_levelSecond, &SliceModel::audioGainChanged, once, [once, match] {
+        QTimer::singleShot(0, once, [match] { match(false); });
+    });
+    QTimer::singleShot(kEscEchoMs, once, [match] { match(true); });
 }
 
 void DiversityModel::sample()
@@ -782,7 +876,9 @@ void DiversityModel::playMain(SliceModel* mainSlice, SliceModel* secondSlice)
 void DiversityModel::setEsc(SliceModel& main, bool on)
 {
     m_escUntilMs = m_clock.elapsed() + kEscEchoMs;
+    m_settingEsc = true;
     main.setEscEnabled(on);
+    m_settingEsc = false;
 }
 
 bool DiversityModel::escByOthers() const
@@ -796,6 +892,7 @@ void DiversityModel::correctOnce(SliceModel* main)
     // before them: muted, and in the middle. It says no more after that, also
     // when Auto ESC is off by then.
     auto* late = new QObject(this);
+    m_soundLate = late;
     QTimer::singleShot(1000, late, &QObject::deleteLater);
     const QPointer<SliceModel> slice = main;
     if (!m_soundMuted) {

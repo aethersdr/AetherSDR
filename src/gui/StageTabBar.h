@@ -109,6 +109,9 @@ public:
     void setStageHint(int id, const QString& hint);
     // Dim and lock a stage's enable box. Its reason goes in setStageNote().
     void setStageAvailable(int id, bool available);
+    // Takes a stage's row away, for a radio that hasn't got it.
+    void setStageShown(int id, bool shown);
+    [[nodiscard]] bool isStageShown(int id) const;
 
     // Keep `entries` stage rows and the footer inside the column at any height:
     // where it is too short for rows of the usual height they become lower, all

@@ -641,6 +641,12 @@ void AetherRxDialog::syncFromEngine()
     if (m_widget) m_widget->syncFromEngine();
 }
 
+void AetherRxDialog::setDiversityShown(bool shown)
+{
+    m_tabs->setStageShown(Diversity, shown);
+    if (!shown && m_tabs->currentStage() == Diversity) { selectTab(QStringLiteral("AGC")); }
+}
+
 void AetherRxDialog::selectTab(const QString& name)
 {
     // Both spellings resolve. These stages were AGC-G, AGC-C, AetherVoice and
@@ -658,6 +664,7 @@ void AetherRxDialog::selectTab(const QString& name)
         if (name.compare(QLatin1String(entry.label), Qt::CaseInsensitive) != 0) {
             continue;
         }
+        if (!m_tabs->isStageShown(entry.stage)) { return; }
         m_tabs->setCurrentStage(entry.stage);
         if (m_stack) m_stack->setCurrentIndex(entry.stage);
         return;

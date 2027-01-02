@@ -76,6 +76,19 @@ public:
     // The slice it works on, or would: of a diversity pair the main one.
     [[nodiscard]] SliceModel* slice() const;
     [[nodiscard]] QString antenna(bool second) const;
+    [[nodiscard]] SliceModel* linkedSlice() const;  // the other one of that pair
+
+    // ESC by hand, or off again. Off ends Auto ESC too, and both antennas play.
+    void setEscOn(bool on);
+
+    // What the radio's S-meters say of both antennas while ESC is off.
+    struct Level {
+        qint64 atMs{0};  // steady_clock
+        float firstDbm{0.0f};
+        float secondDbm{0.0f};
+    };
+    static constexpr qint64 kLevelsMs = 30000;
+    [[nodiscard]] const std::deque<Level>& levels() const { return m_levels; }
 
     // The last minute, oldest first; empty entries while it wasn't measuring.
     static constexpr int kSampleMs = 500;
@@ -91,6 +104,7 @@ public:
 signals:
     void changed();
     void sampled();  // history() and latest() moved on
+    void leveled();  // levels() did
 
 private:
     // Phase or gain: what the radio has reported, and what we sent since.
@@ -151,6 +165,10 @@ private:
     void keepSound();
     void correctOnce(SliceModel* main);
     void setEsc(SliceModel& main, bool on);
+    void noteLevel(int sliceId, float dbm);
+    void followPair(SliceModel* main, SliceModel* second);
+    // The radio leaves the second slice muted at level 50 when ESC goes off.
+    void soundAfterEsc();
     [[nodiscard]] bool escByOthers() const;
     void sendEsc(double phaseRad, double gain);
     void escChangedByHand();
@@ -177,6 +195,15 @@ private:
     bool m_testing{false};
     bool m_comparing{false};
     bool m_writing{false};
+    bool m_settingEsc{false};
+    QPointer<QObject> m_soundLate;  // see correctOnce()
+    QPointer<QObject> m_soundOnce;  // soundAfterEsc() waits
+    QPointer<SliceModel> m_levelMain;
+    QPointer<SliceModel> m_levelSecond;
+    QString m_levelAntennas[2];
+    QMetaObject::Connection m_escAsked;
+    std::optional<std::pair<qint64, float>> m_firstLevel;
+    std::deque<Level> m_levels;
     bool m_secondAlone{false};
     bool m_secondShown{false};
     bool m_wasShown{false};  // in this run: then its width is no longer ours
