@@ -1,4 +1,5 @@
 #include "RadioModel.h"
+#include "models/HeadlessPanSizing.h"
 
 #include "core/LogManager.h"
 #include <QPointer>
@@ -124,8 +125,12 @@ bool RadioModel::applyDisplayValues(PanadapterModel* pan, const DisplayObservati
         if (!current()) { return false; }
     }
     // An unchanged echo can finish a pending edit or seed a reclaimed decoder.
-    syncDisplayStream(pan, v.minDbm || v.maxDbm,
-                      v.yPixels && *v.yPixels > kDefaultDisplayDimension);
+    const SpectrumDecodeScale scale = syncDisplayStream(
+        pan, v.minDbm || v.maxDbm, v.yPixels && *v.yPixels > kDefaultDisplayDimension);
+    if (!current()) { return false; }
+    if (m_headlessSizing && observation.kind == DisplayObservation::Kind::Panadapter) {
+        m_headlessSizing->reported(pan, v, scale);
+    }
     const auto tiny = [](const std::optional<int>& size) {
         return size && *size > 0 && *size <= kDefaultDisplayDimension;
     };

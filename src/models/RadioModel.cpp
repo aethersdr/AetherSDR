@@ -1,4 +1,5 @@
 #include "RadioModel.h"
+#include "models/HeadlessPanSizing.h"
 #include "core/backends/FileTransferOperation.h"
 #include "core/backends/IRadioBackend.h"
 #include "core/backends/TuneOutputPolicy.h"
@@ -1852,6 +1853,7 @@ void RadioModel::teardownBackend()
     for (SliceModel* source : m_slices) { source->invalidateControlIntents(); }
     resetTxOperations();
     resetDaxTxOwnership();
+    if (m_headlessSizing) { m_headlessSizing->reset(); }
     ++m_backendReceiverGeneration;
     settlePanCreations();
     ++m_receiveControlGeneration;
@@ -3092,8 +3094,16 @@ AprsDigipeaterModel* RadioModel::aprsDigipeater()
     return m_aprsDigipeater.get();
 }
 
+void RadioModel::enableHeadlessPanSizing()
+{
+    if (!m_headlessSizing) {
+        m_headlessSizing = std::make_unique<HeadlessPanSizing>(*this);
+    }
+}
+
 RadioModel::~RadioModel()
 {
+    m_headlessSizing.reset();
     // Observers may already be tearing down. Cleanup must reach the backend
     // without calling presentation slots from a partially destroyed aggregate.
     blockSignals(true);
@@ -9169,6 +9179,10 @@ void RadioModel::registerAsGuiClient(const QString& clientId)
         // IP Configuration's gate wants the transport, not the address range:
         // the interface this end is bound to (core/TailscaleInterface.h).
         m_sessionOverTailscale = !isWan() && connectionOverTailscale(localAddress);
+        if (m_headlessSizing && current() && reply.accepted() && !localAddress.isNull()
+            && localAddress != QHostAddress::AnyIPv4 && localAddress != QHostAddress::AnyIPv6 && !m_pathOverTailnet) {
+            m_headlessSizing->registered();
+        }
         const int mtu = networkMtuParam();
         requestStartupSetup({RadioSetupField::NetworkMtu, mtu});
         // Enable keepalive (matches FlexLib behavior) — ping timer starts in startNetworkMonitor()
@@ -9636,6 +9650,7 @@ void RadioModel::restoreTuneInhibit()
 
 void RadioModel::onDisconnected()
 {
+    if (m_headlessSizing) { m_headlessSizing->reset(); }
     const QPointer<RadioModel> endingOwner(this);
     const quint64 endingIntent = m_connectionIntentRevision;
     // The session that ended is the one that connected, unless a new connect
@@ -13286,16 +13301,18 @@ void RadioModel::applyGpsChanges(const GpsDelta& d)
     }
 }
 
-void RadioModel::syncDisplayStream(PanadapterModel* pan, bool rangeReported, bool scaleReported)
+SpectrumDecodeScale RadioModel::syncDisplayStream(PanadapterModel* pan, bool rangeReported, bool scaleReported)
 {
     updateStreamFilters();
-    if (!ownsReceivePan(pan)) { return; }
+    if (!ownsReceivePan(pan)) { return {}; }
+    SpectrumDecodeScale scale;
     if (rangeReported) {
-        setReceiveRange(pan, pan->minDbm(), pan->maxDbm());
+        scale = setReceiveRange(pan, pan->minDbm(), pan->maxDbm());
     }
     if (scaleReported && pan->fftYPixels() > kDefaultPanDimensionThreshold) {
         setReceiveHeight(pan, pan->fftYPixels());
     }
+    return scale;
 }
 
 void RadioModel::replaceDisplayWaterfall(PanadapterModel* pan, const QString& id)

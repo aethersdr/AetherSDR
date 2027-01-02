@@ -106,6 +106,21 @@ Follow these pages in order the first time:
 - [CTR2 Proxy](./ctr2-proxy.md) — relay a CTR2-Max controller to the radio
 - [USB Control Surfaces](./usb-control-surfaces.md), [MIDI Controller Mapping](./midi-controller-mapping.md), [StreamDeck](./streamdeck.md) and [Keyboard Shortcuts](./keyboard-shortcuts.md)
 
+### Experimental headless operation
+
+When the experimental `aetherd` engine connects to a FlexRadio on the local
+network, it waits for the radio to restore each panadapter the engine owns.
+If the panadapter stays at its small startup size, the engine can request a
+width of 1024 pixels and a height of 700 pixels. It keeps any working
+dimension the radio reports. For example, a 1600 × 20 display becomes a
+request for 1600 × 700. Saved signal levels and display rates stay unchanged.
+No viewer needs to be open. The desktop continues to size its own panadapters.
+
+The engine checks the spectrum and waterfall separately. If the radio does
+not confirm the new dimensions, receive continues without repeated resize
+requests. This automatic sizing is unavailable on SmartLink, routed and
+Tailscale radio connections.
+
 ## Reference
 
 Features that work only with a FlexRadio, compared with the other radio families (from [Supported Radios](./supported-radios.md)):

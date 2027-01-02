@@ -12,6 +12,7 @@
 #include <QVector>
 #include <QtEndian>
 
+#include <cmath>
 #include <cstdio>
 #include <memory>
 
@@ -19,15 +20,16 @@ using namespace AetherSDR;
 
 namespace AetherSDR {
 struct PanadapterDbmRangeTestAccess {
-    static void fft(PanadapterStream& stream, quint32 id) {
+    static void fft(PanadapterStream& stream, quint32 id, quint32 sequence = 1,
+                    const QVector<quint16>& pixels = {350, 350, 350, 350}) {
         QByteArray frame(48, '\0');
         auto* raw = reinterpret_cast<uchar*>(frame.data());
         qToBigEndian<quint16>(4, raw + 30);
         qToBigEndian<quint16>(2, raw + 32);
         qToBigEndian<quint16>(4, raw + 34);
-        qToBigEndian<quint32>(1, raw + 36);
+        qToBigEndian<quint32>(sequence, raw + 36);
         for (int i = 0; i < 4; ++i) {
-            qToBigEndian<quint16>(350, raw + 40 + 2 * i);
+            qToBigEndian<quint16>(pixels.at(i), raw + 40 + 2 * i);
         }
         stream.decodeFFT(raw, frame.size(), false, id);
     }
@@ -217,6 +219,31 @@ int main(int argc, char** argv)
     CHECK(growthGuard.observe(true, 48)
           == FftGrowthSuffixAction::Reject);
     CHECK(growthGuard.consecutiveRejectedFrames() == 1);
+
+    {
+        PanadapterStream decoder;
+        constexpr quint32 id = 0x40000021;
+        decoder.setDbmRange(id, -135, -40);
+        QVector<float> observed;
+        QObject receiver;
+        QObject::connect(&decoder, &PanadapterStream::spectrumReady, &receiver,
+                         [&](quint32, const QVector<float>& bins) { observed = bins; });
+        quint32 sequence = 0;
+        for (int height : {0, 700, 401, 700}) {
+            if (height) { decoder.setYPixels(id, height); }
+            const int last = height ? height - 1 : 699;
+            observed.clear();
+            PanadapterDbmRangeTestAccess::fft(decoder, id, ++sequence,
+                {0, 17, quint16(last / 2), 65535});
+            CHECK(observed.size() == 4);
+            if (observed.size() == 4) {
+                CHECK(std::abs(observed[0] + 40) < 0.01);
+                CHECK(std::abs(observed[1] + (height == 401 ? 44.0375 : 42.31044)) < 0.01);
+                CHECK(std::abs(observed[2] + (height == 401 ? 87.5 : 87.43204)) < 0.01);
+                CHECK(std::abs(observed[3] + 135) < 0.01);
+            }
+        }
+    }
 
     PanadapterStream stream;
     constexpr quint32 kStreamId = 0x40000000;

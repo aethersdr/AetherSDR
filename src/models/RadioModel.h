@@ -5,6 +5,7 @@
 #include "core/TxGrantManager.h"
 #include "core/SpotRequestQueue.h"
 #include "core/SpectrumDecodeScale.h"
+#include "core/backends/PanDisplayRequest.h"
 #include "core/ReceiveData.h"
 #include "core/backends/IndependentTxControl.h"
 #include "core/backends/AudioControlRequest.h"
@@ -125,6 +126,8 @@ struct TuneOutputControlState {
     QString reason;
 };
 
+class HeadlessPanSizing;
+
 // RadioModel is the central data model for a connected radio.
 // It owns the backend, processes incoming status messages,
 // and exposes the radio's current state to the GUI via Qt properties/signals.
@@ -149,6 +152,7 @@ public:
     explicit RadioModel(QObject* parent = nullptr);
     AprsDigipeaterModel* aprsDigipeater();
     ~RadioModel() override;
+    void enableHeadlessPanSizing();
 
     // Compatibility stream for consumers still using the in-process audio path.
     PanadapterStream* panStream()   { return m_panStream; }
@@ -2187,8 +2191,11 @@ private:
     void deferDisplayObservation(const DisplayObservation& observation);
     DisplayObservation takeDeferredDisplayObservation(const DisplayObservation& observation);
     void retireDisplayPan(const QString& id);
+    qint64 profileWriteHoldRemainingMs() const;
     void replaceDisplayWaterfall(PanadapterModel* pan, const QString& id);
-    void syncDisplayStream(PanadapterModel* pan, bool rangeReported = false, bool scaleReported = false);
+    static constexpr PanPixelDimensions kInitialPanPixels{1024, 700};
+    SpectrumDecodeScale syncDisplayStream(PanadapterModel* pan, bool rangeReported = false,
+                                          bool scaleReported = false);
     bool displayWaterfallOwned(const QString& id, const QString& parent) const;
     friend class DaxTxOwnershipTestAccess;
     void resetDaxTxOwnership();
@@ -3053,6 +3060,9 @@ private:
     mutable QString m_antennaAliasRadioKey;
     mutable QMap<QString, QString> m_antennaAliases;
 
+    friend class HeadlessPanSizing;
+    friend class HeadlessPanSizingTestAccess;
+    std::unique_ptr<HeadlessPanSizing> m_headlessSizing;
     QMap<QString, PanadapterModel*> m_panadapters;  // panId → model
     QMap<QString, PanadapterModel*> m_stalePanadapters;  // previous session, kept alive for UI reuse
     // #3977: eviction bookkeeping, all cleared on disconnect (handles are
