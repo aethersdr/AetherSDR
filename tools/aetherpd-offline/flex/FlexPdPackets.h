@@ -12,14 +12,15 @@ extern "C" {
 #include <span>
 
 namespace AetherSDR {
-// Candidate type-1 RAW profile. No UDP or TX authority. A discontinuity
-// retires the entire packet pair so a partial reference cannot be reused.
+// Candidate type-1 RAW profile. No UDP or TX authority. An invalid sampler stream
+// may leave the clock alive only after the DSP confirms audio bypass.
 class FlexPdPackets final {
 public:
     using Packet = std::array<unsigned char, 28 + 8 * 128>;
     using Bytes = std::span<const unsigned char>;
 
-    FlexPdPackets(std::uint64_t key, quint32 tx, quint32 iq)
+    FlexPdPackets(std::uint64_t key, quint32 tx, quint32 iq, DesktopPd* engine = nullptr)
+        : m_engine(engine)
     {
         m_open = tx != iq && pd_tx_guard_init(&m_tx, tx, key, 25000000)
             && pd_guard_init(&m_iq, iq, key, 48000, 25000000);
@@ -44,7 +45,7 @@ public:
     bool feedback(std::uint64_t key, Bytes data, qint64 arrival, qint64 age, DesktopPd::SampleBlock& raw)
     {
         raw = {};
-        if (!m_open || key != m_iq.generation) {
+        if (!m_open || m_retired || key != m_iq.generation) {
             return false;
         }
         pd_guard_frame frame{};
@@ -52,7 +53,11 @@ public:
         const auto result = pd_guard_check(&m_iq, key, data.data(), data.size(), age, &frame);
         if (result != (first ? PD_GUARD_START : PD_GUARD_ACCEPT)
             || frame.complex_samples != raw.iq.size() || arrival < 0) {
-            return fault();
+            m_retired = true;
+            if (!m_engine || !m_engine->lostFeedback(key)) {
+                close();
+            }
+            return false;
         }
         raw = {key, m_iq.accepted - 1, arrival};
         for (size_t i = 0; i < raw.iq.size(); ++i) {
@@ -103,7 +108,8 @@ private:
         close();
         return false;
     }
-    bool m_open{}, m_pending{};
+    DesktopPd* m_engine{};
+    bool m_open{}, m_pending{}, m_retired{};
     std::uint64_t m_returns{};
     pd_tx_guard m_tx{};
     pd_stream_guard m_iq{};

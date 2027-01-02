@@ -6,6 +6,9 @@
 #include "core/txlinearity/LiveAnalyzer.h"
 #include <QCryptographicHash>
 #include <QFile>
+#include <QUdpSocket>
+#include <QHostAddress>
+#include <optional>
 #include <algorithm>
 #include <string_view>
 #include <array>
@@ -38,6 +41,46 @@ void check(bool ok, std::source_location where = std::source_location::current()
     }
 }
 
+// Optional socket fixture. Both peers are local ephemeral endpoints. No
+// address, port or radio discovery option is accepted.
+class Loopback {
+public:
+    Loopback()
+    {
+        check(m_peer.bind(QHostAddress(QHostAddress::LocalHost), 0));
+        check(m_host.bind(QHostAddress(QHostAddress::LocalHost), 0));
+    }
+    void transfer(Packet& packet, bool outbound)
+    {
+        QUdpSocket& sender = outbound ? m_host : m_peer;
+        QUdpSocket& receiver = outbound ? m_peer : m_host;
+        const auto start = std::chrono::steady_clock::now();
+        const auto bytes = qint64(packet.size());
+        check(sender.writeDatagram(reinterpret_cast<const char*>(packet.data()), bytes,
+                                   QHostAddress::LocalHost, receiver.localPort()) == bytes);
+        check(receiver.hasPendingDatagrams() || receiver.waitForReadyRead(100));
+        check(receiver.pendingDatagramSize() == bytes);
+        QHostAddress host;
+        quint16 port{};
+        Packet arrived{};
+        check(receiver.readDatagram(reinterpret_cast<char*>(arrived.data()), bytes, &host, &port) == bytes);
+        check(host.isLoopback() && port == sender.localPort() && packet == arrived);
+        packet = arrived;
+        const auto elapsed = std::chrono::steady_clock::now() - start;
+        m_max = std::max(m_max, std::chrono::duration_cast<std::chrono::nanoseconds>(elapsed));
+        ++m_packets;
+    }
+    void report() const
+    {
+        std::cout << "loopback datagrams " << m_packets << " worst transfer ns " << m_max.count() << '\n';
+    }
+
+private:
+    QUdpSocket m_host, m_peer;
+    std::chrono::nanoseconds m_max{};
+    int m_packets{};
+};
+
 Packet packet(int index, bool iq)
 {
     Packet data{};
@@ -58,6 +101,8 @@ void ownership()
         PdFeedback owner;
         PdFeedback::Path path{7, 2, 3, 0, independent, false, true, true};
         const PdFeedback::Receiver original{10, 1, 15, 0, 192000, false, false};
+        check(!owner.prepare(path, original));
+        path.lan = true;
         if (!independent) {
             check(!owner.prepare(path, original));
             path.borrowAllowed = true;
@@ -71,6 +116,9 @@ void ownership()
         path.smartSignalActive = true;
         check(!owner.prepare(path, original));
         path.smartSignalActive = false;
+        path.waveformBusy = true;
+        check(!owner.prepare(path, original));
+        path.waveformBusy = false;
         const auto wanted = owner.prepare(path, original);
         check(wanted && !owner.ready(7, original) && owner.ready(7, *wanted));
         check(!owner.prepare(path, original));
@@ -147,6 +195,33 @@ void faults()
     check(!first.process(1, 10, audio, block));
     check(other.start(2, false, 0, true));
     check(!other.process(1, 10, audio, block));
+    check(!other.observe(2, false, false, true, false));
+    check(!other.process(2, 11, audio, block));
+    other.stop();
+    check(other.start(3, false, 0, true, DesktopPd::LossPolicy::AudioBypass));
+    check(other.observe(3, false, false, false, true));
+    check(other.status().state == DesktopPd::State::Degraded);
+    check(!other.observe(3, false, true, false, false));
+    other.stop();
+    check(other.start(4, false, 0, true, DesktopPd::LossPolicy::AudioBypass));
+    FlexPdPackets ordinary(4, kTx, kIq, &other);
+    check(!ordinary.feedback(4, packet(0, true), 1, 25000001, block));
+    check(other.status().state == DesktopPd::State::Degraded);
+    check(!ordinary.feedback(4, packet(0, true), 2, 0, block));
+    check(ordinary.clockPacket(4, packet(0, false), 3, 0));
+    check(other.process(4, 3, audio, block));
+    check(ordinary.rawReturn(block, 10, 0, result, 4));
+    other.stop();
+    for (bool strict : {false, true}) {
+        const int key = strict ? 6 : 5;
+        check(other.start(key, false, 0, true, strict ? DesktopPd::LossPolicy::BenchAbort
+                                                      : DesktopPd::LossPolicy::AudioBypass));
+        check(other.process(key, 1, audio, block));
+        block.iq.back() = {1.f, 0.f};
+        check(!other.feedback(block));
+        check(other.status().state == (strict ? DesktopPd::State::Fault : DesktopPd::State::Degraded));
+        other.stop();
+    }
 }
 
 void speechReport(std::span<const std::complex<float>> signal, bool lower)
@@ -188,11 +263,22 @@ void speechReport(std::span<const std::complex<float>> signal, bool lower)
     check(report.figuresValid);
 }
 
-LinearityResult simulate(bool lower, bool learn, bool brief, const QByteArray& voice, bool stress)
+LinearityResult simulate(bool lower, bool learn, int toneStart, const QByteArray& voice, bool stress, bool sockets)
 {
     DesktopPd engine;
-    check(engine.start(42, lower, -1000, learn, false));
-    FlexPdPackets wire(42, kTx, kIq);
+    PdFeedback owner;
+    PdFeedback::Path path{42, 2, 3, 0, true, false, true, true};
+    path.lan = true;
+    const PdFeedback::Receiver original{10, 1, 15, 0, 192000, false, false};
+    const auto requested = owner.prepare(path, original);
+    check(requested && owner.ready(path.key, *requested));
+    check(engine.start(path.key, lower, -1000, learn, stress ? DesktopPd::LossPolicy::AudioBypass
+                                                            : DesktopPd::LossPolicy::BenchAbort));
+    FlexPdPackets wire(42, kTx, kIq, &engine);
+    std::optional<Loopback> link;
+    if (sockets) {
+        link.emplace();
+    }
     std::array<Complex, 1234> delay{};
     Complex memory{}, lastSampler{};
     unsigned noiseSeed = 29;
@@ -215,6 +301,7 @@ LinearityResult simulate(bool lower, bool learn, bool brief, const QByteArray& v
     std::array<DesktopPd::Audio, 4> audioTail{};
     std::chrono::nanoseconds maximum{};
     int missed = 0;
+    const bool brief = toneStart < 950;
     const int kStart = brief ? 1300 : 3200;
     const int voiceStart = kStart + kFrames * kSize / 128;
     const int end = voiceStart + int(voice.size() / 256);
@@ -236,7 +323,7 @@ LinearityResult simulate(bool lower, bool learn, bool brief, const QByteArray& v
                 env = .2 + .8 * ((seed >> 8) / 16777216.);
             }
             const double phase = kTurn * t / 24000;
-            float sample = index < (brief ? 725 : 950) ? 4 * env * lp
+            float sample = index < toneStart ? 4 * env * lp
                 : .35 * (std::cos(710 * phase) + std::cos(1900 * phase));
             if (index >= end) {
                 sample = 0;
@@ -259,6 +346,9 @@ LinearityResult simulate(bool lower, bool learn, bool brief, const QByteArray& v
     check(pcm.size() >= size_t(end * 128));
     for (int index = 0; index < end; ++index) {
         Packet clock = packet(index, false);
+        if (link) {
+            link->transfer(clock, false);
+        }
         DesktopPd::Audio samples{};
         std::copy_n(pcm.begin() + index * 128, 128, samples.begin());
         const qint64 jitter = stress ? (index % 3 - 1) * 200000 : 0;
@@ -269,6 +359,9 @@ LinearityResult simulate(bool lower, bool learn, bool brief, const QByteArray& v
         check(engine.process(42, now, samples, drive));
         Packet returned{};
         check(wire.rawReturn(drive, 100 + now / 1000000000, (now % 1000000000) * 1000, returned, now + 100000));
+        if (link) {
+            link->transfer(returned, true);
+        }
         const auto elapsed = std::chrono::duration_cast<std::chrono::nanoseconds>(
             std::chrono::steady_clock::now() - start);
         maximum = std::max(maximum, elapsed);
@@ -313,6 +406,9 @@ LinearityResult simulate(bool lower, bool learn, bool brief, const QByteArray& v
                 }
 
             }
+            if (link) {
+                link->transfer(feedback, false);
+            }
             DesktopPd::SampleBlock raw;
             check(wire.feedback(42, feedback, now, 2000, raw));
             tail[raw.index % 10] = raw;
@@ -321,6 +417,9 @@ LinearityResult simulate(bool lower, bool learn, bool brief, const QByteArray& v
         if (learn) {
             std::this_thread::sleep_for(std::chrono::milliseconds(brief ? 5 : 2));
         }
+    }
+    if (link) {
+        link->report();
     }
     const auto status = engine.status();
     std::cout << "LSB " << lower << " learn " << learn << " delay " << status.delay
@@ -351,9 +450,23 @@ LinearityResult simulate(bool lower, bool learn, bool brief, const QByteArray& v
                 accepted = engine.feedback(raw);
             }
         }
-        check(!accepted && engine.status().state == DesktopPd::State::Fault);
+        check(!accepted);
+        if (stress) {
+            check(engine.status().state == DesktopPd::State::Degraded);
+            for (int i = 0; i < 16; ++i) {
+                check(engine.process(42, qint64(next + 4 + i) * 5333333, audioTail[i % 4], drive));
+                for (const auto& sample : drive.iq) {
+                    check(std::abs(sample) <= .700001);
+                }
+            }
+            check(!engine.observe(42, true, false, false, false));
+        }
+        check(engine.status().state == DesktopPd::State::Fault);
         check(!engine.process(42, 0, {}, drive));
     }
+    wire.close();
+    engine.stop();
+    check(owner.release(path.key, *requested, true) == original);
     TxSpectrumAnalyzer analyzer(kSize, WindowKind::BlackmanHarris7);
     for (int i = 0; i < kFrames; ++i) {
         check(analyzer.accumulate(std::span(capture).subspan(i * kSize, kSize)));
@@ -378,10 +491,14 @@ LinearityResult simulate(bool lower, bool learn, bool brief, const QByteArray& v
 
 int main(int argc, char** argv)
 {
-    const bool brief = argc == 2 && std::string_view(argv[1]) == "short";
+    const std::string_view mode = argc == 2 ? argv[1] : "";
+    const bool brief = mode == "short" || mode == "late";
+    const int toneStart = brief ? (mode == "late" ? 725 : 650) : 950;
     QByteArray voice;
     const bool stress = argc == 2 && std::string_view(argv[1]) == "stress";
-    if (argc == 2 && !brief && !stress) {
+    const bool sockets = argc == 2 && std::string_view(argv[1]) == "loopback";
+    check(argc <= 2);
+    if (argc == 2 && !brief && !stress && !sockets) {
         QFile file(QString::fromLocal8Bit(argv[1]));
         check(file.open(QIODevice::ReadOnly) && file.size() == 468502);
         const QByteArray wav = file.readAll();
@@ -391,14 +508,22 @@ int main(int argc, char** argv)
     }
     ownership();
     faults();
+    bool qualified = true;
     for (bool lower : {false, true}) {
-        const auto before = simulate(lower, false, brief, voice, stress);
-        const auto after = simulate(lower, true, brief, voice, stress);
+        const auto before = simulate(lower, false, toneStart, voice, stress, sockets);
+        const auto after = simulate(lower, true, toneStart, voice, stress, sockets);
         check(std::abs(before.tone1.powerDb - after.tone1.powerDb) < .25);
         check(std::abs(before.tone2.powerDb - after.tone2.powerDb) < .25);
         for (size_t i = 0; i < before.products.size(); ++i) {
             const double gain = before.products[i].dbcPerTone - after.products[i].dbcPerTone;
-            std::cout << "gain " << gain << "\n";
+            const ImdProduct& product = after.products[i];
+            const double minimum = product.order == 3 ? 15 : -1;
+            const bool ok = !before.products[i].limitedByNoiseFloor && !product.limitedByNoiseFloor
+                && std::isfinite(gain) && gain >= minimum;
+            std::cout << "IMD" << product.order << (product.upper ? " upper" : " lower")
+                      << " gain " << gain << (ok ? " pass" : " FAIL") << '\n';
+            qualified &= ok;
         }
     }
+    return qualified ? EXIT_SUCCESS : EXIT_FAILURE;
 }

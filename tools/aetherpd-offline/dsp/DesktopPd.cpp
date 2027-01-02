@@ -128,9 +128,11 @@ struct DesktopPd::Engine {
     std::unique_ptr<pd_eq, decltype(&pd_eq_destroy)> eq{pd_eq_create(31), pd_eq_destroy};
     std::unique_ptr<pd_acquire, decltype(&pd_acquire_destroy)> worker{
         pd_acquire_create_with_eq(kDelay, kTrain, kRate, 31), pd_acquire_destroy};
-    Passband mod{}, noise{};
-    unsigned seed{7};
-    int noiseLeft{};
+    Passband mod{};
+    LossPolicy policy{LossPolicy::BenchAbort};
+    std::complex<double> ratio{1, 0};
+    int fadeLeft{};
+    static constexpr int kFade = kRate / 200;
     Decimator decimator{};
     State state{State::Idle};
     std::uint64_t key{}, sent{}, received{}, paired{};
@@ -144,6 +146,19 @@ struct DesktopPd::Engine {
     {
         state = State::Fault;
         pd_core_pause(core.get(), 0);
+        return false;
+    }
+
+    bool degrade()
+    {
+        if (policy == LossPolicy::BenchAbort || state == State::Fault) {
+            return fail();
+        }
+        if (state != State::Degraded) {
+            fadeLeft = kFade;
+            pd_core_pause(core.get(), 0);
+            state = State::Degraded;
+        }
         return false;
     }
 
@@ -169,7 +184,7 @@ struct DesktopPd::Engine {
                 pending = false;
                 collected = 0;
                 if (ready != 1 || result.delay < PD_ALIGN_MIN_DELAY || result.delay > kDelay) {
-                    return fail();
+                    return degrade();
                 }
                 pd_align_apply_estimate(align.get(), result.delay, result.envelope_correlation,
                                         result.phase_correlation, result.offset_hz, kRate);
@@ -187,7 +202,7 @@ struct DesktopPd::Engine {
             const bool signal = pd_align_signal_present(align.get());
             if (signal && pd_align_coherence(align.get()) < .9) {
                 if (state == State::Correcting || ++weak >= 8) {
-                    return fail();
+                    return degrade();
                 }
                 return true;
             }
@@ -215,7 +230,7 @@ struct DesktopPd::Engine {
                     return true;
                 }
                 if (ready != 1 || !(pd_eq_residual(eq.get()) < .1)) {
-                    return fail();
+                    return degrade();
                 }
                 state = State::Learning;
                 return true;
@@ -232,11 +247,11 @@ struct DesktopPd::Engine {
                 energy += tx[i] * tx[i];
             }
             if (energy < kFloor * target) {
-                return fail();
+                return degrade();
             }
             pending = (acquiring ? pd_acquire_submit : pd_acquire_submit_eq)(
                 worker.get(), key, tx.data(), rx.data(), target);
-            return pending || fail();
+            return pending || degrade();
         }
         return true;
     }
@@ -257,7 +272,7 @@ void DesktopPd::stop()
     }
 }
 
-bool DesktopPd::start(std::uint64_t session, bool lower, double shift, bool learn, bool calibrationNoise)
+bool DesktopPd::start(std::uint64_t session, bool lower, double shift, bool learn, LossPolicy policy)
 {
     if (m_engine || !session || !std::isfinite(shift) || std::abs(shift) > 14000) {
         return false;
@@ -275,14 +290,31 @@ bool DesktopPd::start(std::uint64_t session, bool lower, double shift, bool lear
     e.key = session;
     m_visible.store(session);
     initPassband(&e.mod, lower ? -2800 : 200, lower ? -200 : 2800);
-    if (learn && calibrationNoise) {
-        initPassband(&e.noise, lower ? -7500 : -4500, lower ? 4500 : 7500);
-        e.noiseLeft = 4 * kRate;
-    }
+    e.policy = policy;
     initDecimator(&e.decimator, kRate * 2, shift);
     pd_core_set_keyed(e.core.get(), 1);
     e.state = learn ? State::Acquiring : State::Bypass;
     return true;
+}
+
+bool DesktopPd::lostFeedback(std::uint64_t session)
+{
+    if (!m_engine || m_engine->key != session) {
+        return false;
+    }
+    m_engine->degrade();
+    return m_engine->state == State::Degraded;
+}
+
+bool DesktopPd::observe(std::uint64_t session, bool radioApd, bool nativePd, bool rad2, bool pathChanged)
+{
+    if (!m_engine || m_engine->key != session || m_engine->state == State::Fault) {
+        return false;
+    }
+    if (radioApd || nativePd || rad2) {
+        return m_engine->fail();
+    }
+    return !pathChanged || lostFeedback(session);
 }
 
 bool DesktopPd::process(std::uint64_t session, std::int64_t arrivalNs, const Audio& mic, SampleBlock& drive)
@@ -292,7 +324,10 @@ bool DesktopPd::process(std::uint64_t session, std::int64_t arrivalNs, const Aud
         return false;
     }
     Engine& e = *m_engine;
-    if (arrivalNs < 0 || e.sent - e.paired >= e.history.size()) {
+    if (arrivalNs < 0) {
+        return e.fail();
+    }
+    if (e.sent - e.paired >= e.history.size() && !lostFeedback(session)) {
         return e.fail();
     }
     std::array<double, 256> iq{};
@@ -301,19 +336,22 @@ bool DesktopPd::process(std::uint64_t session, std::int64_t arrivalNs, const Aud
             return e.fail();
         }
         double x, y;
-        if (e.noiseLeft > 0) {
-            --e.noiseLeft;
-            e.seed = e.seed * 1664525u + 1013904223u;
-            stepPassband(&e.noise, .57 * kPeak * ((e.seed >> 8) / 16777216. - .5), &x, &y);
-        } else {
-            stepPassband(&e.mod, mic[i], &x, &y);
-        }
+        stepPassband(&e.mod, mic[i], &x, &y);
         const double scale = kPeak / std::max(kPeak, std::hypot(x, y));
         iq[i * 2] = x * scale;
         iq[i * 2 + 1] = y * scale;
     }
     const auto clean = iq;
-    if (e.state != State::Bypass) {
+    if (e.state == State::Degraded) {
+        // Decay the last bounded complex gain, without using any stale curve.
+        for (size_t i = 0; i < mic.size() && e.fadeLeft; ++i) {
+            const double weight = double(e.fadeLeft--) / Engine::kFade;
+            const std::complex<double> sample(clean[2 * i], clean[2 * i + 1]);
+            const auto value = sample * (1. + weight * (e.ratio - 1.));
+            iq[2 * i] = value.real();
+            iq[2 * i + 1] = value.imag();
+        }
+    } else if (e.state != State::Bypass) {
         pd_core_correct(e.core.get(), iq.data(), mic.size());
     }
     SampleBlock output{session, e.sent, arrivalNs};
@@ -327,6 +365,10 @@ bool DesktopPd::process(std::uint64_t session, std::int64_t arrivalNs, const Aud
         const double limit = std::min(kPeak, 1.2 * std::hypot(clean[2 * i], clean[2 * i + 1]));
         const double scale = a > limit ? limit / a : 1.;
         output.iq[i] = {float(x * scale), float(y * scale)};
+        const std::complex<double> original(clean[2 * i], clean[2 * i + 1]);
+        if (e.state != State::Degraded && std::norm(original) > kFloor) {
+            e.ratio = std::complex<double>(output.iq[i]) / original;
+        }
     }
     e.history[e.sent % e.history.size()] = drive = output;
     ++e.sent;
@@ -339,13 +381,17 @@ bool DesktopPd::feedback(const SampleBlock& raw)
         return false;
     }
     Engine& e = *m_engine;
+    if (e.state == State::Degraded) {
+        return false;
+    }
     if (raw.index != e.received || raw.arrivalNs < 0 || e.received >= 2 * e.sent) {
-        return e.fail();
+        return e.degrade();
     }
     int pos = int(e.received % 8) * 128;
     for (const auto& sample : raw.iq) {
-        if (!std::isfinite(std::abs(sample))) {
-            return e.fail();
+        // The synthetic sampler uses normalized complex full scale.
+        if (!(std::abs(sample) < 1.f)) {
+            return e.degrade();
         }
         if (stepDecimator(&e.decimator, sample.real(), sample.imag(), &e.samples[pos], &e.samples[pos + 1])) {
             pos += 2;

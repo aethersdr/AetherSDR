@@ -26,11 +26,11 @@ public:
         std::uint64_t key{};
         int sampler{}, channel{}, gain{};
         bool independent{}, borrowAllowed{}, receiveDuringTx{}, rate48{}, fdxRequired{}, fdxAvailable{};
-        bool nativeActive{}, smartSignalActive{}, waveformBusy{}, channelBusy{}, externalAmp{}, postAmp{};
+        bool nativeActive{}, smartSignalActive{}, waveformBusy{}, channelBusy{}, externalAmp{}, postAmp{}, lan{};
     };
     std::optional<Receiver> prepare(const Path& path, Receiver current)
     {
-        if (m_key || path.key <= m_previous || !current.identity || path.sampler <= 0 || path.channel <= 0
+        if (!path.lan || m_key || path.key <= m_previous || !current.identity || path.sampler <= 0 || path.channel <= 0
             || current.channel || path.channelBusy || path.waveformBusy || path.nativeActive
             || path.smartSignalActive || !path.rate48 || !path.receiveDuringTx
             || (!path.independent && !path.borrowAllowed) || (path.externalAmp && !path.postAmp)
