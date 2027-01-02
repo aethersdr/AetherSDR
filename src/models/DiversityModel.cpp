@@ -411,8 +411,8 @@ void DiversityModel::start(SliceModel* slice)
     m_held = false;
     m_state.reset();
     m_gainDb.reset();
-    m_phaseWrites.clear();
-    m_gainWrites.clear();
+    m_phase = {slice->escPhaseShift(), {}};
+    m_gain = {slice->escGain(), {}};
     m_history.clear();
     m_latest.reset();
     m_fresh.reset();
@@ -446,8 +446,20 @@ void DiversityModel::start(SliceModel* slice)
     }
 
     m_links = new QObject(this);
-    connect(slice, &SliceModel::escPhaseShiftChanged, m_links, [this](float value) { escSeen(value, m_phaseWrites); });
-    connect(slice, &SliceModel::escGainChanged, m_links, [this](float value) { escSeen(value, m_gainWrites); });
+    connect(slice, &SliceModel::escReported, m_links,
+            [this](std::optional<double> phaseRad, std::optional<double> gain) {
+        const qint64 now = m_clock.elapsed();
+        const bool phaseOurs = !phaseRad || m_phase.isOurs(*phaseRad, now);
+        const bool gainOurs = !gain || m_gain.isOurs(*gain, now);
+        if (!phaseOurs || !gainOurs) { escChangedByHand(); }
+    });
+    // A value the operator sets is theirs, also if we had it a moment ago.
+    connect(slice, &SliceModel::controlRequested, m_links, [this](const SliceControlRequest& request) {
+        if (!m_writing && (request.field == SliceControlRequest::Field::EscPhase
+                           || request.field == SliceControlRequest::Field::EscGain)) {
+            escChangedByHand();
+        }
+    });
     connect(slice, &SliceModel::frequencyChanged, m_links, [this] { spotChanged(); });
     connect(slice, &SliceModel::filterChanged, m_links, [this] { spotChanged(); });
     connect(slice, &SliceModel::ritChanged, m_links, [this] { spotChanged(); });
@@ -601,7 +613,7 @@ void DiversityModel::beginSpot(std::optional<EscAutopilot::Setting> start)
     m_feedFromMs = m_clock.elapsed() + kMovingMs;
     // After a test setting the worker still knows what to go back to.
     EscAutopilot::Setting current = m_testing
-        ? m_kept : EscAutopilot::Setting{m_slice->escPhaseShift(), m_slice->escGain(), m_secondAlone};
+        ? m_kept : EscAutopilot::Setting{m_phase.wanted(), m_gain.wanted(), m_secondAlone};
     m_kept = current;
     const auto recalled = recall();
     const auto remembered = recalled ? recalled : start;
@@ -686,16 +698,8 @@ void DiversityModel::apply(const EscAutopilot::Setting& setting, bool test)
     }
     m_testing = test;
     if (!test) { m_kept = setting; }
-    const auto [phaseRad, gain, second] = setting;
-    const qint64 now = m_clock.elapsed();
-    m_phaseWrites.append({phaseRad, now});
-    m_gainWrites.append({gain, now});
-    m_writing = true;
-    const QPointer<SliceModel> slice = m_slice;
-    slice->setEscPhaseShift(static_cast<float>(phaseRad));
-    if (slice) { slice->setEscGain(static_cast<float>(gain)); }
-    m_writing = false;
-    playSecond(second);
+    sendEsc(setting.phaseRad, setting.gain);
+    playSecond(setting.second);
 }
 
 QString DiversityModel::panId() const
@@ -830,16 +834,50 @@ void DiversityModel::keepSound()
     m_writing = false;
 }
 
-void DiversityModel::escSeen(double value, QList<Write>& writes)
+void DiversityModel::EscValue::forgetOld(qint64 nowMs)
 {
-    if (m_writing) { return; }
-    // The radio reports our own settings back, perhaps after we sent the next.
+    while (!sent.isEmpty() && nowMs - sent.first().atMs >= kEchoMs) { reported = sent.takeFirst().value; }
+}
+
+void DiversityModel::EscValue::send(double value, qint64 nowMs)
+{
+    forgetOld(nowMs);
+    sent.append({value, nowMs});
+}
+
+// The radio answers each setting with both values, in order: the answer to a new
+// phase still has the gain from before, and the next one the new gain. Once that
+// has come, the gain from before is somebody else's.
+bool DiversityModel::EscValue::isOurs(double value, qint64 nowMs)
+{
+    forgetOld(nowMs);
+    if (std::abs(value - reported) < kSame) { return true; }
+    const auto it = std::find_if(sent.cbegin(), sent.cend(),
+                                 [value](const Write& w) { return std::abs(w.value - value) < kSame; });
+    if (it == sent.cend()) { return false; }
+    reported = it->value;
+    sent.erase(sent.cbegin(), it + 1);
+    return true;
+}
+
+// The slice can still have a value from before, when the radio is about to take
+// the one we sent after it.
+void DiversityModel::sendEsc(double phaseRad, double gain)
+{
+    const QPointer<SliceModel> slice = m_slice;
+    const bool phaseLate = std::abs(slice->escPhaseShift() - m_phase.wanted()) >= kSame;
+    const bool gainLate = std::abs(slice->escGain() - m_gain.wanted()) >= kSame;
     const qint64 now = m_clock.elapsed();
-    const bool ours = std::any_of(writes.cbegin(), writes.cend(), [&](const Write& w) {
-        return now - w.atMs < kEchoMs && std::abs(w.value - value) < kSame;
-    });
-    while (writes.size() > 1 && now - writes.first().atMs >= kEchoMs) { writes.removeFirst(); }
-    if (ours) { return; }
+    m_phase.send(phaseRad, now);
+    m_gain.send(gain, now);
+    m_writing = true;
+    slice->setEscPhaseShift(static_cast<float>(phaseRad), phaseLate);
+    if (slice) { slice->setEscGain(static_cast<float>(gain), gainLate); }
+    m_writing = false;
+}
+
+void DiversityModel::escChangedByHand()
+{
     m_testing = false;  // theirs stays
     letGo(m_radio.profileLoadRadioStateWritesHeld() ? tr("A profile changed ESC.")
                                                     : tr("ESC was changed by hand."));
@@ -852,18 +890,14 @@ void DiversityModel::stop()
     const bool later = m_radio.isConnected() && m_radio.profileLoadRadioStateWritesHeld();
     if (later) {
         m_owed = Owed{m_slice, m_second, nullptr, m_channels[0], m_secondAlone, m_testing && m_slice,
-                      m_slice ? m_slice->escPhaseShift() : 0.0f, m_slice ? m_slice->escGain() : 0.0f, m_kept};
+                      static_cast<float>(m_phase.wanted()), static_cast<float>(m_gain.wanted()), m_kept};
         m_secondAlone = false;
         m_payBack.start();
     }
     // A setting that was only a test doesn't stay.
     // Also while transmitting: nothing comes after this.
     if (m_testing && m_slice && m_radio.isConnected() && !later) {
-        m_writing = true;
-        const QPointer<SliceModel> slice = m_slice;
-        slice->setEscPhaseShift(static_cast<float>(m_kept.phaseRad));
-        if (slice) { slice->setEscGain(static_cast<float>(m_kept.gain)); }
-        m_writing = false;
+        sendEsc(m_kept.phaseRad, m_kept.gain);
     }
     playSecond(false);
     storeLearned();
@@ -1103,7 +1137,8 @@ void DiversityModel::giveBackOwed()
     if (!owed || !m_radio.isConnected()) { return; }
     // What the profile has changed is the operator's.
     const QPointer<SliceModel> main = owed->main;
-    if (main && owed->test && main->escPhaseShift() == owed->phaseRad && main->escGain() == owed->gain) {
+    if (main && owed->test && std::abs(main->escPhaseShift() - owed->phaseRad) < kSame
+        && std::abs(main->escGain() - owed->gain) < kSame) {
         main->setEscPhaseShift(static_cast<float>(owed->kept.phaseRad));
         if (main) { main->setEscGain(static_cast<float>(owed->kept.gain)); }
     }

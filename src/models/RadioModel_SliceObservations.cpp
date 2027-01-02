@@ -61,6 +61,59 @@ void RadioModel::expectDiversityEnd(SliceModel* slice)
     }
 }
 
+// A Flex opens the second slice of a pair with its own defaults, whatever the
+// first one has (FLEX-8600: AGC-T 60, level 50, not muted). One that was asked
+// for here gets the first one's audio and AGC, once. Its balance stays: the radio
+// puts one antenna in each ear.
+void RadioModel::matchNewDiversityChild(SliceModel* child)
+{
+    constexpr qint64 kConfirmMs = 5000;
+    if (!child->isDiversityChild()) { return; }
+    const auto it = m_diversityStarts.constFind(child->diversityIndex());
+    if (it == m_diversityStarts.cend()) { return; }
+    const DiversityStart start = *it;
+    const QPointer<SliceModel> to = child;
+    const int parentId = child->diversityIndex();
+    const int childId = child->sliceId();
+    // A closed slice still exists for a moment, and another may have its number.
+    const auto current = [&] {
+        return controlSessionCurrent(start.session) && start.slice && to && start.slice != to
+            && slice(parentId) == start.slice && slice(childId) == to;
+    };
+    if (!current() || start.since.elapsed() > kConfirmMs || profileLoadRadioStateWritesHeld()) {
+        m_diversityStarts.erase(it);
+        return;
+    }
+    // It can't be asked for before the radio has said what it is now.
+    if (start.slice->agcThresholdMode() == AgcThresholdMode::Automatic && !child->agcThresholdMode()) { return; }
+    m_diversityStarts.erase(it);
+    const SliceModel* parent = start.slice;
+    const auto set = [&](auto&& apply) { if (current()) { apply(*parent, *to); } };
+    set([](const SliceModel& from, SliceModel& s) { s.setAgcMode(from.agcModeToKeep()); });
+    set([](const SliceModel& from, SliceModel& s) { s.setAgcThreshold(from.flexAgcThreshold()); });
+    set([](const SliceModel& from, SliceModel& s) { s.setAgcOffLevel(from.flexAgcOffLevel()); });
+    set([](const SliceModel& from, SliceModel& s) {
+        if (from.agcThresholdMode() == AgcThresholdMode::Automatic) {
+            s.requestAgcThresholdMode(AgcThresholdMode::Automatic);
+        }
+    });
+    set([](const SliceModel& from, SliceModel& s) { s.setManualSquelch(from.squelchOn(), from.squelchLevel()); });
+    // On Auto that was the level it had found, not the operator's.
+    set([](const SliceModel& from, SliceModel& s) {
+        s.setManualSquelchLevel(from.manualSquelchLevel());
+        if (from.displayAutoSquelchMarginDb()) { s.setDisplayAutoSquelchMarginDb(*from.displayAutoSquelchMarginDb()); }
+        s.setDisplayAutoSquelch(from.displayAutoSquelch());
+    });
+    // Another receiver's volume isn't the slice's own, and with ESC on the radio
+    // refuses the second slice's.
+    if (!current() || parent->escEnabled() || parent->externalReceiveReplacementActive()
+        || parent->decodedAudioReplacementActive()) {
+        return;
+    }
+    set([](const SliceModel& from, SliceModel& s) { s.setAudioGain(from.audioGain()); });
+    set([](const SliceModel& from, SliceModel& s) { s.setAudioMute(from.audioMute()); });
+}
+
 // The radio's reports about the end come in one burst that disagrees with itself
 // (FLEX-8600, within 10 ms: 50 then 0, 0 then 50, or 0 throughout). Wait it out,
 // then correct once, unless something newer has decided the pan.
@@ -235,8 +288,11 @@ void RadioModel::applySliceObservation(const SliceObservation& observation, bool
             requestTxSlice(s);
         }
         if (currentSlice()) { emit slotOccupancyChanged(id); }
+        if (currentSlice()) { matchNewDiversityChild(s); }
         return;
     }
+    matchNewDiversityChild(s);
+    if (!currentSlice()) { return; }
     if (ownershipChanged) {
         emit slotOccupancyChanged(id);
         if (!currentSlice()) { return; }

@@ -398,8 +398,9 @@ public:
     float escGain() const { return m_escGain; }
     float escPhaseShift() const { return m_escPhaseShift; }
     void setEscEnabled(bool on);
-    void setEscGain(float gain);
-    void setEscPhaseShift(float deg);
+    // `always` also sends a value the model already has, because the radio may not.
+    void setEscGain(float gain, bool always = false);
+    void setEscPhaseShift(float deg, bool always = false);
     void setRxAntenna(const QString& ant);
     void setTxAntenna(const QString& ant);
     void setLocked(bool locked);
@@ -645,6 +646,8 @@ signals:
     void escEnabledChanged(bool on);
     void escGainChanged(float gain);
     void escPhaseShiftChanged(float deg);
+    // What the radio says they are, also when it is what they were.
+    void escReported(std::optional<double> phaseRad, std::optional<double> gain);
     void rfGainChanged(float gain);
     void externalReceiveAgcModeChanged(const QString& mode);
     void externalReceiveAgcThresholdChanged(int value);
