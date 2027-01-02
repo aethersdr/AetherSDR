@@ -249,6 +249,7 @@ void MainWindow::wireTxLinearity()
     if (!m_txLinearity) {
         m_txLinearity = std::make_unique<TxLinearityModel>(m_radioModel);
         m_txLinearity->setBandPlan(m_bandPlanMgr);
+        m_txLinearity->setOtherListener([this](const QString& panId) { return autoEscLease(panId); });
         wireTxLinearityPower();
         // What a run was recorded with, in the order of the chain's defaults.
         m_txLinearity->setChainProvider([this] {

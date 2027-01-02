@@ -71,6 +71,14 @@ public:
     [[nodiscard]] Activity activity() const;
     // Held, and not because of a transmission.
     [[nodiscard]] bool isProfileLoading() const;
+    // Held while TX Linearity listens to its sampler input.
+    [[nodiscard]] bool isReceiverLent() const;
+
+    // TX Linearity uses the same panadapter's IQ, and borrows its receiver while
+    // the operator transmits. Auto ESC waits meanwhile and goes on as it was.
+    using LeaseSource = std::function<std::shared_ptr<DaxIqChannelLease>(const QString& panId)>;
+    void setLinearity(LeaseSource lease, std::function<std::optional<QString>(const QString& panId)> awayFrom);
+    [[nodiscard]] std::shared_ptr<DaxIqChannelLease> lease(const QString& panId) const;
     // Estimated, over the first antenna alone; only while steering.
     [[nodiscard]] std::optional<double> gainDb() const { return m_gainDb; }
     // The slice it works on, or would: of a diversity pair the main one.
@@ -149,6 +157,9 @@ private:
     [[nodiscard]] double widestHz() const;
 
     void start(SliceModel* slice);
+    void setRate(int rate);
+    bool isAway(const QString& panId);  // its receiver, or the samples still are
+    bool away();                        // that of this run
     void borrowSecond();
     void secondReady(const QString& sourceId);
     void stop(bool escStaysOff = false);
@@ -168,6 +179,10 @@ private:
     void giveBackLeftovers();
     // Turned off while a profile loads, when the radio is told nothing.
     void giveBackOwed();
+    void givePanBack(PanadapterModel* given, int channel, int back);
+    bool isShared() const;  // with TX Linearity
+    int wantedRate() const;
+    void followSharing();
     // The main slice plays again, with ESC.
     void playMain(SliceModel* main, SliceModel* second);
     // Each antenna in its own ear, when ESC is to stay off.
@@ -207,9 +222,14 @@ private:
     std::function<std::optional<double>(const QString& band)> m_heading;
     QThread m_thread;
     EscWorker* m_worker;  // lives on m_thread
-    std::unique_ptr<DaxIqChannelLease> m_leases[2];
+    std::shared_ptr<DaxIqChannelLease> m_leases[2];
+    LeaseSource m_otherLease;
+    std::function<std::optional<QString>(const QString&)> m_awayFrom;
+    QString m_awayPan;
+    qint64 m_awayUntilMs{0};
+    bool m_lent{false};        // at the last tick
+    bool m_stayedAway{false};  // since it last ran
     int m_channels[2]{0, 0};
-    int m_previousRates[2]{0, 0};
     QObject* m_links{nullptr};  // every connection of this run
 
     QPointer<SliceModel> m_slice;
@@ -224,6 +244,8 @@ private:
     bool m_comparing{false};
     bool m_writing{false};
     bool m_settingEsc{false};
+    std::optional<qint64> m_sharedMs;  // last shared with TX Linearity
+    QPointer<QObject> m_panLate;    // see givePanBack()
     QPointer<QObject> m_soundLate;  // see correctOnce()
     QPointer<QObject> m_soundOnce;  // soundAfterEsc() waits
     QPointer<SliceModel> m_levelMain;
@@ -254,7 +276,8 @@ private:
     QString m_mainAntenna;   // the radio repeats them unchanged
     QString m_secondAntenna;
     int m_secondGain{0};  // its panadapter was set up with
-    int m_panChannel{0};  // DAX IQ, as the operator had it
+    QString m_panAntenna;
+    int m_panGain{0};
     double m_askedMhz{0.0};  // for the second antenna's IQ
     RadioSettingsScope m_scope;    // a slice or radio may be gone when it is stored
     QJsonObject m_noted;

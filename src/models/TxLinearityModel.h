@@ -108,6 +108,16 @@ public:
     explicit TxLinearityModel(RadioModel& radio, QObject* parent = nullptr);
     ~TxLinearityModel() override;
 
+    // ── Together with Auto ESC ─────────────────────────────────────────────
+    // The radio sends a panadapter's IQ on one channel only, so both use one
+    // lease: each asks the other for it before taking its own.
+    using LeaseSource = std::function<std::shared_ptr<DaxIqChannelLease>(const QString& panId)>;
+    void setOtherListener(LeaseSource source);
+    [[nodiscard]] std::shared_ptr<DaxIqChannelLease> lease(const QString& panId) const;
+    // While that panadapter's receiver is on the sampler input, or on its way
+    // there or back: the operator's own antenna.
+    [[nodiscard]] std::optional<QString> awayFrom(const QString& panId) const;
+
     void setBandPlan(const BandPlanManager* bandPlan);
     // Whether the computer's microphone chain is what the radio transmits.
 
@@ -270,6 +280,7 @@ private:
     [[nodiscard]] int freeChannel() const;
     bool acquireFeedback();
     void makeLease();
+    void listenToLease();
     void discardLease();
     void releaseFeedback();
     void dropFeedback(const QString& why);
@@ -316,6 +327,7 @@ private:
     void onFreeing();
     [[nodiscard]] bool isLeftover(const PanadapterModel& pan) const;
     void clearLeftover(PanadapterModel* pan);
+    int operatorsChannel(const PanadapterModel& pan) const;
     [[nodiscard]] bool isTaken(const PanadapterModel& pan) const;
     bool connectAwaited();
     void watchSlice(SliceModel* slice);
@@ -328,6 +340,7 @@ private:
     void sendReceiver();
     void muteAudible();
     void unmute();
+    void unmuteAgain(const QList<int>& ids);
     [[nodiscard]] QString ownAntenna(const PanadapterModel& pan) const;
     void restReceiver();
     bool hearsInput();
@@ -398,7 +411,9 @@ private:
     QMetaObject::Connection m_askedConn;
     QTimer* m_askedDeadline{nullptr};
     QStringList m_knownAntennas;
-    std::unique_ptr<DaxIqChannelLease> m_lease;
+    std::shared_ptr<DaxIqChannelLease> m_lease;
+    LeaseSource m_otherLease;
+    [[nodiscard]] std::shared_ptr<DaxIqChannelLease> otherLease(const QString& panId) const;
     QPointer<PanadapterModel> m_feedbackPan;
     QMetaObject::Connection m_panAntennaConn;
 
@@ -421,6 +436,7 @@ private:
     struct IqRateDebt {
         int channel{0};
         int rate{0};
+        int set{0};   // here
     };
     std::optional<IqRateDebt> m_iqRateDebt;
     QString m_refusal;

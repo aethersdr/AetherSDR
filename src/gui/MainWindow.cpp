@@ -1253,6 +1253,9 @@ MainWindow::MainWindow(QWidget* parent)
                                 [this] { m_audio->restartStereoLevelMatch(); },
                                 [this] { return double(m_audio->stereoLevelMatchLeftDb()); },
                                 [this] { return m_splitAudioApplying; }});
+    m_diversity->setLinearity(
+        [this](const QString& panId) { return m_txLinearity ? m_txLinearity->lease(panId) : nullptr; },
+        [this](const QString& panId) { return m_txLinearity ? m_txLinearity->awayFrom(panId) : std::nullopt; });
     connect(m_diversity, &DiversityModel::changed, this, [this] {
         const QString shown = m_diversity->isSecondShown() ? m_diversity->panId() : QString();
         for (PanadapterModel* pan : m_radioModel.panadapters()) {
@@ -2690,6 +2693,11 @@ MainWindow::MainWindow(QWidget* parent)
             settings.save();
         }
     }
+}
+
+std::shared_ptr<DaxIqChannelLease> MainWindow::autoEscLease(const QString& panId) const
+{
+    return m_diversity ? m_diversity->lease(panId) : nullptr;
 }
 
 MainWindow::~MainWindow()
