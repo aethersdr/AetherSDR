@@ -576,16 +576,23 @@ void AetherRxDialog::setStageEnabled(Stage stage, bool on)
 
 void AetherRxDialog::showSettings()
 {
+    if (findChild<AetherRxSettingsDialog*>()) {
+        return;
+    }
     // Modeless would let the operator load a profile while a stage page is
     // mid-drag; modal keeps the chain still while it is being rewritten.
-    AetherRxSettingsDialog dlg(m_audio, this);
-    connect(&dlg, &AetherRxSettingsDialog::profileApplied, this, [this]() {
+    // On the heap and not exec()'d: closing AetherRX deletes this window, and
+    // its children with it, while the settings are still open.
+    auto* dlg = new AetherRxSettingsDialog(m_audio, this);
+    dlg->setAttribute(Qt::WA_DeleteOnClose);
+    dlg->setModal(true);
+    connect(dlg, &AetherRxSettingsDialog::profileApplied, this, [this]() {
         // A profile can reorder the chain and flip every enable, so the whole
         // window re-reads the engine rather than waiting for the poll.
         syncFromEngine();
         m_tabs->refreshFromHost();
     });
-    dlg.exec();
+    dlg->show();
 }
 
 void AetherRxDialog::setRecordOn(bool on)
