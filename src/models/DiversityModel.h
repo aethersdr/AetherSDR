@@ -155,6 +155,7 @@ private:
     void playMain(SliceModel* main, SliceModel* second);
     // Each antenna in its own ear, when ESC is to stay off.
     void playBoth(SliceModel* main, SliceModel* second);
+    bool followCenter(double centerMhz);  // false: not on any more
     void spotChanged();
     void beginSpot(std::optional<EscAutopilot::Setting> start = std::nullopt);
     void followBeam();

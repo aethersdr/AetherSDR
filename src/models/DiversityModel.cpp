@@ -213,6 +213,11 @@ DiversityModel::DiversityModel(RadioModel& radio, QObject* parent)
         // not the one with the second antenna's IQ.
         if (m_pan && m_pan->panId() == panId) { letGo(tr("The band was changed.")); }
     });
+    // Before the operator's, so that theirs is the last one to leave a band.
+    connect(&m_radio, &RadioModel::panCenterAboutToDispatch, this, [this](const QString& panId, double centerMhz) {
+        if (!m_pan || m_pan->panId() != panId || centerMhz == m_centerMhz || !followCenter(centerMhz)) { return; }
+        QMetaObject::invokeMethod(this, &DiversityModel::spotChanged, Qt::QueuedConnection);  // once it is there
+    });
     m_clock.start();
     m_thread.start();
 }
@@ -704,18 +709,28 @@ void DiversityModel::secondReady(const QString& sourceId)
     emit changed();
 }
 
+// Both antennas on one center, or their samples don't compare.
+bool DiversityModel::followCenter(double centerMhz)
+{
+    if (!m_on || centerMhz == m_centerMhz) { return m_on; }
+    if (onOtherBand(m_centerMhz, centerMhz)) {
+        letGo(tr("The band was changed."));
+        return false;
+    }
+    m_centerMhz = centerMhz;
+    if (m_secondHeld) { m_radio.backend()->retuneAntennaIq(m_centerMhz); }
+    return true;
+}
+
 void DiversityModel::spotChanged()
 {
     if (!m_on || !m_slice || !m_pan) { return; }
-    if (m_pan->centerMhz() != m_centerMhz) {
-        if (onOtherBand(m_centerMhz, m_pan->centerMhz())) {
-            letGo(tr("The band was changed."));
-            return;
-        }
-        // Both antennas on one center, or their samples don't compare.
-        m_centerMhz = m_pan->centerMhz();
-        if (m_secondHeld) { m_radio.backend()->retuneAntennaIq(m_centerMhz); }
+    // The slice says so before the radio is told, and the panadapter follows.
+    if (onOtherBand(m_centerMhz, m_slice->frequency())) {
+        letGo(tr("The band was changed."));
+        return;
     }
+    if (!followCenter(m_pan->centerMhz())) { return; }
     const int rate = rateFor(widestHz());
     if ((rate == 0) != m_tooFar) {
         m_tooFar = rate == 0;
