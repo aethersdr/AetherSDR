@@ -1,3 +1,4 @@
+#include "TileGlass.h"
 #include "TokenEditorWidget.h"
 #include "CompactColorPicker.h"
 #include "GradientEditorDialog.h"  // re-uses GradientStrip class
@@ -399,7 +400,8 @@ QWidget* TokenEditorWidget::buildGradientGroup()
 void TokenEditorWidget::buildRecentColorsGrid(QVBoxLayout* lay, QWidget* group)
 {
     auto* label = new QLabel(QStringLiteral("<i>Recent colors</i>"), group);
-    label->setStyleSheet(QStringLiteral("QLabel { color: #8ea8c0; }"));
+    ThemeManager::instance().applyStyleSheet(
+        label, QStringLiteral("QLabel { color: {{color.status.value|#8ea8c0}}; }"));
     lay->addWidget(label);
 
     auto* grid = new QGridLayout;
@@ -679,8 +681,8 @@ void TokenEditorWidget::markDirty()
     const QString base = m_header->text();
     if (!base.contains(QStringLiteral("unsaved"))) {
         m_header->setText(base + QStringLiteral(
-            "  <span style=\"color:#ffb84d;font-style:italic;font-weight:normal;\">"
-            "• unsaved</span>"));
+            "  <span style=\"color:%1;font-style:italic;font-weight:normal;\">"
+            "• unsaved</span>").arg(tileglass::signal(this, QColor(0xff, 0xb8, 0x4d), 4.5).name()));
     }
 }
 
@@ -794,8 +796,9 @@ void TokenEditorWidget::setToken(const QString& key)
     // alongside the token name + kind.
     const QString scopeSuffix = m_activeContainerPath.isEmpty()
         ? QString()
-        : QStringLiteral(" <span style=\"font-weight:normal;color:#00bcd4;\">"
-                         "@ %1</span>").arg(m_activeContainerPath.toHtmlEscaped());
+        : QStringLiteral(" <span style=\"font-weight:normal;color:%1;\">@ %2</span>")
+              .arg(tileglass::signal(this, QColor(0x00, 0xbc, 0xd4), 4.5).name(),
+                   m_activeContainerPath.toHtmlEscaped());
     m_header->setText(QStringLiteral(
         "Editing: %1 <span style=\"font-weight:normal;font-style:italic;\">(%2)</span>%3")
         .arg(key.toHtmlEscaped(), typeLabel, scopeSuffix));
@@ -1288,7 +1291,7 @@ void TokenEditorWidget::onOkClicked()
     // chance to run Save As, and let it call back into
     // completeDeferredCommit() once the active theme is a user copy.
     auto& tm = ThemeManager::instance();
-    if (tm.isBuiltInTheme(tm.activeTheme())) {
+    if (tm.isReadOnlyTheme(tm.activeTheme())) {
         m_deferredEdit = DeferredEdit{
             m_currentToken, m_target, m_bufferColor, m_gradientBuf,
             m_bufferFontFamily, m_bufferNumeric, m_bufferFontSize, true};

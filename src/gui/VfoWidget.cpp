@@ -4548,9 +4548,11 @@ void VfoWidget::applyGlass()
     m_obsidianCacheKey = 0;
     static_cast<FlagReadout*>(m_freqLabel)->setGlass(usesChromePrism());
     // The main window's sheet gives every widget an opaque ground; the digits
-    // stand on the glass well (Chrome Prism) or translucent obsidian card.
-    m_freqStack->setStyleSheet(m_glass
-        ? QStringLiteral("QStackedWidget { background: transparent; border: none; }") : QString());
+    // stand on the glass well (Chrome Prism) or translucent obsidian card. Without
+    // glass the ground is the flag's own, which a light KDE theme keeps dark.
+    ThemeManager::instance().applyStyleSheet(m_freqStack, m_glass
+        ? QStringLiteral("QStackedWidget { background: transparent; border: none; }")
+        : QStringLiteral("QStackedWidget { background: {{color.background.0}}; }"));
 
     // Through ThemeManager, so an unavailable antenna stays dimmed.
     const auto flat = [](const char* color) {
@@ -6259,7 +6261,7 @@ void VfoWidget::updateTxBadgeStyle(bool isTx)
             "border-radius: 2px; font-size: 12px; font-weight: bold; padding: 0; }"
             "QPushButton:hover { background: #ff2222; }");
     } else {
-        AetherSDR::ThemeManager::instance().applyStyleSheet(m_txBadge, "QPushButton { background: #404040; color: {{color.text.label}}; border: none; "
+        AetherSDR::ThemeManager::instance().applyStyleSheet(m_txBadge, "QPushButton { background: {{color.flag.badge|#404040}}; color: {{color.text.label}}; border: none; "
             "border-radius: 2px; font-size: 12px; font-weight: bold; padding: 0; }"
             "QPushButton:hover { background: #606060; color: #c0c0c0; }");
     }

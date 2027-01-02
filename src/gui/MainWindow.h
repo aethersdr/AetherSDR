@@ -453,6 +453,8 @@ protected:
     void keyPressEvent(QKeyEvent* event) override;
     void keyReleaseEvent(QKeyEvent* event) override;
     bool eventFilter(QObject* obj, QEvent* event) override;
+    void dragEnterEvent(QDragEnterEvent* event) override;
+    void dropEvent(QDropEvent* event) override;
 
 private slots:
     // Radio/connection events
@@ -2208,6 +2210,13 @@ private:
     QLabel*  m_kpa500Indicator{nullptr};   // top row: "KPA"
     QLabel*  m_kpa500StateLabel{nullptr};  // bottom row: FAULT / TX / OPERATE / STANDBY / OFF / –
     QLabel* m_txIndicator{nullptr};
+
+    // View > Theme (MainWindow_Themes.cpp).
+    void buildThemeMenu(QMenu* viewMenu);
+    void chooseThemeToInstall();
+    void installThemes(const QStringList& paths);
+    void removeTheme(const QString& name);
+    std::function<void()> m_rebuildThemeMenu;
     StatusBarDateTimeWidget* m_statusClock{nullptr};
     QWidget* m_statusBarContainer{nullptr};
 

@@ -35,11 +35,6 @@ public:
 
     bool isDark() const;
 
-    // The value of every AetherSDR token a KDE theme may set. Transmit,
-    // warning, error and success colors, slices, meters, the spectrum and the
-    // waterfall are not in the table, so a download cannot change them.
-    QHash<QString, QColor> tokens() const;
-
 private:
     QHash<QString, QColor> m_colors;   // "Window/BackgroundNormal"
     QString m_name;

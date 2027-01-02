@@ -1,5 +1,6 @@
 #include "ThemeManager.h"
 #include "AppSettings.h"
+#include "KdeThemeFiles.h"
 #include "LogManager.h"
 
 #include <QChar>
@@ -15,8 +16,10 @@
 #include <QLinearGradient>
 #include <QRadialGradient>
 #include <QRegularExpression>
+#include <QSaveFile>
 #include <QWidget>
 #include <QtMath>
+#include <algorithm>
 #include <cmath>
 
 namespace AetherSDR {
@@ -460,6 +463,84 @@ void ThemeManager::seedBuiltinDefaults()
     seedGeneratedDefaults();
 }
 
+namespace {
+
+// Installed KDE themes, one per file, named after the file. A color scheme keeps
+// KDE's own extension; a Plasma Style's archive keeps its bytes under ours.
+constexpr QLatin1StringView kSchemeSuffix(".colors");
+constexpr QLatin1StringView kStyleSuffix(".plasmatheme");
+
+QString kdeThemesDir()
+{
+    return QStandardPaths::writableLocation(QStandardPaths::GenericConfigLocation)
+        + QStringLiteral("/AetherSDR/themes/kde");
+}
+
+bool isKdeThemeFile(const QString& path)
+{
+    return path.endsWith(kSchemeSuffix) || path.endsWith(kStyleSuffix);
+}
+
+// A download's name becomes a file name on any system.
+QString installableName(const QString& wanted)
+{
+    QString name;
+    for (const QChar c : wanted.left(80)) {
+        name += !c.isPrint() || QStringLiteral("<>:\"/\\|?*").contains(c)
+            ? QLatin1Char('_') : c;
+    }
+    name = name.trimmed();
+    while (name.endsWith(QLatin1Char('.'))) {
+        name.chop(1);
+    }
+    return ThemeManager::isValidThemeName(name) ? name.trimmed()
+                                                : QStringLiteral("KDE theme");
+}
+
+} // namespace
+
+// KDE themes: the ones installed here and, on Linux, Plasma's own color schemes.
+// Only the folders are listed; a theme is opened when it is applied.
+void ThemeManager::scanKdeThemes()
+{
+    const auto add = [this](const QString& folder, const QStringList& filters) {
+        const QDir dir(folder);
+        for (const QString& file : dir.entryList(filters, QDir::Files, QDir::Name)) {
+            const QString name = QFileInfo(file).completeBaseName();
+            if (!m_themePaths.contains(resolveThemeAlias(name))) {
+                m_themePaths.insert(name, dir.absoluteFilePath(file));
+            }
+        }
+    };
+    add(kdeThemesDir(), {QLatin1Char('*') + kSchemeSuffix, QLatin1Char('*') + kStyleSuffix});
+#ifdef Q_OS_LINUX
+    for (const QString& folder : QStandardPaths::locateAll(
+             QStandardPaths::GenericDataLocation, QStringLiteral("color-schemes"),
+             QStandardPaths::LocateDirectory)) {
+        add(folder, {QLatin1Char('*') + kSchemeSuffix});
+    }
+#endif
+}
+
+QJsonObject ThemeManager::readThemeDocument(const QString& path, QString* error) const
+{
+    if (isKdeThemeFile(path)) {
+        return loadKdeThemeDocument(path, QFileInfo(path).completeBaseName(), error);
+    }
+    QFile file(path);
+    if (!file.open(QIODevice::ReadOnly)) {
+        *error = QStringLiteral("Cannot open file: %1").arg(file.errorString());
+        return {};
+    }
+    QJsonParseError parsed{};
+    const QJsonDocument doc = QJsonDocument::fromJson(file.readAll(), &parsed);
+    if (parsed.error != QJsonParseError::NoError || !doc.isObject()) {
+        *error = QStringLiteral("File is not a valid theme JSON: %1").arg(parsed.errorString());
+        return {};
+    }
+    return doc.object();
+}
+
 void ThemeManager::scanAvailableThemes()
 {
     // Built-ins: scan :/themes/ in the Qt resource system.  Bundled
@@ -512,25 +593,17 @@ void ThemeManager::scanAvailableThemes()
             m_themePaths.insert(name, full);
         }
     }
+    scanKdeThemes();
 }
 
 bool ThemeManager::loadThemeFromPath(const QString& path)
 {
-    QFile f(path);
-    if (!f.open(QIODevice::ReadOnly)) {
-        qCWarning(lcGui) << "ThemeManager: cannot open" << path;
+    QString error;
+    const QJsonObject root = readThemeDocument(path, &error);
+    if (root.isEmpty()) {
+        qCWarning(lcGui) << "ThemeManager: cannot load" << path << ":" << error;
         return false;
     }
-    QJsonParseError err{};
-    const QJsonDocument doc = QJsonDocument::fromJson(f.readAll(), &err);
-    f.close();
-    if (err.error != QJsonParseError::NoError) {
-        qCWarning(lcGui) << "ThemeManager: parse error in" << path
-                          << ":" << err.errorString();
-        return false;
-    }
-    if (!doc.isObject()) return false;
-    const QJsonObject root = doc.object();
 
     const int schemaVersion = root.value("schemaVersion").toInt(0);
     if (schemaVersion < 1) {
@@ -803,9 +876,10 @@ void ThemeManager::setString(const QString& token, const QString& value)
 bool ThemeManager::saveActiveTheme()
 {
     if (m_activeTheme.isEmpty()) return false;
-    if (isBuiltInTheme(m_activeTheme)) {
-        // Built-ins live in :/themes/ and can't be overwritten.  The
-        // TokenEditorWidget gates OK clicks on built-in themes through a
+    if (isReadOnlyTheme(m_activeTheme)) {
+        // Built-ins live in :/themes/ and can't be overwritten, and a KDE
+        // theme's file isn't in our format.  The
+        // TokenEditorWidget gates OK clicks on these themes through a
         // Save As prompt, so the only way we'd land here is a setter
         // being called outside that flow — be defensive and skip.
         return false;
@@ -962,10 +1036,28 @@ bool ThemeManager::isBuiltInTheme(const QString& name) const
     return it.value().startsWith(QStringLiteral(":/themes/"));
 }
 
+bool ThemeManager::isReadOnlyTheme(const QString& name) const
+{
+    return isBuiltInTheme(name) || isKdeThemeFile(m_themePaths.value(name));
+}
+
+bool ThemeManager::isArtworkTheme(const QString& name) const
+{
+    return m_themePaths.value(name).endsWith(kStyleSuffix);
+}
+
+bool ThemeManager::isRemovableTheme(const QString& name) const
+{
+    // Plasma's own color schemes belong to the desktop.
+    const QString path = m_themePaths.value(name);
+    return !path.isEmpty() && !isBuiltInTheme(name)
+        && (!isKdeThemeFile(path) || QFileInfo(path).absolutePath() == kdeThemesDir());
+}
+
 bool ThemeManager::deleteTheme(const QString& name)
 {
     if (name.isEmpty()) return false;
-    if (isBuiltInTheme(name)) {
+    if (!isRemovableTheme(name)) {
         qCWarning(lcGui) << "ThemeManager::deleteTheme: refusing to delete "
                             "built-in theme" << name;
         return false;
@@ -1059,9 +1151,9 @@ bool ThemeManager::renameTheme(const QString& oldName, const QString& newName)
                          << trimmed << "—" << why;
         return false;
     }
-    if (isBuiltInTheme(oldName)) {
+    if (isReadOnlyTheme(oldName)) {
         qCWarning(lcGui) << "ThemeManager::renameTheme: refusing to rename "
-                            "built-in theme" << oldName;
+                            "read-only theme" << oldName;
         return false;
     }
     if (isBuiltInTheme(trimmed) || m_themePaths.contains(trimmed)) {
@@ -1253,8 +1345,8 @@ bool ThemeManager::saveCurrentThemeAs(const QString& newThemeName)
                          << newThemeName << "—" << why;
         return false;
     }
-    if (isBuiltInTheme(name)) {
-        qCWarning(lcGui) << "ThemeManager::saveCurrentThemeAs: refusing built-in name"
+    if (isReadOnlyTheme(name)) {
+        qCWarning(lcGui) << "ThemeManager::saveCurrentThemeAs: refusing reserved name"
                          << name;
         return false;
     }
@@ -1312,14 +1404,10 @@ bool ThemeManager::exportThemeToFile(const QString& themeName,
         const auto pit = m_themePaths.constFind(themeName);
         if (pit == m_themePaths.constEnd())
             return fail(QStringLiteral("Theme \"%1\" is not registered.").arg(themeName));
-        QFile src(pit.value());
-        if (!src.open(QIODevice::ReadOnly))
-            return fail(QStringLiteral("Cannot read source theme: %1").arg(src.errorString()));
-        QJsonParseError perr;
-        const auto parsed = QJsonDocument::fromJson(src.readAll(), &perr);
-        if (perr.error != QJsonParseError::NoError || !parsed.isObject())
-            return fail(QStringLiteral("Source theme is not valid JSON: %1").arg(perr.errorString()));
-        doc = parsed.object();
+        QString why;
+        doc = readThemeDocument(pit.value(), &why);
+        if (doc.isEmpty())
+            return fail(why);
     }
 
     QFile f(filePath);
@@ -1337,6 +1425,67 @@ bool ThemeManager::isImportableThemeFile(const QUrl& url)
     }
     const QString suffix = QFileInfo(url.toLocalFile()).suffix().toLower();
     return suffix == QStringLiteral("aethertheme") || suffix == QStringLiteral("json");
+}
+
+bool ThemeManager::isInstallableThemeFile(const QUrl& url)
+{
+    static const QStringList kde{QStringLiteral("colors"), QStringLiteral("gz"),
+                                 QStringLiteral("tgz"), QStringLiteral("xz"),
+                                 QStringLiteral("txz"), QStringLiteral("tar"),
+                                 QStringLiteral("zip")};
+    return isImportableThemeFile(url)
+        || (url.isLocalFile()
+            && kde.contains(QFileInfo(url.toLocalFile()).suffix().toLower()));
+}
+
+QStringList ThemeManager::installTheme(const QString& filePath, QString* errorMessage)
+{
+    if (isImportableThemeFile(QUrl::fromLocalFile(filePath))) {
+        const QString name = importThemeFromFile(filePath, errorMessage);
+        return name.isEmpty() ? QStringList() : QStringList{name};
+    }
+    QString ignored;
+    QString& error = errorMessage ? *errorMessage : ignored;
+    const QList<KdeThemeFile> themes = readKdeThemeFile(filePath, &error);
+    if (themes.isEmpty()) {
+        return {};
+    }
+    QDir().mkpath(kdeThemesDir());
+    QStringList installed;
+    for (const KdeThemeFile& theme : themes) {
+        const QString wanted = installableName(theme.name);
+        const QLatin1StringView suffix = theme.hasArtwork ? kStyleSuffix : kSchemeSuffix;
+        QString name = wanted;
+        QString path;
+        bool present = false;
+        for (int copy = 2;; ++copy) {
+            path = kdeThemesDir() + QLatin1Char('/') + name + suffix;
+            QFile existing(path);
+            // Installing the same download again just applies it.
+            present = m_themePaths.value(name) == path && existing.open(QIODevice::ReadOnly)
+                && existing.readAll() == theme.source;
+            if (present
+                || (!m_themePaths.contains(resolveThemeAlias(name)) && !existing.exists())) {
+                break;
+            }
+            name = QStringLiteral("%1 (%2)").arg(wanted).arg(copy);
+        }
+        if (!present) {
+            QSaveFile out(path);
+            if (!out.open(QIODevice::WriteOnly) || out.write(theme.source) < 0
+                || !out.commit()) {
+                error = tr("The theme could not be saved: %1").arg(out.errorString());
+                break;
+            }
+            m_themePaths.insert(name, path);
+        }
+        installed.append(name);
+    }
+    if (!installed.isEmpty() && !setActiveTheme(installed.first())) {
+        error = tr("The theme was installed but could not be applied.");
+        return {};
+    }
+    return installed;
 }
 
 QString ThemeManager::importThemeFromFile(const QString& filePath,
@@ -1405,7 +1554,7 @@ QString ThemeManager::importThemeFromFile(const QString& filePath,
     QString finalName = name;
     QString finalPath = destPath;
     int suffix = 2;
-    while (QFile::exists(finalPath)) {
+    while (QFile::exists(finalPath) || isReadOnlyTheme(finalName)) {
         finalName = QStringLiteral("%1 (%2)").arg(name).arg(suffix++);
         finalPath = userDir + QLatin1Char('/')
                   + finalName + QStringLiteral(".json");
@@ -1634,16 +1783,20 @@ QString ThemeManager::resolveFor(const QWidget* widget,
     while (it.hasNext()) {
         const QRegularExpressionMatch m = it.next();
         const QString token = m.captured(1).trimmed();
-        // {{a|b}}: `b` where no theme scope of this widget defines `a`. `b` is a
-        // token, or a hex color or number an older sheet already had.
+        // {{a|b}}: `b` where no theme scope of this widget defines `a`, and so on
+        // for {{a|b|c}}. The last is a token, or a hex color or number an older
+        // sheet had.
         const qsizetype bar = token.indexOf(QLatin1Char('|'));
         QString name = token;
         if (bar >= 0) {
             if (widget && path.isEmpty()) {
                 path = containerPathFor(widget);
             }
-            const QString first = token.first(bar).trimmed();
-            name = lookupRaw(path, first).isValid() ? first : token.sliced(bar + 1).trimmed();
+            const QStringList names = token.split(QLatin1Char('|'));
+            const auto defined = std::find_if(names.cbegin(), names.cend() - 1, [&](const QString& one) {
+                return lookupRaw(path, one.trimmed()).isValid();
+            });
+            name = defined->trimmed();
         }
         const auto fragment = [&](const QString& value) {
             return bar >= 0 && literal(value) ? value
@@ -1651,7 +1804,7 @@ QString ThemeManager::resolveFor(const QWidget* widget,
         };
         QString val = fragment(name);
         if (bar >= 0 && val.isEmpty()) {   // defined, but not a usable value
-            name = token.sliced(bar + 1).trimmed();
+            name = token.section(QLatin1Char('|'), -1).trimmed();
             val = fragment(name);
         }
         out.replace(m.capturedStart(0) + offset,

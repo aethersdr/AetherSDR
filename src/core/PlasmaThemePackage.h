@@ -4,6 +4,7 @@
 
 #include <QByteArray>
 #include <QHash>
+#include <QList>
 #include <QString>
 #include <QtGlobal>
 
@@ -32,6 +33,11 @@ public:
     static std::optional<PlasmaThemePackage> load(const QString& path, QString* error,
                                                   const PlasmaThemeLimits& limits = {});
 
+    // Every theme in the file. Store downloads often hold a light and a dark
+    // version, or one scheme per highlight color.
+    static QList<PlasmaThemePackage> loadAll(const QString& path, QString* error,
+                                             const PlasmaThemeLimits& limits = {});
+
     QString name() const { return m_name; }
     QString author() const { return m_author; }
     QString license() const { return m_license; }
@@ -45,6 +51,10 @@ public:
     const QHash<QString, QByteArray>& artwork() const { return m_artwork; }
     bool hasArtwork() const { return !m_artwork.isEmpty(); }
 
+    // A file holding this one theme: the scheme's text, or the style's archive.
+    QByteArray source() const { return m_source; }
+    bool isColorScheme() const { return m_isColorScheme; }
+
 private:
     void readMetadata(const QHash<QString, QByteArray>& files, const QString& root);
 
@@ -53,6 +63,8 @@ private:
     QString m_license;
     PlasmaColorScheme m_colors;
     QHash<QString, QByteArray> m_artwork;
+    QByteArray m_source;
+    bool m_isColorScheme{false};
 };
 
 } // namespace AetherSDR

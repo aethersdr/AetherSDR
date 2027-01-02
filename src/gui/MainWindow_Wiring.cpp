@@ -5133,9 +5133,9 @@ void MainWindow::wirePanadapter(PanadapterApplet* applet)
     m_tnfIndicatorConnection = connect(
         tnf, &TnfModel::globalEnabledChanged,
         this, [this](bool on) {
-            m_tnfIndicator->setStyleSheet(on
-                ? "QLabel { color: #00b4d8; font-weight: bold; font-size: 24px; }"
-                : "QLabel { color: #404858; font-weight: bold; font-size: 24px; }");
+            ThemeManager::instance().applyStyleSheet(m_tnfIndicator, on
+                ? "QLabel { color: {{color.status.on|#00b4d8}}; font-weight: bold; font-size: 24px; }"
+                : "QLabel { color: {{color.status.off|#404858}}; font-weight: bold; font-size: 24px; }");
             StatusIndicator::setCheckedFor(m_tnfIndicator, on);
         });
 
@@ -5144,9 +5144,9 @@ void MainWindow::wirePanadapter(PanadapterApplet* applet)
     m_fdxIndicatorConnection = connect(
         &m_radioModel, &RadioModel::infoChanged, this, [this]() {
             const bool fdx = m_radioModel.fullDuplexEnabled();
-            m_fdxIndicator->setStyleSheet(fdx
-                ? "QLabel { color: #00b4d8; font-weight: bold; font-size: 24px; }"
-                : "QLabel { color: #404858; font-weight: bold; font-size: 24px; }");
+            ThemeManager::instance().applyStyleSheet(m_fdxIndicator, fdx
+                ? "QLabel { color: {{color.status.on|#00b4d8}}; font-weight: bold; font-size: 24px; }"
+                : "QLabel { color: {{color.status.off|#404858}}; font-weight: bold; font-size: 24px; }");
             StatusIndicator::setCheckedFor(m_fdxIndicator, fdx);
         });
     connect(sw, &SpectrumWidget::tnfCreateRequested,   tnf, &TnfModel::createTnf,

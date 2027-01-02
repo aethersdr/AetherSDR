@@ -313,6 +313,12 @@ public:
     bool        deleteTheme(const QString& name);
     bool        renameTheme(const QString& oldName, const QString& newName);
     bool        isBuiltInTheme(const QString& name) const;
+    // Built-in and KDE themes: changing one means saving a copy.
+    bool        isReadOnlyTheme(const QString& name) const;
+    // A Plasma Style: it has artwork as well as colors.
+    bool        isArtworkTheme(const QString& name) const;
+    // A theme deleteTheme() accepts: not built in, and not one of Plasma's own.
+    bool        isRemovableTheme(const QString& name) const;
 
     // Is this a name we can turn into a theme FILE?  saveCurrentThemeAs() and
     // renameTheme() both enforce it and both REFUSE rather than substitute,
@@ -350,6 +356,14 @@ public:
     QString importThemeFromFile(const QString& filePath,
                                 QString* errorMessage = nullptr);
 
+    // Installs a file from store.kde.org (RFC #8394) or an .aethertheme file,
+    // and makes its first theme active. Returns every name installed: a download
+    // often holds a light and a dark version. Empty, with `errorMessage` set and
+    // the current theme still active, when the file can't be used.
+    QStringList installTheme(const QString& filePath, QString* errorMessage = nullptr);
+    // By extension only; installTheme() decides by content.
+    static bool isInstallableThemeFile(const QUrl& url);
+
 signals:
     // Fired whenever the active theme changes.  Every widget that reads
     // tokens connects here and calls update() / re-applies its stylesheet.
@@ -381,6 +395,11 @@ private:
     // Discover available themes on construction: scan :/themes/ for
     // built-ins, ~/.config/AetherSDR/themes/ for user themes.
     void scanAvailableThemes();
+    void scanKdeThemes();
+
+    // The theme document in `path`, built on the spot for a KDE theme. Empty,
+    // with a reason in `error`, when the file can't be used.
+    QJsonObject readThemeDocument(const QString& path, QString* error) const;
 
     // Load tokens from a theme file (built-in path or filesystem path)
     // into m_tokens.  Returns true on success; tokens from a failed load

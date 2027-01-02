@@ -220,44 +220,71 @@ void PlasmaThemePackage::readMetadata(const Files& files, const QString& root)
 std::optional<PlasmaThemePackage> PlasmaThemePackage::load(
     const QString& path, QString* error, const PlasmaThemeLimits& limits)
 {
+    QList<PlasmaThemePackage> themes = loadAll(path, error, limits);
+    return themes.isEmpty() ? std::nullopt : std::optional(themes.takeFirst());
+}
+
+QList<PlasmaThemePackage> PlasmaThemePackage::loadAll(
+    const QString& path, QString* error, const PlasmaThemeLimits& limits)
+{
     QString ignored;
     QString& message = error ? *error : ignored;
 
     QFile file(path);
     if (!file.open(QIODevice::ReadOnly)) {
         message = tr("The theme file could not be read.");
-        return std::nullopt;
+        return {};
     }
     const QByteArray data = file.read(limits.maxDownloadBytes + 1);
     if (data.size() > limits.maxDownloadBytes) {
         message = tr("This theme is too large to open safely.");
-        return std::nullopt;
+        return {};
     }
 
     PlasmaThemePackage theme;
+    theme.m_source = data;
     const QString fallbackName = QFileInfo(path).fileName().section(QLatin1Char('.'), 0, 0);
 
+    const auto colorScheme = [](const QByteArray& text, const QString& otherwise) {
+        PlasmaThemePackage scheme;
+        scheme.m_isColorScheme = true;
+        scheme.m_source = text;
+        if (scheme.m_colors.parse(text)) {
+            scheme.m_name = scheme.m_colors.name().isEmpty() ? otherwise
+                                                             : scheme.m_colors.name();
+        }
+        return scheme;
+    };
+
     // A bare .colors file is text; every other download is an archive.
-    if (!isArchive(data) && theme.m_colors.parse(data)) {
-        theme.m_name = theme.m_colors.name().isEmpty() ? fallbackName
-                                                       : theme.m_colors.name();
-        return theme;
+    if (!isArchive(data)) {
+        const PlasmaThemePackage scheme = colorScheme(data, fallbackName);
+        if (scheme.colors().isValid()) {
+            return {scheme};
+        }
     }
 
     Files files;
     if (!readArchive(data, limits, &files, &message)) {
-        return std::nullopt;
+        return {};
     }
 
     const std::optional<QString> root = findStyleRoot(files);
     if (!root) {
-        for (auto it = files.cbegin(); it != files.cend(); ++it) {
-            if (it.key().endsWith(QLatin1String(".colors"))
-                && theme.m_colors.parse(it.value())) {
-                theme.m_name = theme.m_colors.name().isEmpty()
-                    ? fallbackName : theme.m_colors.name();
-                return theme;
+        QStringList names = files.keys();
+        names.sort(Qt::CaseInsensitive);
+        QList<PlasmaThemePackage> schemes;
+        for (const QString& name : std::as_const(names)) {
+            if (name.endsWith(QLatin1String(".colors"))) {
+                const PlasmaThemePackage scheme =
+                    colorScheme(files.value(name), QFileInfo(name).completeBaseName());
+                if (scheme.colors().isValid()) {
+                    schemes.append(scheme);
+                }
             }
+        }
+        if (!schemes.isEmpty()) {
+            return schemes;
         }
         const bool global = std::any_of(files.keyBegin(), files.keyEnd(),
             [](const QString& name) {
@@ -268,7 +295,7 @@ std::optional<PlasmaThemePackage> PlasmaThemePackage::load(
                  "Plasma Style or color scheme instead.")
             : tr("This download has no Plasma Style or color scheme in it. Window "
                  "decorations, icons, cursors and Kvantum themes are not supported.");
-        return std::nullopt;
+        return {};
     }
 
     theme.readMetadata(files, *root);
@@ -278,7 +305,7 @@ std::optional<PlasmaThemePackage> PlasmaThemePackage::load(
     const auto colors = files.constFind(*root + QStringLiteral("colors"));
     if (colors != files.constEnd() && !theme.m_colors.parse(colors.value())) {
         message = tr("This theme's colors file is damaged.");
-        return std::nullopt;
+        return {};
     }
     for (auto it = files.cbegin(); it != files.cend(); ++it) {
         if (!it.key().startsWith(*root)) {
@@ -319,7 +346,7 @@ std::optional<PlasmaThemePackage> PlasmaThemePackage::load(
                      "of its own.");
         return {};
     }
-    return theme;
+    return {theme};
 }
 
 } // namespace AetherSDR

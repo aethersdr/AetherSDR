@@ -2020,10 +2020,21 @@ int main(int argc, char** argv)
 
             layoutBar->setMinimalMode(true);
             app.processEvents();
+            // Minimal mode hides the status bar, so this is the only "TX" on screen.
+            auto* tx = layoutBar->findChild<QLabel*>(QStringLiteral("titleBarTxIndicator"));
+            check(tx && !tx->isVisible(), "no TX light while receiving");
+            layoutBar->setTransmitting(true);
+            check(tx && tx->isVisible() && tx->text() == QStringLiteral("TX"),
+                  "minimal mode says TX while transmitting");
+            layoutBar->setTransmitting(false);
+            check(tx && !tx->isVisible(), "the TX light goes out with the transmission");
             check(!timer->sizePolicy().retainSizeWhenHidden(),
                   "minimal mode does not reserve the idle timer's slot");
             layoutBar->setMinimalMode(false);
             app.processEvents();
+            layoutBar->setTransmitting(true);
+            check(tx && !tx->isVisible(), "the status bar says TX outside minimal mode");
+            layoutBar->setTransmitting(false);
             check(timer->sizePolicy().retainSizeWhenHidden(),
                   "leaving minimal mode reserves the timer's slot again");
         }

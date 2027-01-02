@@ -111,7 +111,8 @@ This menu changes how the operator workspace is presented.
 
 - `Workspace Canvas` controls the optional canvas layout and additional canvas windows.
 - `Band Plan` controls band-plan overlays and region selection.
-- `Theme` and `Theme Editor...` select or customize the application theme.
+- `Theme` selects the application theme. `Install Theme…` in it installs a color scheme downloaded from store.kde.org; you can also drop the file on the main window.
+- `Theme Editor...` customizes the application theme.
 - `VFO Marker Size` and `VFO Filter Edge` set the defaults used by VFO markers.
 - `Single-Click to Tune` changes tuning behavior on the spectrum.
 - `Pan Follows VFO` keeps the active slice visible while tuning.

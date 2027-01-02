@@ -70,7 +70,7 @@ protected:
         if (frac > 0.0f) {
             const float w = frac * r.width();
             QRectF fill(r.right() - w, r.top() + 1.0, w, r.height() - 2.0);
-            p.fillRect(fill, QColor("#e8a540"));
+            p.fillRect(fill, tileglass::signal(this, QColor("#e8a540")));
         }
         const float tickX = r.right() - (6.0f / kMaxGr) * r.width();
         p.setPen(QPen(tileglass::color(this, "lineHi", QColor("#2a4458")), 1.0));

@@ -131,6 +131,8 @@ aether_add_test_gui_object(aether_test_theme_manager src/core/ThemeManager.cpp)
 # ThemeManager.cpp calls seedGeneratedDefaults(), which lives only here: a test
 # that takes aether_test_theme_manager takes this too, or fails to link.
 aether_add_test_gui_object(aether_test_theme_seed src/core/ThemeSeedGenerated.cpp)
+# Also needed by ThemeManager.cpp, without the archive reader behind the real one.
+target_sources(aether_test_theme_seed PRIVATE tests/fakes/KdeThemeFilesFake.cpp)
 # ── Shared app-source objects ────────────────────────────────────────────────
 # App sources many tests used to compile again each (#6214): compiled once here,
 # taken as $<TARGET_OBJECTS:...>. The desktop variant takes aethercore's and
@@ -3449,6 +3451,8 @@ add_executable(plasma_theme_package_test tests/plasma_theme_package_test.cpp)
 target_include_directories(plasma_theme_package_test PRIVATE src)
 target_link_libraries(plasma_theme_package_test PRIVATE
     aetherdesktop_support Qt6::Core Qt6::Gui Qt6::Test)
+target_compile_definitions(plasma_theme_package_test PRIVATE
+    THEME_DIR="${CMAKE_SOURCE_DIR}/resources/themes")
 add_test(NAME plasma_theme_package_test COMMAND plasma_theme_package_test)
 set_tests_properties(plasma_theme_package_test PROPERTIES
     ENVIRONMENT "QT_QPA_PLATFORM=offscreen")

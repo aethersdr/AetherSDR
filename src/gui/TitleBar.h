@@ -228,6 +228,8 @@ private:
     QString      m_updateVersion;
     void refreshUpdateBadge();
     QLabel*      m_otherTxLabel{nullptr};
+    // Our own transmit light in minimal mode, where the status bar is hidden.
+    QLabel*      m_txLabel{nullptr};
     QPushButton* m_mfBtn{nullptr};
     QPushButton* m_pcBtn{nullptr};
     QPushButton* m_speakerBtn{nullptr};

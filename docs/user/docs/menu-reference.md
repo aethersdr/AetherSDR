@@ -95,7 +95,7 @@ See [Profile Management](./profile-management.md).
 |------|-------------|
 | **Workspace Canvas ▸** | The experimental canvas shell. See [Workspace Canvas](./workspace-canvas.md). |
 | **Band Plan ▸** | Size (Off / Small / Medium / Large / Huge), **Show Spots**, and the region plan. See [Panadapter Controls](./panadapter-controls.md). |
-| **Theme ▸** | Pick a theme. See [Themes and Theme Editor](./themes-and-theme-editor.md). |
+| **Theme ▸** | Pick a theme, install one from the KDE Store with **Install Theme…**, or remove one. See [Themes and Theme Editor](./themes-and-theme-editor.md). |
 | **Theme Editor…** | Edit or create a theme. |
 | **VFO Marker Size ▸** | Default VFO marker: Off, 1 px or 3 px (default 3 px). See [VFO Widget](./vfo-widget.md). |
 | **VFO Font Size ▸** | Default VFO frequency size: Small, Medium or Large (starts at Medium on AetherSDR 2027, Small elsewhere). |

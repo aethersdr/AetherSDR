@@ -710,7 +710,7 @@ PanadapterApplet::PanadapterApplet(QWidget* parent)
     m_rttyText->setReadOnly(true);
     m_rttyText->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Expanding);
     AetherSDR::ThemeManager::instance().applyStyleSheet(m_rttyText,
-        "QTextEdit { background: {{color.tile.clear|color.background.0}}; color: {{color.accent.success}}; border: none;"
+        "QTextEdit { background: {{color.decode.ground|color.tile.clear|color.background.0}}; color: {{color.decode.ink|color.accent.success}}; border: none;"
         " font-family: monospace; font-size: 13px; font-weight: bold; }"
         "QScrollBar:vertical { width: 6px; background: {{color.tile.clear|color.background.0}}; }"
         "QScrollBar::handle:vertical { background: {{color.tile.muted|color.background.2}}; border-radius: 3px; }"
@@ -903,7 +903,7 @@ void PanadapterApplet::applyCwFont()
     // inserted runs use colour-only <span>s, so the widget font governs them.
     AetherSDR::ThemeManager::instance().applyStyleSheet(m_cwText,
         QStringLiteral(
-            "QTextEdit { background: {{color.tile.clear|color.background.0}}; color: {{color.accent.success}}; border: none;"
+            "QTextEdit { background: {{color.decode.ground|color.tile.clear|color.background.0}}; color: {{color.decode.ink|color.accent.success}}; border: none;"
             " font-family: monospace; font-size: %1px; font-weight: bold; }"
             "QScrollBar:vertical { width: 6px; background: {{color.tile.clear|color.background.0}}; }"
             "QScrollBar::handle:vertical { background: {{color.tile.muted|color.background.2}}; border-radius: 3px; }"
@@ -1847,7 +1847,8 @@ void PanadapterApplet::refreshRttyTxControls()
 void PanadapterApplet::appendRttyTxEcho(const QString& text)
 {
     QTextCharFormat format;
-    format.setForeground(ThemeManager::instance().color(m_rttyText, "color.accent.bright"));
+    format.setForeground(tileglass::kde(m_rttyText, "color.decode.own",
+        ThemeManager::instance().color(m_rttyText, "color.accent.bright")));
     QString shown = text;
     shown.remove(QLatin1Char('\r'));
     m_rttyText->moveCursor(QTextCursor::End);
@@ -2037,11 +2038,13 @@ void PanadapterApplet::setRttyStats(float level, float snrDb, bool locked)
     QString markBar;
     for (int i = 0; i < 15; ++i) {
         markBar += (i < markSegs)
-            ? QStringLiteral("<span style='color:#00cc55'>&#x2588;</span>")
+            ? QStringLiteral("<span style='color:%1'>&#x2588;</span>")
+                  .arg(tileglass::signal(this, QColor(0x00, 0xcc, 0x55)).name())
             : QStringLiteral("<span style='color:#1a3020'>&#x2588;</span>");
     }
 
-    const QString snrColor   = locked ? QStringLiteral("#00ff88") : QStringLiteral("#ff8c00");
+    const QString snrColor = tileglass::signal(
+        this, locked ? QColor(0x00, 0xff, 0x88) : QColor(0xff, 0x8c, 0x00), 4.5).name();
     const QString lockedText = locked ? QStringLiteral("LOCKED") : QStringLiteral("UNLOCK");
 
     m_rttyStatsLabel->setText(

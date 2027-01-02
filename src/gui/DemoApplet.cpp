@@ -167,7 +167,7 @@ void DemoApplet::buildUI()
     // backend->invokeExtension("sim", …). Lets the demo show AE degrading safely
     // (frozen scope, dropped slice, forced disconnect) on a click.
     auto* faultTitle = new QLabel(QStringLiteral("Fault Injection"), this);
-    ThemeManager::instance().applyStyleSheet(faultTitle, QStringLiteral("color:#f96;font-weight:bold;"));
+    ThemeManager::instance().applyStyleSheet(faultTitle, QStringLiteral("color:{{color.status.warning|#f96}};font-weight:bold;"));
     root->addWidget(faultTitle);
 
     // {label, fault-verb, optional arg}. Distinct amber styling from the noise

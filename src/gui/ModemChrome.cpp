@@ -70,7 +70,7 @@ const Palette& palette(Look look)
          {"@buttonOnText@", "{{color.meter.gainReduction}}"}, {"@buttonOnFill@", "{{color.background.tx}}"},
          {"@buttonOnEdge@", "{{color.meter.gainReduction}}"},
          {"@disabledEdge@", "{{color.canon.line}}"},
-         {"@disabledFill@", "{{color.canon.control}}"}, {"@tabCheckedText@", "{{color.canon.aqua}}"},
+         {"@disabledFill@", "{{color.canon.control}}"}, {"@tabCheckedText@", "{{color.canon.tabOnInk|color.canon.aqua}}"},
          {"@tabCheckedFill@", "{{color.canon.tabOn|color.canon.nested}}"}, {"@tabDisabledText@", "{{color.canon.muted}}"},
          {"@inputFill@", "{{color.canon.control}}"}, {"@selection@", "{{color.canon.nested}}"},
          {"@selectionTextRule@", "selection-color: {{color.canon.ink}};"},

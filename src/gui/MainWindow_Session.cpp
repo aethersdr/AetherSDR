@@ -2292,11 +2292,11 @@ void MainWindow::wireRadioModel()
             m_canonStatusBar->setTransmitting(tx);
         }
         if (tx) {
-            AetherSDR::ThemeManager::instance().applyStyleSheet(m_txIndicator, "QLabel { color: white; background: {{color.accent.danger}}; font-weight: bold; "
+            AetherSDR::ThemeManager::instance().applyStyleSheet(m_txIndicator, "QLabel { color: {{color.tx.solidInk|#ffffff}}; background: {{color.tx.solid|color.accent.danger}}; font-weight: bold; "
                 "font-size: 21px; border-radius: 4px; padding: 0px 1px; }");
         } else {
-            m_txIndicator->setStyleSheet(
-                "QLabel { color: rgba(255,255,255,128); font-weight: bold; "
+            AetherSDR::ThemeManager::instance().applyStyleSheet(m_txIndicator,
+                "QLabel { color: {{color.status.off|#80ffffff}}; font-weight: bold; "
                 "font-size: 21px; }");
         }
     });

@@ -471,7 +471,7 @@ void ClientEqCurveWidget::drawBackground(QPainter& p, const QRect& r) const
     // passed to the radio.  Drawn behind the EQ curves and analyzer.
     // Cutoffs of 0 mean "not set / RX path" — skip drawing.
     if (m_filterLowCutHz > 0 || m_filterHighCutHz > 0) {
-        QPen pen(QColor(220, 200, 80, 110));
+        QPen pen(tileglass::signal(this, QColor(220, 200, 80, 110)));
         pen.setWidth(1);
         pen.setStyle(Qt::DashLine);
         p.setPen(pen);
@@ -518,7 +518,7 @@ void ClientEqCurveWidget::drawResponse(QPainter& p, const QRect& r,
             if (i == 0) refPath.moveTo(x, y);
             else        refPath.lineTo(x, y);
         }
-        QPen refPen(QColor(220, 180, 60, 220));
+        QPen refPen(tileglass::signal(this, QColor(220, 180, 60, 220)));
         refPen.setWidth(2);
         refPen.setJoinStyle(Qt::RoundJoin);
         refPen.setCapStyle(Qt::RoundCap);
@@ -613,7 +613,7 @@ void ClientEqCurveWidget::drawResponse(QPainter& p, const QRect& r,
 
     // Per-band curves — thin stroke in the band's palette colour.
     for (int i = 0; i < bandCount; ++i) {
-        QColor c = bandColor(i);
+        QColor c = tileglass::signal(this, bandColor(i));
         c.setAlphaF(eqOn ? 0.55f : 0.18f);
         QPen pen(c);
         pen.setWidthF(1.0);
@@ -662,7 +662,7 @@ void ClientEqCurveWidget::drawResponse(QPainter& p, const QRect& r,
                            || bp.type == static_cast<int>(ClientEq::FilterType::HighPass));
         const float handleDb = isSlope ? 0.0f : bp.gainDb;
         const QPointF center(freqToX(bp.freqHz), dbToY(handleDb));
-        QColor c = bandColor(i);
+        QColor c = tileglass::signal(this, bandColor(i));
         if (!bp.enabled || !eqOn) {
             c.setAlphaF(0.35f);
         }
@@ -833,7 +833,7 @@ void ClientEqCurveWidget::paintEvent(QPaintEvent* /*ev*/)
                     peakPath.lineTo(x, y);
                 }
             }
-            QPen peakPen(QColor(220, 222, 230, 210), 1.4);
+            QPen peakPen(tileglass::signal(this, QColor(220, 222, 230, 210)), 1.4);
             peakPen.setJoinStyle(Qt::RoundJoin);
             peakPen.setCapStyle(Qt::RoundCap);
             p.setPen(peakPen);

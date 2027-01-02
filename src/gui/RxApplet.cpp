@@ -68,10 +68,14 @@
 #include <algorithm>
 #include <cmath>
 #include <limits>
+#include "TileGlass.h"
 #include "core/ThemeManager.h"
 #include "FreqLineEdit.h"
 
 // Button that paints a solid left- or right-pointing triangle.
+// Its own namespace: VfoWidget.cpp has a TriBtn too, and the linker would keep
+// only one of them.
+namespace {
 class TriBtn : public QPushButton {
 public:
     enum Dir { Left, Right };
@@ -90,19 +94,19 @@ protected:
         QPushButton::paintEvent(ev);
         QPainter p(this);
         p.setRenderHint(QPainter::Antialiasing);
-        p.setBrush(isDown() ? QColor(0, 0, 0) : QColor(0xc8, 0xd8, 0xe8));
+        const QColor pale(0xc8, 0xd8, 0xe8);
+        p.setBrush(isDown() ? AetherSDR::tileglass::kde(this, "color.canon.tabOnInk", pale)
+                            : AetherSDR::tileglass::glyph(this, pale));
         p.setPen(Qt::NoPen);
-        const int cx = width() / 2, cy = height() / 2;
-        QPolygon tri;
-        if (m_dir == Left)
-            tri << QPoint(cx - 5, cy) << QPoint(cx + 4, cy - 5) << QPoint(cx + 4, cy + 5);
-        else
-            tri << QPoint(cx + 5, cy) << QPoint(cx - 4, cy - 5) << QPoint(cx - 4, cy + 5);
-        p.drawPolygon(tri);
+        const double cx = width() / 2.0, cy = height() / 2.0;
+        const double tip = m_dir == Left ? -3.0 : 3.0;
+        const QPointF tri[] = {{cx - tip, cy - 4.0}, {cx - tip, cy + 4.0}, {cx + tip, cy}};
+        p.drawPolygon(tri, 3);
     }
 private:
     Dir m_dir;
 };
+} // namespace
 
 namespace AetherSDR {
 

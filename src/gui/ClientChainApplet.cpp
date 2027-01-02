@@ -68,7 +68,7 @@ constexpr const char* kMonPlayActiveDim =
 const QString kBypassBtnStyle = QStringLiteral(
     "QPushButton {"
     "  background: {{color.tile.key|#1a2a3a}}; border: 1px solid {{color.tile.keyEdge|#4a3020}}; border-radius: {{sizing.key.radius|3}}px;"
-    "  color: #c8a070; font-size: 10px; font-weight: bold;"
+    "  color: {{color.status.warning|#c8a070}}; font-size: 10px; font-weight: bold;"
     "  padding: 2px 10px;"
     "}"
     "QPushButton:hover { background: {{color.tile.keyHover|#3a2818}}; color: {{color.tile.warnInk|#f2c14e}};"
