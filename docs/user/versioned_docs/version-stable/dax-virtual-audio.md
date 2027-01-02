@@ -81,8 +81,8 @@ AetherSDR creates its DAX TX stream when something below asks for one. Until the
 - **The TX stream toggle.** Clicking **Not selected** creates the stream if there is none and selects it. This does not key the radio.
 - **A TCI key-up that carries audio.** The stream is created at the key-up, not when the program connects. The key-up waits for the radio to confirm the new stream, for up to three seconds.
 - **The DAX bridge on Linux and macOS.** The stream is created when **DAX** is switched on, in any mode. The **Enabled** setting is remembered, so if DAX was left on, that is about three seconds after connecting. On Windows there is no built-in bridge, so this route does not apply.
-- **A digital TX mode on Linux and macOS.** When the TX slice is in DIGU, DIGL, RTTY, DFM, NFM or NT, at connect or when it changes to one of them, the stream is created and `transmit dax` is turned on, whether or not DAX is enabled. That includes a mode change made by a TCI or CAT program.
-- **AetherSDR's own audio sources.** AetherModem (AX.25), the WSPR beacon, the voice keyer and TX Playback create it when they start a transmission. RADE creates it when RADE is switched on for a slice.
+- **A digital TX mode on Linux and macOS.** When the TX slice is in DIGU, DIGL, RTTY, DFM or NT, at connect or when it changes to one of them, the stream is created and `transmit dax` is turned on, whether or not DAX is enabled. That includes a mode change made by a TCI or CAT program. FM and NFM are voice modes: audio played into the DAX TX device is not sent there, even with **DAX** on. Use DFM for audio from software.
+- **AetherSDR's own audio sources.** AetherModem (AX.25), the WSPR beacon, the voice keyer and TX Playback create it when they start a transmission. RADE digital voice (RAD2) doesn't use DAX.
 
 Two things do not create it:
 
@@ -93,7 +93,7 @@ When the stream exists but reads **Not selected**, AetherSDR does not select it 
 
 To see which step is missing when audio is sent and no power comes out, read `txChain` in the automation bridge's `get daxtx`, or `tx_chain` in the report from **Help → Slice Troubleshooting…**. It names the first missing stage: no stream, not selected (and which client holds it), the radio's DAX source off while transmitting, the radio in receive, or the most recent audio not being sent, with the reason. If a DAX source change is pending, the report shows the last value received from the radio. WSPR requires the radio's DAX source. In a multi-client session, traffic from another TCI client leaves the transmitting client's last fault visible.
 
-On Linux and macOS, `dax_tx_mode_off` means the bridge received audio while the engine's DAX TX mode was off, or the mode switched off before the engine handled it. Check `audio_devices.dax_tx_mode` in the report. TCI restores the previous mode unless another change has taken precedence. A `rade_active` count means RADE owned transmit audio. RADE's own audio determines the verdict. A `tci_active` count means a TCI client was sending transmit audio for the current transmission, so audio played into the DAX TX device was not sent. It is sent again about 200 ms after the TCI client's audio stops. The TCI client's audio determines the verdict. The counters include earlier transmissions and receive time, while the verdict covers only the current transmission.
+On Linux and macOS, `dax_tx_mode_off` means the bridge received audio while the engine's DAX TX mode was off, or the mode switched off before the engine handled it. Check `audio_devices.dax_tx_mode` in the report. TCI restores the previous mode unless another change has taken precedence. A `rade_active` count means a [RAD2](./rade-digital-voice.md) slice was the TX slice, so audio played into the DAX TX device was not sent. It does not affect the verdict. A `tci_active` count means a TCI client was sending transmit audio for the current transmission, so audio played into the DAX TX device was not sent. It is sent again about 200 ms after the TCI client's audio stops. The TCI client's audio determines the verdict. The counters include earlier transmissions and receive time, while the verdict covers only the current transmission.
 
 ### Wiring WSJT-X (Linux and macOS)
 
@@ -137,6 +137,10 @@ For FlexRadio, AetherSDR offers **up to eight RX channels plus one TX channel**.
 
 Each RX row shows **DAX n:**, the slice currently assigned to that channel (or "—"), and a combined **level meter and gain slider**. The **TX:** row shows which slice holds transmit and the gain applied to audio coming from your program. Gains are saved per channel.
 
+Each **RX** slider attenuates the audio on that channel's DAX device: **0%** mutes it, and **100%** is unity gain, the source level with no amplification. By default each channel starts at 50%, which is about 6 dB below the source level. If your program shows too little level, raise the slider toward 100%.
+
+The RX meter shows the level after the slider on a logarithmic **-60 to 0 dBFS RMS** scale, the same scale as the [TCI Server applet's RX meters](./tci-server.md#receive-gain-and-level-metering). Half the bar is -30 dBFS RMS. The thumb shows gain, not audio level. The TX meter uses a different, linear scale, so do not compare it with the RX meters.
+
 The **DAX** button starts or stops local virtual audio routing and controls **Settings → Autostart DAX with AetherSDR**. The **TX stream** toggle separately selects or deselects AetherSDR's transmit-audio stream. Receive audio can remain enabled while that stream is deselected; TCI and built-in audio sources can use the stream with the local bridge disabled.
 
 The stream-selection row is present on every platform, including Windows:
@@ -158,12 +162,6 @@ On Windows, **DAX: Unavailable** describes AetherSDR's missing local virtual aud
 <img src="/img/screens/dax-applet.png" width="248" alt="DAX Audio applet. Receive level and gain bars for DAX 1, assigned to Slice A, and DAX 2 through DAX 8, unassigned. The TX row is assigned to Slice A. DAX is Enabled and the single TX stream toggle is Selected." />
 
 *The DAX Audio applet with the local audio bridge enabled and AetherSDR’s TX stream selected.*
-
-## Known issues
-
-- On macOS, a digital-mode program's transmit audio can reach the **AetherSDR TX** meter while the radio sends no RF ([#4554](https://github.com/aethersdr/AetherSDR/issues/4554)).
-- On macOS, DAX transmit can stop sending audio to the radio altogether until AetherSDR is restarted ([#5870](https://github.com/aethersdr/AetherSDR/issues/5870)).
-- On macOS with a FLEX-8000-series radio, DAX receive audio can come out chopped and very quiet ([#3837](https://github.com/aethersdr/AetherSDR/issues/3837)).
 
 ## Troubleshooting
 
@@ -188,7 +186,13 @@ The program sends to the wrong device, the TX slice is in a voice mode, or the w
 3. With the radio idle and your local TX slice selected, click the **TX stream** toggle. Wait for **Selected** without **Audio blocked**, then initiate a new transmission in your program.
 4. If taking is disabled, read its tooltip for the current reason. Resolve an active transmission or profile load before requesting a handoff.
 
-On a FlexRadio, **MOX** or a PTT footswitch can key a DIGU or DIGL slice. With DAX enabled in the radio's TX settings, the radio uses its selected DAX TX stream. With DAX disabled, it uses the configured mic input. On other radios, the DIGU/DIGL voice preflight still applies, with RADE digital voice exempt.
+On a FlexRadio, **MOX** uses the selected DAX TX stream when DAX is on. With DAX off, it uses the configured mic input. On other radios, the DIGU/DIGL voice preflight still applies.
+
+**If MOX works but the footswitch does not**, check [PTT Mic Override](./tx-controls.md#hardware-ptt-and-the-tx-source). On Flex firmware v4.3 and later, leave it off to send the selected DAX audio with a footswitch or mic PTT. With the override on, or on earlier firmware, hardware PTT selects the analog microphone.
+
+On macOS and Linux, AetherSDR starts feeding **AetherSDR TX** only when the radio confirms that this station is transmitting from hardware PTT alone, with DAX and the local stream already selected. Anything playing into **AetherSDR TX** can go on air while you hold PTT.
+
+Changing the PTT source, stream, TX slice, frequency, mode, TX antenna or XIT stops DAX audio even if the radio stays keyed. Starting tune, turning DAX off, loading a profile or moving to a transmit-inhibited pan also stops audio. Release PTT, verify the settings and key again.
 
 ### A DAX row is missing
 

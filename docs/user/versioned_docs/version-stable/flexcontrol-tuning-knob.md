@@ -37,11 +37,11 @@ The encoder reports its own acceleration (1–6 steps per detent depending on ho
 
 ### Wheel modes
 
-Actions whose name starts with **Wheel** do not fire once: they change what the knob does. Tap a button bound to, say, `WheelRit`, and turning the knob now adjusts RIT; the button's LED shows which mode is active. Press the knob, or tap a button bound to an ordinary action, to return the knob to tuning.
+Actions whose name starts with **Wheel** do not fire once: they change what the knob does. Tap a button bound to, say, `WheelRit`, and turning the knob now adjusts RIT; the button's LED shows which mode is active. To return the knob to tuning, tap a button bound to `WheelFrequency` or Button 1–3 bound to an ordinary action. Pressing the knob also returns it to tuning while the **Knob Button** **Tap** action is `StepUp` (the default), `None` or the wheel mode already active; with any other action, the press runs that action and the knob keeps its mode.
 
 **Master Volume** is the level you are hearing: with PC Audio on it is this computer's audio level, and with PC Audio off it is the radio's own output (line out). `WheelVolume`, `VolumeUp` and `VolumeDown` step from that level, the same one the title-bar master slider shows.
 
-> **Upgrading from an older version:** the FlexControl volume action drives **Master Volume**, not the active slice's volume. The older `WheelMasterAf` action has been merged into it, and saved bindings that use it keep working as Master Volume. Use `WheelSliceAudio` for per-slice volume ([#2925](https://github.com/aethersdr/AetherSDR/issues/2925), [#2986](https://github.com/aethersdr/AetherSDR/issues/2986)).
+> **Upgrading from an older version:** the FlexControl volume action drives **Master Volume**, not the active slice's volume. The older `WheelMasterAf` action has been merged into it, and saved bindings that use it keep working as Master Volume. Use `WheelSliceAudio` for per-slice volume.
 
 ## Using AetherControl (virtual FlexControl)
 
@@ -104,11 +104,6 @@ Radio Setup lists actions by their internal names:
 
 **ToggleApf** and **WheelApf** work in CW modes on radios that provide an audio peaking filter for the active slice.
 
-## Known issues
-
-- Pressing the knob always returns it to tuning, even when the knob button is bound to another action such as MOX ([#2350](https://github.com/aethersdr/AetherSDR/issues/2350)).
-- On Windows the FlexControl is sometimes not detected until it is unplugged and plugged back in ([#4276](https://github.com/aethersdr/AetherSDR/issues/4276)).
-
 ## Troubleshooting
 
 ### FlexControl not detected
@@ -143,7 +138,7 @@ The knob multiplies the tuning step by its acceleration (1–6×).
 The button actions may have been set to **None**, or the knob is in a wheel mode.
 
 1. Check the button actions in **Settings → Radio Setup... → Serial & Controllers → FlexControl Tuning Knob**.
-2. If the knob adjusts RIT or volume instead of tuning, it is in a wheel mode: press the knob to return it to tuning.
+2. If the knob adjusts RIT or volume instead of tuning, it is in a wheel mode: see [Wheel modes](#wheel-modes) for how to return it to tuning.
 
 ## See also
 

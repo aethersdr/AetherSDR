@@ -49,6 +49,13 @@ MIDI control exists only in builds with `HAVE_MIDI`.
 | NR Cycle | `global.nrCycle` | Trigger |   |   |
 | AGC Cycle | `global.agcCycle` | Trigger |   |   |
 | Noise Reduction | `rx.nrEnable` | Toggle |   |   |
+| NNR (Neural NR) | `rx.nnrEnable` | Toggle |   |   |
+| MNR (Apple) | `rx.mnrEnable` | Toggle |   |   |
+| BNR (NVIDIA GPU) | `rx.bnrEnable` | Toggle |   |   |
+| NRL (Leaky LMS) | `rx.nrlEnable` | Toggle |   |   |
+| NRS (Speech) | `rx.nrsEnable` | Toggle |   |   |
+| RNN (Radio Neural) | `rx.rnnEnable` | Toggle |   |   |
+| NRF (Spectral) | `rx.nrfEnable` | Toggle |   |   |
 | Filter Width 100 Hz | `rx.filterWidth100` | Trigger |   |   |
 | Filter Width 250 Hz | `rx.filterWidth250` | Trigger |   |   |
 | Filter Width 400 Hz | `rx.filterWidth400` | Trigger |   |   |
@@ -87,11 +94,15 @@ MIDI control exists only in builds with `HAVE_MIDI`.
 | TX Antenna 4 | `tx.antenna4` | Trigger |   |   |
 | Next TX Antenna | `tx.antennaNext` | Trigger |   |   |
 | ATU Memories | `tx.atuMemories` | Toggle |   |   |
+| RTTY Stop | `rtty.txStop` | Trigger |   |   |
+| RTTY Abort | `rtty.txAbort` | Trigger |   |   |
 | ACC TX Output | `tx.outputAcc` | Toggle |   |   |
 | TX1 Output | `tx.output1` | Toggle |   |   |
 | TX2 Output | `tx.output2` | Toggle |   |   |
 | TX3 Output | `tx.output3` | Toggle |   |   |
 | ATU Bypass | `tx.atuBypass` | Trigger |   |   |
+| RTTY Transmit | `rtty.transmit` | Trigger |   |   |
+| RTTY Send | `rtty.send` | Trigger |   |   |
 
 ## Phone/CW
 
@@ -159,7 +170,7 @@ MIDI control exists only in builds with `HAVE_MIDI`.
 | Headphone Volume | `global.hpVolume` | Slider | 0 to 100 |   |
 | Master Mute | `global.masterMute` | Toggle |   |   |
 | TX Button | `global.txButton` | Toggle |   |   |
-| RADE Modem | `global.rade` | Toggle |   | Only in builds with `HAVE_RADE` |
+| RADE Modem | `global.rade` | Toggle |   | Only in builds with `AETHER_ENABLE_RADE_V2` |
 | TNF Global | `global.tnfEnable` | Toggle |   |   |
 | Next Slice | `global.nextSlice` | Trigger |   |   |
 | Previous Slice | `global.prevSlice` | Trigger |   |   |
@@ -243,6 +254,7 @@ MIDI control exists only in builds with `HAVE_MIDI`.
 | Mode RTTY | `global.modeRTTY` | Trigger |   |   |
 | Mode FDVU | `global.modeFDVU` | Trigger |   |   |
 | Mode FDVL | `global.modeFDVL` | Trigger |   |   |
+| Mode RAD2 | `global.modeRAD2` | Trigger |   |   |
 
 ## Band
 

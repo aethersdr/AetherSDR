@@ -158,14 +158,9 @@ The DCD input suits interfaces such as the HaliKey Serial, whose ring contact is
 
 **Push actions:** Cycle Tuning Step, Toggle RIT on/off, Toggle XIT on/off, Toggle TX (MOX), Toggle Mute, Lock Slice, None.
 
-**Key actions:** Toggle TX (MOX), Toggle Tune, Toggle RIT/XIT on/off, Clear RIT/XIT offset, Step Size Up/Down, Toggle Mute, Toggle Slice Lock, Toggle APF, Cycle AGC Mode, Toggle Band Zoom, Toggle Segment Zoom, Next/Previous Slice, Volume Up/Down (±5), Toggle Split, Monitor TX Frequency.
+**Key actions:** Toggle TX (MOX), Toggle Tune, Toggle RIT/XIT on/off, Clear RIT/XIT offset, Step Size Up/Down, Toggle Mute, Toggle Slice Lock, Toggle APF, Cycle AGC Mode, Toggle Band Zoom, Toggle Segment Zoom, Next/Previous Slice, Volume Up/Down (±5), Toggle Split, Monitor TX Frequency, Next Filter Preset (steps through the presets shown in the RX applet, up to six).
 
 Volume Up/Down, here and on the RC-28, step the same level as the **Master Volume** encoder action.
-
-## Known issues
-
-- After an upgrade, a Griffin PowerMate can stop working until **Enable HID encoders / StreamDeck+** is ticked ([#3357](https://github.com/aethersdr/AetherSDR/issues/3357)).
-- A USB-serial PTT switch can stop working after a while until the port is closed and opened again ([#5124](https://github.com/aethersdr/AetherSDR/issues/5124)).
 
 ## Troubleshooting
 

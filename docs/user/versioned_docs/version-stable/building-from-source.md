@@ -112,7 +112,7 @@ Start with [AGENTS.md](https://github.com/aethersdr/AetherSDR/blob/main/AGENTS.m
 | `ENABLE_ASR` | ON | Copy Assist on-device speech-to-text |
 | `ENABLE_NVIDIA_AFX` | ON | BNR NVIDIA GPU noise removal (x86-64 Linux and Windows) |
 | `AETHER_FETCH_QT` | OFF | Run the Qt setup script during configure if the pinned Qt is missing |
-| `USE_SYSTEM_*` | OFF | For distribution packagers: use system zlib, libmspack, libmosquitto, RtMidi, libwhisper or SQLite instead of the bundled copies |
+| `USE_SYSTEM_*` | OFF | For distribution packagers: use system zlib, libmspack, libmosquitto, RtMidi, libwhisper, SQLite or libzstd instead of the bundled copies |
 | `LOWER_CASE_BINARY_NAME` | OFF | Lower-case executable name on Linux |
 
 Builds honor `SOURCE_DATE_EPOCH` for reproducible output.

@@ -14,13 +14,14 @@ Every color, font and size in AetherSDR comes from the active **theme**. You can
 
 *The main window in the Default Light theme.*
 
-- **Default Dark**: the standard look, and the default.
-- **Default Light**: a light theme for bright rooms.
+- **AetherSDR 2027**: the default for new installs — Canon Light title bar and footer lighting, Frosted Obsidian applet and pop-out window headers, a smooth lit 3D view without lines between the traces, Canon light meter faces, glass VFO flags, and Clear Obsidian glass on menus, windows, applets, pop-up messages, net reminders, the value shown over a slider, the color picker, AetherRX, AetherTX, the stage editors, CWX, the band stack, Copy Assist, the noise reduction pop-ups, the voice keyer, the Wideband Bandscope's graph, the Net Scheduler's table, AetherMap's status bar, the CW and RTTY decoder strips and the panadapter's button strip and panels. Drop-downs, check boxes and buttons look the same everywhere in the app. The ground behind popped-out panadapters and applets is glass too, and so are the strip behind the applets' scroll bar and the top left corner of tables with row numbers.
+- **AetherSDR 2026**: the classic flat dark look. Existing installs that used Default Dark stay on AetherSDR 2026 automatically. The OpenStreetMap credit link on maps uses the theme's accent color, so you can read it on the dark background.
+- **Default Light**: a light theme for bright rooms. AetherRX and AetherTX have light glass panes and keys here.
 - Any themes you have created or imported.
 
-The change applies immediately across the whole application.
+Colors and button icons change immediately. An open pop-up keeps its current frame until you close it. Reopen it to use the new theme’s frame. On glass, the title bar has only a **Close** button. You can still drag the edges of resizable pop-ups. The panadapter background isn't part of the theme: every theme uses the same default until you choose your own (see [Panadapter Controls](./panadapter-controls.md)).
 
-In both built-in themes, checked green toggles such as **Enable** in the CAT applet use a text contrast ratio of at least 4.5:1. If you customize a theme, check the label against the checked background as well as the unchecked one.
+In the built-in themes, checked toggles such as **Enable** in the CAT applet use a text contrast ratio of at least 4.5:1. If you customize a theme, check the label against the checked background as well as the unchecked one.
 
 ## Using the Theme Editor
 
@@ -36,7 +37,7 @@ Edits are saved as you make them.
 
 ### Built-in themes are protected
 
-Default Dark and Default Light can't be changed, renamed or deleted. When you edit a built-in theme, the editor asks you to **Save As** a copy (suggested name "My &lt;theme name>") and your changes go there. Deleting the theme you are using switches back to Default Dark.
+AetherSDR 2027, AetherSDR 2026 and Default Light can't be changed, renamed or deleted. When you edit a built-in theme, the editor asks you to **Save As** a copy (suggested name "My &lt;theme name>") and your changes go there. Deleting the theme you are using switches back to AetherSDR 2027.
 
 ### Sharing theme files
 
@@ -51,7 +52,7 @@ Themes cover the whole interface, including:
 - **Slice colors**: the default colors for slices A–H (see [Slice Colors](./slice-colors.md)).
 - **Waterfall color schemes**: the palettes chosen under the panadapter's **Display → Scheme** (see [Panadapter Controls](./panadapter-controls.md)). Switching theme or scheme recolors the waterfall already on screen, including scrollback.
 - **Windows with no title bar** (About, AetherRX, AetherTX and the other windows with rounded corners and a round close button) use the `color.canon.*` tokens. Inside AetherRX and AetherTX, the theme's `canon` scope points the usual background, text, border, accent, knob and slider tokens at them.
-- **Selected text in shared window fields and tables**, including editable drop-downs, number fields and time fields, uses `color.canon.ink` on `color.canon.nested`, keeping selections readable in Default Light and Default Dark. A few windows, such as Profile Manager, keep their own cyan selection.
+- **Selected text in shared window fields and tables**, including editable drop-downs, number fields and time fields, uses `color.canon.ink` on `color.canon.nested`, keeping selections readable in Default Light, AetherSDR 2026 and AetherSDR 2027. A few windows, such as Profile Manager, keep their own cyan selection.
 - The 7- and 14-segment display fonts used for frequency readouts (the DSEG fonts, under the SIL Open Font License).
 
 Analog meter faces have their own **Face theme** choice on each meter (see [Meters](./meters.md)).
@@ -79,17 +80,42 @@ Contributors writing new interface code take every color from theme tokens rathe
 
 ### Import says the theme matches a built-in theme name
 
-The theme file's `"name"` field is Default Dark or Default Light. Built-in names are reserved, and a user theme with one of them is ignored.
+The theme file's `"name"` field matches a built-in theme (`AetherSDR 2027`, `AetherSDR 2026`, `Default Dark` or `Default Light`). Built-in names are reserved, and a user theme with one of them is ignored.
 
 1. Open the theme file in a text editor and change its `"name"` field to a new name.
 2. Import it again with **Theme actions → Import from file…**.
 
-### Your edits to Default Dark or Default Light went into a new theme
+### Your edits to a built-in theme went into a new theme
 
 Built-in themes are protected, so the editor saved your changes to a copy named "My &lt;theme name>".
 
 1. Pick the copy from **View → Theme** to use it.
 2. Rename it with **Theme actions → Rename theme…** if you like.
+
+### A panel ignores colors you set in your own theme
+
+Some panels now read their colors from a different scope, so colors a custom theme set in the old scope no longer reach them:
+
+| Part of the app | Old scope | New scope |
+|---|---|---|
+| CWX panel | `panel/cwx` | `applet/cwx` |
+| Band stack | `panel/bandStack` | `applet/bandStack` |
+| Voice keyer | `panel/dvk` | `applet/dvk` |
+| Station name in the status bar | `statusbar` | `applet/station` |
+| Buttons on messages over the panadapter | `spectrum` | `applet/message` |
+| Wideband Bandscope's graph, only on themes with glass menus | `dialog/bandscope` | `applet/bandscope` |
+
+1. Pick your theme from **View → Theme**, then open **View → Theme Editor…**.
+2. In **Scope**, choose the old scope and note the colors you changed.
+3. Choose the new scope and set the same colors there.
+
+### A color you set on a copy of AetherSDR 2027 changes nothing
+
+The glass parts of AetherSDR 2027 take most of their colors from tokens whose names start with `color.tile.`, which Theme Editor doesn't list yet. You can set them in the theme's file. For example, to change the text in the radios list that opens from the **⋯** button in the title bar:
+
+1. Save your theme with **Theme actions → Export to file…** and open the file in a text editor.
+2. Go to `scopes` → `root` → `scopes` → `applet` → `scopes`. Add `"radios": { "tokens": { "color.tile.ink": "#be1234" } }` there, with your color.
+3. Save the file and load it with **Theme actions → Import from file…**.
 
 ## See also
 

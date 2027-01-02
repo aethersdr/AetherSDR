@@ -16,7 +16,7 @@ AetherSDR gives you two layers of noise mitigation. The **radio-side** filters r
 
 The in-app guide **Help → Understanding Noise Cancellation...** covers the same ground for newcomers.
 
-<img src="/img/screens/aetherrx.png" width="720" alt="AetherRX window. The left column lists the receive chain stages AetherNR (selected), Gate, EQ, Compressor, Tube, Exciter and Final Output, each with an enable box, with REC, PLAY, a settings gear and BYPASS at the bottom. The right side shows the noise-reduction method tabs NR2, NR4, MNR, DFNR, RN2, BNR and NNR, the NR2 gain method and noise estimation options, post-processing toggles, mask sliders, and a status line reading METHOD No method running." />
+<img src="/img/screens/aetherrx.png" width="720" alt="AetherRX with AetherNR selected in the receive chain on the left. The right pane shows the noise reduction methods and NR2 settings. REC, PLAY, Settings and BYPASS are below the chain." />
 
 *The AetherRX window: the receive processing chain on the left, the selected stage's settings on the right.*
 
@@ -141,14 +141,14 @@ An adaptive filter that detects and cancels correlated tone interference. Best f
 
 FFT-based spectral notch filter that identifies and removes stable tone noise. Best for power supply hum, transformer buzz, grounding-related tones, or spurs.
 
-*Available on all Flex Radios.*
+*Available on all Flex Radios with SmartSDR+.*
 
 ### NRF — Noise Reduction Filter
 **Purpose:** Reduce steady background noise using frequency-domain processing.
 
 Spectral subtraction estimates and removes broadband noise from each frequency bin. Best for constant hiss, fan noise, or environmental hum.
 
-*Available on FLEX-8000 (BigBend) and Aurora series only.*
+*Available on FLEX-8000 (BigBend) and Aurora series only, with SmartSDR+.*
 
 ### NRS — Noise Reduction Speech
 **Purpose:** Improve speech clarity by lowering noise most aggressively between words.
@@ -157,14 +157,14 @@ Spectral subtraction combined with Voice Activity Detection (VAD). Best for SSB/
 
 The **NRS** amount slider ranges from **0 to 50** on SmartSDR **4.3.16 and later**, and **0 to 100** on older firmware. AetherSDR updates the range when the radio identifies its firmware. Unknown firmware uses 0 to 100 until the radio's information reply identifies it. Automatic LAN reconnects retain the selected radio's last known firmware range. Radio-reported levels remain authoritative; a range update does not change the radio's level. If the radio reports a level above the slider's maximum, the numeric readout retains that level; activating the slider's maximum with the mouse or **End** requests the permitted maximum.
 
-*Available on FLEX-8000 (BigBend) and Aurora series only.*
+*Available on FLEX-8000 (BigBend) and Aurora series only, with SmartSDR+.*
 
 ### RNN — Recurrent Neural Network Suppression
 **Purpose:** AI-based removal of complex or varying noise while keeping speech natural.
 
 Deep-learning model that separates speech from noise across time and frequency. Best for mixed or changing noise sources — fans, equipment, electrical noise, band noise.
 
-*Available on FLEX-8000 (BigBend) and Aurora series only.*
+*Available on FLEX-8000 (BigBend) and Aurora series only, with SmartSDR+.*
 
 ### APF — Audio Peaking Filter
 Narrow bandpass filter centered on the CW pitch frequency. Enhances CW signals by attenuating everything outside the peak. Adjustable level (0-100). Only available in CW mode; the level slider is inactive until APF is engaged.
@@ -185,15 +185,16 @@ When you recall a band-stack bookmark, saved WNB values are applied only if the 
 All client-side methods live in **AetherRX**, on its **AetherNR** tab. Open it with **Tools → AetherRX...** or the **AetherRX** button on the VFO flag's DSP tab. That button lights up whenever a client NR method is running.
 
 - The **method row** picks one of NR2, NR4, MNR, DFNR, RN2, BNR or NNR; the page below it holds that method's settings. Methods that are not available on your computer or in your build are disabled with a tooltip explaining why.
-- A status strip shows the active method and its key setting.
+- The picture shows the received audio **before** (thin) and **after** (bold) the method, one spectrum over the other. The gold area between them is what was **removed**, and the number is how much quieter the audio is between words. The dashed lines are your receive filter. With no method running, it shows the received audio alone.
 - **BYPASS**, at the foot of the AetherRX window beside the settings gear, suppresses every receive stage at once, AetherNR included. Click it again to restore what was on. Use it to A/B processed and unprocessed audio.
-- The **NR Cycle** action (Off → NR → NR2 → NR4 → DFNR) can be bound to a key under **Settings → Configure Shortcuts...** or to a MIDI control. On radios other than FlexRadio it skips the radio-side NR and goes straight to NR2.
+- The **NR Cycle** action (Off → NR → NR2 → NR4 → DFNR) can be bound to a key under **Settings → Configure Shortcuts...** or to a MIDI control. Where the radio offers no NR of its own in the slice's mode, it skips that step and goes straight to NR2.
+- Every individual radio-side (**NR**, **NRL**, **NRS**, **RNN**, **NRF**) and client-side (**NR2**, **RN2**, **NR4**, **DFNR**, **NNR**, **MNR**, **BNR**) noise reduction method also has an unbound toggle action in **Settings → Configure Shortcuts...** (under **DSP**) and in **MIDI Mapping** (under **RX**). Actions that are unavailable for your current platform, build, radio or mode announce a refusal in the status bar instead of silently doing nothing.
 - AetherRX profiles save the active NR method together with the rest of the receive chain. See [Aetherial Audio](./aetherial-audio.md).
 
 ### Rules that apply to all seven
 
 - **One at a time.** Selecting any client method turns off the one that was running. Any client method can be stacked with any radio-side filter.
-- **Automatic mode protection.** The client methods run automatically in USB, LSB, DSB, AM, AME, SAM, FM, NFM, FMN, WFM and WBFM (where supported by your radio). An audible slice in any other mode switches the selected method off, including CW, RTTY, DIGU/DIGL, Flex D-STAR (DSTR), FM data (DFM), FreeDV and DRM. The selected method returns when every audible slice is compatible. The method button and status strip show whether it is running. Muted, zero-volume and parked slices do not trigger this rule. Explicitly selecting a method while restricted overrides the automatic rule until the mix becomes compatible again. For noise help in CW, use the radio's NR and ANF.
+- **Automatic mode protection.** The client methods run automatically in USB, LSB, DSB, AM, AME, SAM, FM, NFM, FMN, WFM and WBFM (where supported by your radio). An audible slice in any other mode switches the selected method off, including CW, RTTY, DIGU/DIGL, Flex D-STAR (DSTR), FM data (DFM), FreeDV and DRM. The selected method returns when every audible slice is compatible. The method button and the picture show whether it is running. Muted, zero-volume and parked slices do not trigger this rule. Explicitly selecting a method while restricted overrides the automatic rule until the mix becomes compatible again. NNR is the exception when every audible slice is CW: it keeps running on its CW-trained models. If voice and CW slices are audible together it switches off like the others, because the radio sends one mixed stream and one model cannot serve both. For noise help in CW, use NNR or the radio's NR and ANF.
 - **Stereo.** Each method runs one instance per audio channel, so a hard pan lands instantly and diversity keeps each antenna in its own ear.
 
 ### NR2 — Spectral Noise Reduction
@@ -224,7 +225,7 @@ Unlike the radio's RNN (which runs on BigBend/Aurora FPGAs), RN2 runs on your PC
 
 **When to use:** quick cleanup with no setup; SSB voice in noisy conditions; FLEX-6000 radios without radio-side RNN. If it clips very weak signals, try DFNR or NR2.
 
-RN2 is also available on the transmit side, in AetherTX's Gate toolbar; the Noise Floor setting affects receive only.
+RN2 is also available on the transmit side, on AetherTX's **Tube** page; the Noise Floor setting affects receive only.
 
 ### NR4 — SpecBleach Spectral Denoiser
 **Purpose:** Advanced spectral noise reduction with psychoacoustic masking and a learned noise profile.
@@ -240,11 +241,11 @@ NR4 is powered by Luciano Dato's open-source `libspecbleach` library. It spends 
 ### NNR — WDSP Neural Noise Reduction
 **Purpose:** Neural noise reduction trained specifically on off-air HF — over a hundred noise recordings from real receivers, with speech passed through an SSB transmit chain before mixing.
 
-NNR comes from the WDSP library. It is meant for voice: it treats a steady carrier as noise and removes it.
+NNR comes from the WDSP library. Its voice models treat a steady carrier as noise and remove it, so when every audible slice is CW it switches to the CW-trained models.
 
 **Settings:**
 - **Strength** — how far NNR may attenuate each frequency bin. The marker on the slider shows the default; lower settings leave more real band noise in place, which often sounds more natural.
-- **Model** — **Standard** (the default, about 13 % of one CPU core) or **Premium** (measurably better at poor signal-to-noise, about twice the CPU; not suitable for a Raspberry Pi).
+- **Model** — **Standard** (the default, about 13 % of one CPU core) or **Premium** (measurably better at poor signal-to-noise, about twice the CPU; not suitable for a Raspberry Pi). When every audible slice is CW, NNR uses the matching CW-trained model instead, with no setting to change, and unlike the other client-side methods it stays on. A muted or zero-volume slice does not count. With voice and CW slices audible together, NNR switches off until one of them is muted or changes mode. KiwiSDR receive audio has its own NNR, which follows the mode of the slice each receiver is assigned to.
 - **Advanced** — Alpha, Knee, Tau, Max gain, Attack and Release. WDSP leaves these undocumented; the defaults are a good place to stay.
 
 **Tips:**
@@ -318,15 +319,15 @@ On non-macOS builds MNR is disabled with an explanatory tooltip.
 | **MNR** | Apple MMSE-Wiener | Steady background noise | Client (CPU, macOS only) |
 | **ANF** | Auto Notch Filter | Single persistent tone | All radios |
 | **NRL** | Noise Reduction Leaky | Random band noise, background hiss | All radios |
-| **NRS** | Noise Reduction Speech | Background noise during voice | BigBend + Aurora |
-| **RNN** | Recurrent Neural Network | Complex/varying noise (AI-based) | BigBend + Aurora |
-| **NRF** | Noise Reduction Filter | Steady broadband noise | BigBend + Aurora |
+| **NRS** | Noise Reduction Speech | Background noise during voice | BigBend + Aurora, SmartSDR+ |
+| **RNN** | Recurrent Neural Network | Complex/varying noise (AI-based) | BigBend + Aurora, SmartSDR+ |
+| **NRF** | Noise Reduction Filter | Steady broadband noise | BigBend + Aurora, SmartSDR+ |
 | **ANFL** | Adaptive Notch Filter (Leaky) | Steady tones, power-line hum | All radios |
-| **ANFT** | Adaptive Notch Filter (FFT) | Multiple narrowband tones (up to 5) | All radios |
+| **ANFT** | Adaptive Notch Filter (FFT) | Multiple narrowband tones (up to 5) | All radios, SmartSDR+ |
 | **APF** | Audio Peaking Filter | CW signal enhancement | All radios (CW mode only) |
 | **WNB** | Wideband Noise Blanker | Wideband impulse noise | All radios |
 
-"All radios", "BigBend" and "Aurora" in this table refer to FlexRadio models.
+"All radios", "BigBend" and "Aurora" in this table refer to FlexRadio models. On a FlexRadio, a filter the model does not have, or a "SmartSDR+" filter the radio reports it is not licensed for, is dimmed and its tooltip gives the reason.
 
 ### Mode-dependent availability
 
@@ -340,12 +341,6 @@ The seven client-side methods automatically switch off when an audible slice use
 | **DIGU/DIGL** | NR, NB, NRL, NRS, RNN, NRF | ANF, ANFL, ANFT |
 | **FM/NFM** | Hidden (OPT tab replaces DSP) | All |
 
-## Known issues
-
-- NR2 can sound scratchy or produce clicks and artifacts on voice ([#632](https://github.com/aethersdr/AetherSDR/issues/632)).
-- NNR's **Premium** model makes receive audio choppy and broken up; the **Standard** model does not ([#5989](https://github.com/aethersdr/AetherSDR/issues/5989)).
-- DFNR can switch itself back on in every profile after you turn it off and save the profile ([#4018](https://github.com/aethersdr/AetherSDR/issues/4018)).
-
 ## Troubleshooting
 
 ### Client-side noise reduction makes no difference
@@ -357,10 +352,10 @@ You are listening through the radio's own outputs (line out, headphone jack or f
 
 ### A client-side method turns itself off, or its button is unavailable
 
-The client-side methods automatically switch off for audible CW, digital and unrecognized modes. Muting that slice or returning it to a compatible mode restores the selected method. A method can also be disabled because your computer or build doesn't support it; its tooltip says why.
+The client-side methods automatically switch off for audible CW, digital and unrecognized modes. NNR is the exception when every audible slice is CW: it stays on and uses its CW-trained models. A voice and CW mix still switches it off. Muting that slice or returning it to a compatible mode restores the selected method. A method can also be disabled because your computer or build doesn't support it; its tooltip says why.
 
 1. Switch back to a compatible mode (listed above) to make the methods available again.
-2. In CW, use the radio's NR and ANF instead.
+2. In CW, use NNR, or the radio's NR and ANF.
 3. If the method is disabled in a voice mode, hover over it in the AetherNR method row and read the tooltip. For BNR see [BNR GPU Noise Removal](./bnr-gpu-noise-removal.md); NR4 needs a build with `libspecbleach`; MNR is macOS only.
 
 ### NNR sounds worse than no noise reduction

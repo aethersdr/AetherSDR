@@ -7,7 +7,7 @@ description: "When something isn't working, AetherSDR has several built-in tools
 When something isn't working, AetherSDR has several built-in tools for capturing what happened and turning it into a useful report:
 
 - **Help → Support & Diagnostics...**: log categories and a live log viewer
-- **Help → File an Issue...**: builds a support bundle and opens a pre-filled GitHub bug report
+- **Help → File an Issue...**: helps you write a bug report, then builds a support bundle and opens a pre-filled GitHub issue
 - **Help → Submit your Idea... 💡**: an AI-assisted reporter for feature requests and conceptual bugs
 - **Help → Slice Troubleshooting...**: a guided check for slice problems
 - **Tools → Runtime Monitor...**, **Tools → Network Diagnostics...** and **Tools → Radio Health...**: see [Runtime Monitor](./runtime-monitor.md)
@@ -59,10 +59,17 @@ Each log line starts with the time, severity, and category. Line breaks inside a
 
 **Help → File an Issue...**:
 
-1. **Builds a support bundle**: a timestamped zip, `support-bundle-<date>-<time>.zip`, in the `logs/support/` folder. Its contents are listed under [Support bundle contents](#support-bundle-contents).
-2. **Copies an AI prompt** to your clipboard, pre-filled with your AetherSDR version, Qt version, OS and radio, and opens a dialog with buttons for **Claude**, **ChatGPT**, **Gemini**, **Grok** and **Perplexity**. Paste the prompt into the AI, describe what went wrong, and it writes a structured bug report.
-3. **Submit Bug Report** opens GitHub's bug-report form, pre-filled with your system and radio details and a redacted tail of the recent log. If the log tail is too long for the link, it is put on your clipboard instead.
-4. Drag the support bundle into the GitHub form.
+1. Click **Claude**, **ChatGPT**, **Gemini**, **Grok** or **Perplexity**. That copies a prompt to your clipboard, pre-filled with your AetherSDR version, Qt version, OS and radio, and opens the AI in your browser. The window stays open. Nothing is copied until you click.
+2. Paste the prompt into the AI and describe what went wrong. It writes a structured bug report.
+3. Copy the report, come back to AetherSDR and paste it into the report field. You can also write the description yourself, or leave the field empty and fill in the GitHub form.
+4. Click **Submit Bug Report**. It saves a support bundle, `support-bundle-<date>-<time>.zip`, in the `logs/support/` folder and opens that folder. It also opens a GitHub issue pre-filled with your report, your system and radio details and a redacted tail of the recent log. A `### Title:` line at the top of the report becomes the issue title. Clicking it again in the same window reuses the bundle. Its contents are listed under [Support bundle contents](#support-bundle-contents).
+5. Drag the support bundle onto the large text box on the GitHub page, or click **Paste, drop, or click to add files** below it.
+
+If the report is too long for the link, the log tail is left out first; the support bundle has the full log. If it is still too long, AetherSDR copies the report to your clipboard and tells you to paste it into the GitHub form, including when your browser could not be opened.
+
+The report you paste is redacted the same way as the log (see [What is redacted](#what-is-redacted)) before it goes into the link. That includes the address part of every link in it: `https://github.com/...` arrives as `https://***REDACTED***/...`, so fix any links you need on the GitHub page. A four-part version number written right after *firmware* or *version* (`firmware 3.10.15.0`) is kept.
+
+Closing the window while the report field holds text asks first, because the text would be lost. **Cancel** is the default.
 
 When connected to a Hermes-Lite 2, the pre-filled form also includes a **Hermes-Lite 2** section: gateware, the configured board variant, IQ sample rate, receiver count, TX modulator, open-slice modes, packet-loss and DSP counters, and the TX pacing fault state. Values the backend has not reported are omitted. The board variant is your configured hardware choice; it is not detected from the radio. These extra details appear in the issue form; the support-email bundle uses its existing fields.
 
@@ -116,7 +123,12 @@ For a crash, also attach the crash report your operating system kept: `coredumpc
 | **Audio Summary** | `aether.audio.summary` | Audio routing and device summaries for support logs |
 | **VITA-49** | `aether.vita49` | UDP packet routing: FFT, waterfall, meters, DAX. Missing audio, FFT, waterfall and meter packets are logged as `VITA-49 sequence errors` after the short reorder wait; DAX logs arrival-order breaks. Each stream logs at most once every 10 seconds. |
 | **DSP** | `aether.dsp` | Client noise reduction and CW decoder processing |
-| **RADE** | `aether.rade` | FreeDV RADE digital voice |
+| **RADE** | `aether.rade` | FreeDV RADE digital voice: registration, sync and SNR |
+| **RADE V2 codec** | `aether.radev2.codec` | RAD2 codec start-up and the end of each over |
+| **RADE V2 text** | `aether.radev2.text` | Every RAD2 callsign text sent and received, repeats included |
+| **Flex waveform** | `aether.flex.waveform` | Registering RAD2 with the radio |
+| **Flex waveform RX** | `aether.flex.waveform.rx` | RAD2 receive stream, including missing packets |
+| **Flex waveform TX** | `aether.flex.waveform.tx` | RAD2 transmit: keying, the end of each over and unkeying |
 | **SmartLink** | `aether.smartlink` | SmartLink sign-in, TLS tunnel, WAN streaming |
 | **TCI / CAT / rigctld** | `aether.cat` | TCI server (slice and DAX arming, TX audio summary), rigctld TCP servers, PTY virtual serial ports |
 | **DAX** | `aether.dax` | Virtual audio bridge (PipeWire / CoreAudio) |
@@ -141,6 +153,7 @@ For a crash, also attach the crash report your operating system kept: `coredumpc
 | **Automation Bridge** | `aether.automation` | The agent automation bridge |
 | **External Services** | `aether.network` | Failed requests to external services (update check, QRZ, maps, propagation, radar, KiwiSDR list), once per service, host, error and HTTP status, with any TLS errors. Addresses are logged as `scheme://host` only. |
 | **QRZ Lookup** | `aether.qrz` | QRZ.com lookups and cache |
+| **FT8/FT4** | `aether.ft8ft4` | The FT8/FT4 tool: decoder start/stop and errors always; every decode and stage timing when ticked |
 | **AetherClock** | `aether.clock` | WWV/WWVB time-signal decoder |
 | **Hermes-Lite 2** / **Hermes-Lite 2 TX** | `aether.hl2`, `aether.hl2.tx` | HL2 backend; the TX category is high-rate transmit telemetry |
 | **ANAN Protocol 2** | `aether.anan.p2` | ANAN-G2 Protocol 2 session |
@@ -194,10 +207,6 @@ For anything else, prefer the checkboxes in **Help → Support & Diagnostics...*
 | `settings.txt` | The same sanitized dump as **Export Sanitized...**: every password and token removed, your home directory shown as `~` in folder and file paths, and radio serials kept only to their last group. It also includes any settings-store notice, scrubbed the same way. See [Settings and Backups](./settings-and-backups.md). |
 | `enabled-categories.txt` | Which log categories were on |
 
-## Known issues
-
-None currently documented.
-
 ## Troubleshooting
 
 ### The log has no detail about your problem
@@ -210,10 +219,7 @@ The relevant log category is off, so only its warnings and errors were recorded.
 
 ### The GitHub bug report form has no log tail
 
-The log tail was too long to fit in the link, so AetherSDR put it on your clipboard instead.
-
-1. Paste the clipboard into the GitHub form.
-2. Drag the support bundle from `logs/support/` into the form as well.
+The log tail was too long to fit in the link. The support bundle contains the full log: drag it from `logs/support/` onto the large text box on the GitHub page.
 
 ### You can't find the support bundle
 

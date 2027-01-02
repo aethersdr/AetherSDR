@@ -53,7 +53,7 @@ CW settings, kept as named profiles on radios running SmartSDR v4.3.16 or later.
 
 On each profile tab:
 
-<img src="/img/screens/profile-manager.png" width="460" alt="Profile Manager window with a round close button in its top-right corner and tabs Global, Transmit, Microphone, CW and Auto-Save, on Global. A New Profile Name field sits above Load, Save and Delete buttons, and a list of the radio's global profiles: 20m CW, 20m Phone, 40m Phone, 80m Phone, BCSO, macOS_default_Profile, NIRG, SO2RDefault and VHF." />
+<img src="/img/screens/profile-manager.png" width="460" alt="Profile Manager window with a round close button in its top-right corner and tabs Global, Transmit, Microphone, CW and Auto-Save, on Global. A New Profile Name field sits above Load, Save and Delete buttons, and a list of the radio's global profiles, holding SO2RDefault." />
 
 *The Profile Manager, listing the global profiles stored in the radio.*
 
@@ -130,12 +130,6 @@ Profile operations are carried out by the radio with these commands:
 - `profile transmit create "name"` / `save` / `delete`
 - `profile mic create "name"` / `save` / `delete`
 - `profile cw load "name"` / `create` / `delete` / `reset` (SmartSDR v4.3.16 or later)
-
-## Known issues
-
-- An export that is interrupted or invalid can replace an existing backup file and still report success ([#5620](https://github.com/aethersdr/AetherSDR/issues/5620)).
-- After repeated global profile changes, panadapter **FFT Auto** can stop adjusting the noise floor while still showing as on, until you turn it off and on again ([#3186](https://github.com/aethersdr/AetherSDR/issues/3186)).
-- DFNR can come back on after you turn it off, and saving a profile does not keep it off, because it runs in AetherSDR and is not stored in radio profiles ([#4018](https://github.com/aethersdr/AetherSDR/issues/4018)).
 
 ## Troubleshooting
 

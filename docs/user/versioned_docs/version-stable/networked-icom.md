@@ -82,7 +82,7 @@ Disconnect immediately clears buffered CW text. AetherSDR checks the power setti
 
 AetherSDR treats an Icom differently from a FlexRadio:
 
-- **The radio is authoritative.** It remembers its own frequency, mode and filter. AetherSDR reads the radio's state and levels when it connects and never pushes saved state onto it. The one thing it initializes is the scope mode, described under [Panadapter scope modes](#panadapter-scope-modes).
+- **The radio is authoritative.** It remembers its own frequency, mode and filter. AetherSDR reads the radio's state and levels when it connects and never pushes saved state onto it. For supported models it initializes the scope mode as described under [Panadapter scope modes](#panadapter-scope-modes), and routes voice and data modulation inputs over the network for the session as described under [PC Audio and data modes](#pc-audio-and-data-modes).
 - **Unknown models fail closed.** Each verified model has its own command profile. A control that has not been proven on a model is hidden, and a radio AetherSDR does not recognize gets no panadapter and no transmit, rather than guessed defaults.
 
 What you can do:
@@ -92,7 +92,7 @@ What you can do:
 - **Filters:** the radio's real IF width is read back, the filter buttons are ordered narrow to wide for the mode, twin PBT is supported, and TX low/high cut follow what the model supports. On receivers with saved FIL slots, dragging a passband edge, a CAT or TCI width change, and a memory recall that sets a passband can update the saved width. On single-receiver models such as the IC-705, pressing a **FIL** button can also restore the factory width for that slot. Adaptive RX fitting is unavailable on those receivers to protect their stored widths.
 - **Status bar:** the radio's **Network Radio Name** (the name set in its network settings) is shown, separate from model and callsign.
 - **Radio Health** (**Tools → Radio Health...**) shows the radio's modulation inputs and levels.
-- **Decoders:** the CW, RTTY and AetherClock decoders work. The CW decoder opens in CW.
+- **Decoders:** the CW decoder opens in CW. The AetherClock decoder is available. In the radio's native **RTTY** and **RTTYR** modes, set mark and shift on the radio. AetherSDR has no readback of those tones, so the controls are dimmed, the panadapter shows the carrier, and the two-tone indicator and automatic RTTY decoder stay off.
 - **Memory channels** use AetherSDR's shared bank on this computer, and the radio's own memories can be read in on models that support it. The IC-9700's radio memories are read-only.
 
 ### Panadapter scope modes
@@ -119,9 +119,21 @@ Tuning works the same way as on other radios: click, drag the tuned-frequency ma
 
 ### PC Audio and data modes
 
-The **PC Audio** toggle chooses the radio's DATA OFF modulation input: **WLAN** on the IC-705, **LAN** on the IC-7300MK2, and **MIC** when PC Audio is off. The radio's DATA MOD setting is left alone. On a model AetherSDR cannot verify, the toggle refuses.
+When connected to a supported networked Icom while the transmitter is confirmed idle, AetherSDR reads the radio's current modulation inputs first and selects the model's network source (**WLAN** on the IC-705; **LAN** on the IC-7300MK2, IC-9700, IC-7610, IC-7760 and IC-7850/7851):
 
-**DIGU**, **DIGL** and **DFM** set the radio's DATA flag, so transmit audio comes from the computer, not the microphone. If the radio's modulation input is wrong, AetherSDR tells you what to change.
+- **DATA OFF MOD** (voice) is moved to the network source when **PC Audio** is on. With **PC Audio** off at connect, **DATA OFF MOD** is left alone.
+- **DATA MOD** (digital modes) is moved to the network source on single-receiver models (IC-705, IC-7300MK2 and IC-9700). On dual-receiver models with **DATA1–3 MOD** (IC-7610, IC-7760 and IC-7850/7851), only the **DATA** input used by the transmitting receiver is changed, when a DATA mode is active; on those three models, automatic modulation routing follows their CI-V guides and is **not hardware-confirmed**.
+- Any input already set to **WLAN** or **LAN** is left untouched and is not changed at disconnect.
+- On orderly disconnect, including app quit and before standby, AetherSDR waits for the transmitter to be idle. It checks each input it changed and restores the original value only if the radio still reports the network source. It checks for idle again immediately before each restore and reads back each restored value. The originals stay in memory for this session only.
+- If you change an input on the radio's front panel or from another app during the session, AetherSDR stops owning that input, will not automatically change it again in that session, and will not overwrite it on disconnect.
+- If a write is refused, a restore cannot be confirmed, or the network link drops mid-session, AetherSDR warns naming the affected input and the front-panel menu (**MENU > SET > Connectors > MOD Input**, where both **DATA OFF MOD** and **DATA MOD** / **DATA1–3 MOD** can be restored).
+- To keep physical inputs (**MIC**, **USB**, **ACC**) unchanged for a specific radio, clear **Automatically select network modulation input (LAN/WLAN)** under **Radio Setup → Audio** while connected to that radio (on by default, stored per radio). This cancels pending automatic changes. Inputs already switched to the network source are still checked for restoration at disconnect. If a modulation input still needs the network source after an opt-out or a refused write, AetherSDR names the control or front-panel menu that fixes it.
+
+The **PC Audio** toggle controls whether this computer supplies voice audio. Clicking **PC Audio** on selects the network source in **DATA OFF MOD**. Clicking it off restores the previous input (or **MIC** if none was captured). If you change the input on the radio and then turn **PC Audio** on again, AetherSDR uses your latest input for restoration. Clicking **PC Audio** never changes **DATA MOD**. On a model without a modulation profile, automatic setup and the toggle refuse.
+
+**DIGU**, **DIGL**, **DFM** and **DAM** set the radio's DATA flag, so transmit audio comes from the computer, not the microphone. If the radio's modulation input is wrong, AetherSDR tells you what to change.
+
+**RTTY** and **RTTYR** select native FSK with DATA off. The receive filter is below the carrier in RTTY and above it in RTTYR. Changing the width or dragging the RX EQ cutoffs keeps the filter on that sideband.
 
 With PC Audio off, the Aetherial Audio TX controls are replaced by a note that names the fix.
 
@@ -132,6 +144,8 @@ WSJT-X and similar programs work through the [TCI Server](./tci-server.md): FT8 
 ### CW text: CWK
 
 Click **CWK** in the status bar to open the [CWX Panel](./cwx-panel.md). The radio's CI-V keyer sends the text. In CW mode the radio transmits it when **BK-IN** is on or the radio is already transmitting.
+
+**Setup** shows the radio's [eight CW memories](./cwx-panel.md#icom-cw-memories) (**M1–M8**, mapped to **F1–F8**). Each editor stays dimmed until the radio reports its text. A memory longer than 30 characters is shown in full and is read-only. **CWK** cannot send it.
 
 The IC-705 and IC-7300MK2 support **CWK**. On the original IC-7300, IC-9700, IC-7610, IC-7760, IC-7850/7851 and IC-905, CWK is experimental and follows Icom's CI-V guides. It is **not hardware-confirmed** on those models. The receive-only IC-7110 has no CWK.
 
@@ -169,10 +183,11 @@ to appear outside FM.
 
 ### Antenna tuner
 
-On the IC-705 and IC-7300MK2, AetherSDR checks tuner status about every
-three seconds during a tune. If the radio refuses a status check while idle,
-AetherSDR checks again in about a minute. You can still use **ATU** during
-that wait. AetherSDR never starts a tune automatically to retry a status check.
+During a tune, AetherSDR checks tuner status about once a second, including
+while transmitting. On the IC-705 and IC-7300MK2, if the radio refuses a status
+check while idle, AetherSDR checks again in about a minute. You can still use
+**ATU** during that wait. AetherSDR never starts a tune automatically to retry
+a status check.
 
 ### Controllers
 
@@ -221,7 +236,8 @@ For speaker audio, select **AF** in the radio's **Wi-Fi AF/IF Output** menu. Aet
 
 ### IC-9700
 
-- The **Mode** selector offers **USB**, **LSB**, **CW**, **CWL** (reverse CW), **AM**, **FM**, **DFM**, **DIGU** and **DIGL** for the radio.
+- AetherSDR receives mono audio from the IC-9700. The **L/R** balance slider is dimmed in both the **RX** applet and the slice flag's **Audio** tab.
+- The **Mode** selector offers **USB**, **LSB**, **CW**, **CWL** (reverse CW), **AM**, **DAM**, **FM**, **DFM**, **DIGU**, **DIGL**, **RTTY** and **RTTYR** for the radio.
 - Three bands with their own power ceilings (100 / 75 / 10 W).
 - CTCSS (TX and RX), DTCS, dial-lock sync, supply voltage, PA drain current, continuous compression and LAN MOD level. The **COMP** slider runs 0–100, with a numeric readout.
 - If CI-V stalls, AetherSDR tries a bounded automatic recovery before a full reconnect.
@@ -238,6 +254,12 @@ Each pan uses its radio's native 689-bin scope, with the same frequency edges
 for spectrum and waterfall. Opening SUB preserves MAIN's selected scope mode
 and both receiver frequencies. Reopening SUB retains its last scope mode.
 
+With **CI-V Transceive** enabled, AetherSDR follows the tuning knob once the
+radio confirms which receiver is moving. When you stop, AetherSDR checks both
+receivers again. Without recent Transceive updates, it checks the frequency
+and mode every two seconds for MAIN and active SUB, and every four seconds
+for an inactive SUB.
+
 Closing SUB removes its local audio and returns MAIN's default monitor to both
 speakers. If opening SUB enabled Dualwatch, closing it turns Dualwatch off after
 radio confirmation. A Dualwatch setting explicitly enabled by the operator is
@@ -251,8 +273,10 @@ reading their contents before any write. A second move made before the radio
 shows the first is handled as on the other models: each pan keeps the latest
 window you asked for until the radio shows it or the wait runs out. Normal
 disconnect waits for readback of the saved presets and selections before
-closing the transport. A lost connection cannot guarantee that restoration
-reaches the radio.
+closing the transport. The wait ends when there are no more replies to
+expect, after five seconds without a matching reply, or after twelve seconds
+in total. If the connection drops or the wait times out, some presets or
+selections may remain changed.
 
 The IC-7851 profile targets the modern 689-bin / 200-unit format documented in
 the firmware 1.40/1.41 supplements. CI-V identity does not provide an exact
@@ -300,9 +324,13 @@ tuning leaves transmit routing unchanged. The radio's split setting determines
 the transmit receiver. The VFO card's **TX** button selects MAIN (split off) or
 SUB (split on) without keying PTT. The card changes after radio readback, and
 keying waits while the selection is unconfirmed. Actual transmit frequency is read back from the
-radio. Configure **LAN** as the modulation source for the DATA mode you use;
-DATA1, DATA2 and DATA3 have separate radio settings. **PC Audio** changes DATA
-OFF input only when requested. Radio Health names the active DATA variant;
+radio. DATA1, DATA2 and DATA3 have separate radio modulation settings; while
+idle and not opted out, AetherSDR automatically switches only the **DATA**
+variant active on the transmitting receiver to **LAN** when first used and
+restores it on orderly disconnect (automatic modulation routing on the IC-7610,
+IC-7760 and IC-7850/7851 follows their CI-V guides and is **not
+hardware-confirmed**). **PC Audio** changes DATA
+OFF input only. Radio Health names the active DATA variant;
 the source warning checks that variant, so D1 on USB does not imply D2 is also
 on USB. **IC-7760 transmit is enabled from its CI-V guide using the shared
 IC-7610 transmit path; it is not yet confirmed on hardware.** The IC-7851
@@ -325,6 +353,19 @@ change also cancels a pending TX picker selection for the former TX receiver.
 Antenna routing follows Icom's CI-V guides and is not yet hardware-confirmed
 on the IC-7610 or IC-7760.
 
+On the IC-7610 (firmware 1.41 or later) and IC-7760, AetherSDR reads the
+radio's native **Digital Pre-Distortion (DPD)** state and shows a **DPD**
+toggle in the **TX** applet (replacing the **APD** label) once the radio
+confirms support. The button reflects the radio's confirmed enable state,
+tracks front-panel changes, and follows radio-forced off transitions when you
+switch to a mode other than SSB, SSB-D, AM or AM-D, an unadjusted band, or a
+frequency outside the adjusted range, without replaying a saved client
+preference. DPD calibration stays on the radio. The IC-7851 does not have
+native DPD. If older IC-7610 firmware refuses the initial query, AetherSDR
+does not offer DPD. After a successful read, a later refusal leaves the last
+confirmed state in place and polling continues. DPD control follows Icom's
+CI-V guides and has not been verified on IC-7610 or IC-7760 hardware.
+
 On the IC-7851, the attenuator offers **OFF** and 3 dB steps through 21 dB.
 The meters use the radio's 200 W power scale, 30 dB compression scale and
 15 A drain current scale. The supply gauge shows the 48 V rail with marks
@@ -344,13 +385,15 @@ radio never reported as transmitting.
 - Arbitrary extra receivers or panadapters beyond the model’s fixed hardware.
 - Anything a model has not been proven to support: those controls are hidden, dimmed with a reason, or refuse with a notice.
 
-## Known issues
-
-- On the IC-7300MK2, transmit audio drops out for about a third of a second roughly every 1.2 seconds while the radio stays keyed ([#6169](https://github.com/aethersdr/AetherSDR/issues/6169)).
-- On the IC-9700, the panadapter trace can sit on the bottom line and look blank on a quiet band with the preamp off ([#4814](https://github.com/aethersdr/AetherSDR/issues/4814)).
-- In Scroll-F, the IC-7300MK2 sends no scope data while it is transmitting, so the panadapter freezes for the length of a transmission; in Center it keeps sweeping ([#6168](https://github.com/aethersdr/AetherSDR/issues/6168)).
-
 ## Troubleshooting
+
+### The IC-9700 panadapter shows a flat line near the bottom
+
+On a quiet band the radio can send a full sweep of zeros. The panadapter leaves
+5 dB below the scope's lowest level so the trace stays visible. Check the RF gain,
+preamp and scope reference level on the radio. If the trace changes when you
+adjust the reference level, the scope is still streaming. The IC-9700’s dBm
+scale remains an estimate.
 
 ### The radio is currently in use by another client
 
@@ -401,12 +444,13 @@ AetherSDR does not wake the radio unless you ask it to.
 2. For a custom CI-V address, also pick the model in **Icom CI-V:**.
 3. On an IC-705, make sure the radio is still on your Wi-Fi network in standby; a radio that has dropped off the network cannot be woken.
 
-### Data-mode transmit warns about the modulation input
+### Data-mode or voice transmit warns about the modulation input
 
-The radio's modulation input does not match the PC Audio setting.
+The radio's **DATA OFF MOD** or **DATA MOD** (**DATA1–3 MOD** on dual-receiver models) input is not set to the network source — for example, because automatic modulation routing is turned off for this radio, a write was refused, or the input was changed on the front panel during the session.
 
-1. Toggle **PC Audio** off and on to select the right input.
-2. Or set it on the radio's front panel: MENU > SET > Connectors > MOD Input (WLAN on the IC-705, LAN on the IC-7300MK2).
+1. For voice (**DATA OFF MOD**): toggle **PC Audio** off and on, or set **DATA OFF MOD** on the radio's front panel under **MENU > SET > Connectors > MOD Input** (**WLAN** on the IC-705, **LAN** on Ethernet models).
+2. For digital modes (**DATA MOD** or **DATA1–3 MOD**): **PC Audio** changes **DATA OFF MOD** only. Set **DATA MOD** (or the active **DATA1–3 MOD** variant) to **WLAN** or **LAN** under **MENU > SET > Connectors > MOD Input**, or enable **Automatically select network modulation input (LAN/WLAN)** under **Radio Setup → Audio** and reconnect.
+3. If an unplanned network drop left the radio on **WLAN** or **LAN**, restore **DATA OFF MOD** and **DATA MOD** (**DATA1–3 MOD**) from **MENU > SET > Connectors > MOD Input** on the radio's front panel.
 
 ## See also
 

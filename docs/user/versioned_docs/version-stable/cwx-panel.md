@@ -19,7 +19,7 @@ The CWX (CW Transmit) panel sends Morse code typed on your keyboard or stored in
 - **Mode:** CWX keys the **transmit slice**, so it is available when the TX slice is in **CW** or **CWL**. The indicator is grayed out otherwise, and switching the TX slice out of CW closes the panel.
 - **Radio support:** the indicator is **hidden** on radios without a radio-side CW text keyer (for example the [Hermes-Lite 2](./hermes-lite-2.md)), and the panel closes with it.
 - The IC-705 and IC-7300MK2 support **CWK**. On the original IC-7300, IC-9700, IC-7610, IC-7760, IC-7850/7851 and IC-905, CWK is experimental. It follows Icom's CI-V guides and is **not hardware-confirmed**. The receive-only IC-7110 has no CWK.
-- In CW mode, an Icom transmits the text when **BK-IN** is on or the radio is already transmitting. **CWK** accepts up to 30 characters per message at 6–48 WPM. Only **Send** is available because the CI-V keyer has no live typing or stored macros.
+- In CW mode, an Icom transmits the text when **BK-IN** is on or the radio is already transmitting. **CWK** sends up to 30 characters per message at 6–48 WPM. **Setup** shows the radio's eight [CW memories](#icom-cw-memories). **Live**, **Delay**, **QSK**, **Step** and **F9–F12** are dimmed. Hover over a dimmed control to see why.
 
 ## Using the CWX panel
 
@@ -49,11 +49,29 @@ When the CWX queue empties, AetherSDR releases its text-send intent. A separatel
 
 Text is not automatically resent after a lost connection. Reconnect before starting a new send.
 
+### Practice mode
+
+**Practice** is a button on its own row above **Send**, **Live** and **Setup**. Use it to practise sending without going on the air. While it is on:
+
+- Text from **Send**, **Live** and the F1–F12 macros plays only as **local sidetone**, at the panel's speed, with `+` and `-` speed changes working as usual. Nothing is sent to the radio's CW keyer and the transmitter is not keyed.
+- The entry box gets an amber border and reads "PRACTICE: no TX, sidetone only".
+- It covers everything that sends CWX text, including F1–F12 with the panel closed and other programs that send CW over TCI, rigctl or SmartCAT. Those programs are not told the text was held back, so a logger believes it transmitted when only your sidetone played.
+- **Backspace** in **Live** cuts the sidetone and sends nothing. **Escape** still clears the radio's CWX queue, so it can always abort.
+- **Speed** still changes the radio's keyer speed. That is a setting, not a transmission.
+
+Things to know:
+
+- Practice needs the radio's **Sidetone** turned on, because the sidetone is its only output. With sidetone off, nothing audible plays.
+- Turning Practice on does **not** stop text that is already queued on the radio. That text keeps sending while the panel shows "no TX". Press **Escape** first if a message is still going out.
+- Practice is **not saved**. It is off every time AetherSDR starts, and it turns itself off if you connect a radio that has no CW text keyer, where the panel is hidden.
+- Practised messages appear as history bubbles like sent ones, so the history does not show what went on the air.
+- It plays through the local keyer, which exists once a radio is connected. The [demo radio](./demo-mode.md) has no CW text keyer, so the panel is hidden there.
+
 ### Macros and shortcuts
 
 | Key | Action |
 |---|---|
-| **F1–F12** | Send the matching macro. Works app-wide while the TX slice is in CW/CWL, even with the panel closed. |
+| **F1–F12** | Send the matching macro (F1–F8 on Icom memory keyers; sidetone only in [Practice mode](#practice-mode)). Works app-wide while the TX slice is in CW/CWL, even with the panel closed. |
 | **Escape** | Abort the CW being sent |
 
 F1–F12 follow the transmit slice's mode: in CW they fire CWX macros, in voice modes they play DVK recordings (see [DVK Panel](./dvk-panel.md)), and only one of the two responds. CWX macros 1–12 can also be assigned to FlexControl, MIDI and other controller buttons.
@@ -77,7 +95,7 @@ Where `{CALL}` applies:
 - Text sent by another program over TCI or MQTT is keyed as received.
 - AetherSDR keeps a `{CALL}` macro as you wrote it, for this radio, on this computer. The radio's own slot holds the text without `{CALL}` (`{CALL} 5NN TU` is stored as `5NN TU`), so SmartSDR, a Maestro or AetherSDR on another computer plays that macro without the call.
 - If the radio's slot is changed from another client, AetherSDR shows the radio's text. Your `{CALL}` version is kept and is shown again if the slot holds the same text once more; editing the macro in AetherSDR replaces it.
-- A macro fired in the first moments after connecting, before the radio has reported its macro texts, is played by the radio as stored, without the call.
+- On FlexRadio, a macro fired before the radio has reported its macro texts plays as stored, without the call. On Icom, wait for the memory to load and press the key again.
 
 ### Keyboard and MIDI keying (local iambic keyer)
 
@@ -116,9 +134,21 @@ To watch your own sending, turn on the **TX** decode of the [CW Decoder](./cw-de
 |---|---|
 | **Send** | Type text and send it. Sent text appears as history bubbles above the entry line. |
 | **Live** | Characters are keyed as you type them. |
-| **Setup** | Delay, QSK, speed step and the twelve F1–F12 macros. |
+| **Setup** | Delay, QSK, speed step and the twelve F1–F12 macros on FlexRadio. On Icom, read and edit M1–M8. |
+
+### Icom CW memories
+
+Open **CWK** to load **M1–M8** from the radio. In **Setup**, each editor stays dimmed until its memory arrives. Reopen **Setup** to retry missing slots. **F1–F8** send the corresponding memories only after they load. AetherSDR waits for the radio to confirm each edit before using the new text.
+
+If a memory exceeds 30 characters, **CWK** dims its text and disables its **F** button. You can scroll through and copy all 70 characters. Use the radio to edit or send a long memory. AetherSDR also refuses to send a message that exceeds 30 characters after filling in `{CALL}`.
+
+For stored memories, use letters, digits, spaces and `/`, `?`, `,`, `.`, `@`, `^` or `*`. The radio can store the contest marker `*`, but **CWK** cannot send it. Characters such as `+` and `=` work in **Send** and are refused in a memory.
+
+If you type an unsupported character or exceed the limit, the status bar explains why the edit was not saved. Your draft stays in the field so you can correct it. If you leave the field without correcting it, the last confirmed text returns.
 
 ### Setup settings
+
+These settings apply to FlexRadio.
 
 | Setting | What it does |
 |---|---|
@@ -135,21 +165,17 @@ To watch your own sending, turn on the **TX** decode of the [CW Decoder](./cw-de
 
 On FlexRadio with SmartSDR 4.3 firmware, double quotation marks (`"`) are preserved in **Send**, **Live**, and stored macros, including macros received from the radio. Enter them directly; no escaping is needed. Quotation-mark handling is unverified on earlier firmware.
 
-The legend under the macros lists the special characters:
+The FlexRadio legend under the macros lists the special characters.
 
 - **Prosigns:** `=` (BT), `+` (AR), `(` (KN), `&` (BK), `$` (SK)
 - **Speed changes:** `+word` sends that word faster, `-word` slower; `++` / `--` change by twice the step. A `+` or `-` only counts as a speed prefix at the start of a word — a standalone `+` is still AR.
 - **DX call:** `{CALL}` is replaced by the call in the **DX call** box (see [The DX call placeholder](#the-dx-call-placeholder)).
 
-## Known issues
-
-- Receive audio can go silent after a CW transmission and only return after a **TUNE** cycle ([#5312](https://github.com/aethersdr/AetherSDR/issues/5312)).
-
 ## Troubleshooting
 
 ### Receive audio goes silent for about a minute after sending CWX
 
-On FLEX firmware v4.2.18, a CWX break-in delay of 0 makes the radio mute all receive audio for roughly 70 seconds after CWX text is sent. The panadapter keeps running, but audio, the CW decoder and the S-meter go dead. This is a firmware defect, fixed in v4.2.20 ([#5945](https://github.com/aethersdr/AetherSDR/issues/5945)).
+On FLEX firmware v4.2.18, a CWX break-in delay of 0 makes the radio mute all receive audio for roughly 70 seconds after CWX text is sent. The panadapter keeps running, but audio, the CW decoder and the S-meter go dead. This is a firmware defect, fixed in v4.2.20.
 
 1. Update the radio to firmware v4.2.20 or later. See [Firmware Update](./firmware-update.md).
 

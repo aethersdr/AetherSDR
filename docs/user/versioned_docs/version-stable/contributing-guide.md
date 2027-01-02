@@ -61,7 +61,7 @@ These docs live in the AetherSDR repository under [`docs/user/docs/`](https://gi
 
 ## Reporting bugs
 
-The fastest path is **Help → File an Issue...** inside AetherSDR. It builds a support bundle, copies an AI prompt to your clipboard, and opens GitHub's bug-report form pre-filled with your system details and a redacted log tail. See [Support and Logging](./support-and-logging.md) for log categories and privacy notes, and [Troubleshooting](./troubleshooting.md) for how to attach a crash report.
+The fastest path is **Help → File an Issue...** inside AetherSDR. Pick an AI to copy a prompt with your system details, paste the report it writes back into the window, and click **Submit Bug Report**. AetherSDR builds a support bundle and opens a GitHub issue pre-filled with your report, your system details and a redacted log tail. See [Support and Logging](./support-and-logging.md) for log categories and privacy notes, and [Troubleshooting](./troubleshooting.md) for how to attach a crash report.
 
 The support bundle includes `audio-devices.json` with the TX audio route and DAX TX chain verdict to help diagnose missing digital transmit audio.
 

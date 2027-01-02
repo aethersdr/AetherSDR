@@ -114,6 +114,14 @@ Thin lines across the waterfall at clock boundaries, each labeled with its UTC t
 
 Drag the divider between the spectrum and the waterfall to resize them. The split is remembered.
 
+### FlexRadio native waterfall
+
+During receive, AetherSDR compares nearby waterfall rows when the center frequency or zoom changes. This also applies when the radio or another client recenters the panadapter. The correction runs automatically on FlexRadio models with a native waterfall. It has been verified only on the FLEX-6700. There is no setting to turn it off.
+
+- When signals still line up with the previous center, AetherSDR can realign them and reduce extra copies in the live display and scrollback. A new signal can briefly look like a copy. If a signal seems to disappear, stop panning and check the incoming rows at that frequency.
+- During a zoom, AetherSDR reduces misplaced dots and short bands of uneven brightness. With hardware auto black, the display can keep the previous black level for a fraction of a second while the radio updates its estimate. The radio's settings stay unchanged.
+- Older rows stay blank at the edges where the radio did not capture those frequencies.
+
 ### dBm scale
 
 - **Drag** the scale up or down to shift the reference level.
@@ -125,7 +133,9 @@ Drag the divider between the spectrum and the waterfall to resize them. The spli
 
 **Display → 3D VIEW → Spectrum: 3D Stacked Trace** turns the spectrum into a perspective surface built from recent traces receding into the distance. Ridge height is measured from the noise floor and colored from floor to peak, and single-frame impulse bursts are rejected. The waterfall, scales and every overlay (spots, memories, markers, band plan) still draw as normal, and the dBm scale stays on the right as a full-height axis. It works on KiwiSDR sources too, and uses the GPU where available (see [GPU Rendering](./gpu-rendering.md)).
 
-Each time you switch from 2D to 3D, the surface starts empty and fills one row per waterfall update. Slower waterfall rates take longer to fill the 96 rows. Switching back to 2D releases the 3D surface and its scrollback.
+On the **AetherSDR 2027** theme the traces join into one smooth, lit surface without lines between them. Small noise differences are averaged over the last few rows, so a very weak signal that has just appeared can look slightly lower than in the 2D trace. With most radios, on every theme, the 3D view also drops spikes that last a single row, so a new signal shows from its second row. The other themes draw each trace with its outline, as in the picture.
+
+Each time you switch from 2D to 3D, the surface starts empty and fills one row per waterfall update. It holds 96 rows by default and up to 384 with **3D History** at 400; slower waterfall rates take longer to fill them. Where the 3D view is drawn without the graphics card, it stays at 96. The 3D view has no scrollback, and switching back to 2D releases it.
 
 <img src="/img/screens/pan-3d-stacked-trace.png" width="1340" alt="Panadapter in 3D Stacked Trace mode. Above the frequency scale from 14.150 to 14.350 MHz, successive spectrum traces are stacked into a blue landscape that recedes towards the top, with SSB signals standing out as green ridges running back in time. The slice A VFO flag sits at 14.250.000." />
 
@@ -172,13 +182,36 @@ When a slice is outside the visible span, an indicator at the edge shows its let
 
 ### Mini-Pan
 
-**Mini-Pan** is a narrow, K4-style spectrum of the active slice in an applet (button **MINI**, off by default). It shows a ±5 kHz window by default, or ±10 kHz; right-click it to choose. The window is centered on the slice's passband (on SSB that is offset from the carrier); a hairline and readout mark the carrier.
+**Mini-Pan** is a narrow, K4-style spectrum of the active slice in an applet (button **MINI**, off by default). It shows a ±5 kHz window by default, or ±3 or ±10 kHz; right-click it to choose. The window is centered on the slice's passband (on SSB that is offset from the carrier); a hairline and readout mark the carrier.
 
-It re-uses the main panadapter's data, so it uses no extra radio panadapter or slice, and its detail follows the main pan's zoom. It is an applet rather than a menu item so it is available in Minimal Mode; float it from its title bar to keep it on top of a logging program.
+It re-uses the main panadapter's data, so it uses no extra radio panadapter or slice, and its detail follows the main pan's zoom: zoom the main pan in for a finer mini-pan. It is an applet rather than a menu item so it is available in Minimal Mode; float it from its title bar to keep it on top of a logging program.
 
 <img src="/img/screens/mini-pan-applet.png" width="248" alt="Mini-Pan applet. A small spectrum display spans -5.0 kHz to +5.0 kHz around the slice frequency 14.250000, with the receive passband shaded in teal and a spectrum trace along the bottom." />
 
 *The Mini-Pan applet: a small spectrum view of the slice's passband.*
+
+#### Mini-Pan settings
+
+Click the gear in the applet's title bar to open **Mini-Pan Settings**. The window can stay open while you operate, and changes apply at once. These settings belong to the mini-pan alone: changing them does not affect a panadapter, and changing a panadapter's smoothing, colors or grid does not affect the mini-pan. The first time you use it, the mini-pan copies the main pan's colors, line, fill, **Heat Map** and **Grid**.
+
+<img src="/img/screens/mini-pan-settings.png" width="300" alt="Mini-Pan Settings window with three groups. View: span buttons ±3 kHz, ±5 kHz (selected) and ±10 kHz, with Heat Map and Grid ticked. Averaging and smoothing: sliders for FFT AVG (Off, with a Wt Avg check box), FFT FPS (60), FFT Smooth (Off) and De-comb Hz (Off). Trace and scale: FFT Line (1.0) and FFT Fill (70), each with a color button, Peak Hold with a color button and On unticked (10 dB/s, dimmed because it is off), Max Scale in dBm with Fixed off, and FFT Floor (75), dimmed because Auto is off. A Reset to Defaults button is at the bottom right." />
+
+*Mini-Pan Settings, opened from the gear in the applet's title bar.*
+
+| Control | Range / default | What it does |
+|---------|-----------------|-------------|
+| **±3 kHz / ±5 kHz / ±10 kHz** | ±5 kHz | The span, the same choice as on the right-click menu. |
+| **Heat Map**, **Grid** | On | As on the Display panel. |
+| **FFT AVG** | Off–100, default Off | Averages the mini-pan over time. The main pan's **FFT AVG** is already in the data the mini-pan receives, so the two add up; set the main pan's to 0 for the mini-pan's to have full control. |
+| **Wt Avg** | Off | Averages in dB instead of power, so the trace settles sooner after a signal stops. Needs **FFT AVG** on. |
+| **FFT FPS** | 5–60, default 60 | The most frames per second the mini-pan draws. It never draws faster than the main pan's **FFT FPS**. |
+| **FFT Smooth** | Off–16 px, default Off | Smooths across frequency, in mini-pan pixels, so it does not change with the main pan's zoom. |
+| **De-comb Hz** | Off–600 Hz, default Off | As on the Display panel. |
+| **FFT Line**, **FFT Fill** | 1.0 px, 70 | Trace thickness and fill opacity, each with a color button. |
+| **Peak Hold** + **On** | Hold–60 dB/s, default 10; off | With **On** ticked, draws a line at the highest recent level on each frequency. It is amber unless you pick another color with the color button. The slider sets how fast it falls; at **Hold** it never falls. Turn it off and on again to clear it. |
+| **Max Scale** + **Fixed** | -120 to 20 dBm; Fixed off | The signal level at the top of the mini-pan. Lower it to make weak signals taller. Moving the slider turns on **Fixed**; with it off, the top follows the main pan's dBm scale. If you set it at or below the noise floor, **FFT Floor Auto** can't hold its height. |
+| **FFT Floor** + **Auto** | 1–99, default 75; Auto off | With **Auto** on, keeps the noise floor at this height (% from top). With it off, the bottom of the mini-pan follows the main pan's dBm scale. |
+| **Reset to Defaults** | | Resets every setting in this window. |
 
 ### Band applet
 
@@ -241,6 +274,19 @@ radio status. Enabling full duplex does not start a transmission.
 
 *The status bar on a FlexRadio: feature indicators, radio and firmware, nickname, GPS, CPU, PA telemetry, network quality, TUN and TX indicators and the UTC clock.*
 
+### Changing the status bar clock
+
+Right-click the date or time at the right end of the status bar. From the keyboard, press **Tab** to reach the clock, then press the **Menu** key or **Shift+F10**.
+
+- Under **Time zone**, choose **UTC** (default) or **Local** for your computer’s time zone. The date follows that zone and keeps your regional date order.
+- Under **Format**, choose **24-hour** (default) or **12-hour (AM/PM)**. UTC appears as `19:42:08Z` or `7:42:08 PM UTC`. Local time has no suffix.
+- Under **Separator**, choose **Steady (:)** (default), **Flashing (:)** or **Alternating (: / ·)**. Both animated modes change once per second. **Flashing (:)** shows the colon for one second and hides it for the next. **Alternating (: / ·)** shows a middle dot instead of a blank. When seconds are visible, both separators change together. The digits stay in place.
+- Clear **Show seconds** to display hours and minutes only. Seconds are on by default.
+
+Changes take effect immediately. AetherSDR remembers these choices on this computer across radios. They affect only the status bar clock.
+
+The clock uses the computer’s time when GPS time is unavailable. When GPS becomes usable again, the clock accounts for time elapsed since the last report. If the receiver supplies only a time of day, AetherSDR uses the UTC date closest to the computer’s clock before converting to local time.
+
 ## Using the applet panel
 
 The applet panel holds the radio controls (S-Meter, RX, TX, Phone, P/CW, EQ and many more).
@@ -262,11 +308,11 @@ The top row of the panel holds **five favorite buttons** (by default VU, PWR, RX
 
 > **Upgrading from an older version:** your favorites and drawer are kept as you arranged them, and the new **BAND** button is added after your last button. Use **Customize Button Bar** to move it.
 
-<img src="/img/screens/customize-button-bar.png" width="440" alt="Customize Button Bar dialog. A note explains that the top five active buttons fill the row and the rest live in the drawer, while hidden buttons and their applets are disabled. The Active list holds VU, PWR, RX, TX and P/CW, a Favorites divider, then LOCK, PHN, EQ, WAV, VUDU, CAT, DAX, TCI, IQ, MTR, PROF, SS, MQTT and CTR2. The Hidden list is empty, with arrow buttons between the lists and OK and Cancel at the bottom." />
+<img src="/img/screens/customize-button-bar.png" width="440" alt="Customize Button Bar dialog with Active and Hidden lists. The Favorites divider separates the first five buttons from the drawer buttons. Arrows move buttons between lists and change their order." />
 
 *Customize Button Bar: choose which applet buttons are favorites and which go in the drawer.*
 
-<img src="/img/screens/applet-button-bar-drawer.png" width="260" alt="The top of the applet panel. The first row holds VU, PWR, RX, TX, P/CW and the drawer button, now an up arrow. The open drawer below lists LOCK, PHN, EQ, WAV, VUDU, CAT, DAX, TCI, IQ, MTR, PROF, MQTT, CTR2, CLK, MINI, KSDR, RADE, HLTH, GHE, AG and TUN, with VU, RX, TX, P/CW, PHN, EQ and WAV lit." />
+<img src="/img/screens/applet-button-bar-drawer.png" width="260" alt="Applet panel with the drawer expanded beneath VU, PWR, RX, TX and P/CW. The up arrow closes the drawer. VU, RX, TX, P/CW, PHN, EQ and WAV are lit." />
 
 *The applet button bar with its drawer open. Lit buttons are applets that are showing.*
 
@@ -324,17 +370,29 @@ On a Flex radio, a band change that AetherSDR sends to a pan (a band button, a m
 | Control | Range / default | What it does |
 |---------|-----------------|-------------|
 | **NB Blank** + **Off/On** | 5–95, default 15 | Suppresses impulse-noise stripes in the waterfall. Higher values blank less. |
+| **Scrollback** + **Off/On** | 1–20 minutes, default On at 20 min | How much waterfall history to keep for [scrolling back](#waterfall-scrollback). Shortening it drops the oldest rows when you release the slider. **Off** keeps no history and stores the rows on screen in 16-bit. |
 | **Black Level** + **Off / SW / HW** | 0–100, default 50 | Waterfall black point. The button cycles automatic black level: **SW** estimates the noise floor in AetherSDR and the slider sets the offset from it; **HW** uses the radio's own level (FlexRadio only; other radios cycle Off ↔ SW); **Off** is manual. |
 | **WtrFall Gain** | 0–100, default 50 | Waterfall color gain. |
 | **WtrFall Rate** | 1–100, default 100 | Scroll speed: 1 is slowest, 100 fastest. With **Link Rates** on, it sets every open pan, and so does dragging the waterfall time scale. |
+
+##### Waterfall scrollback
+
+With **Scrollback** on, drag the waterfall time scale to look back through the history, and click **LIVE** to return. Rows are stored in 8-bit after black level and gain are applied, so changing **Black Level** or **WtrFall Gain** affects new rows only. The history also stops at 24,000 rows, as before, which is 20 minutes at one row per 50 ms. At slow rates the waterfall keeps at least the rows that fill the widget, even when they span more time than the selected length.
+
+With **Scrollback** off, rows are kept in 16-bit before black level and gain are applied. Moving **Black Level** or **WtrFall Gain** then changes every visible row at once, and lowering black can bring out a weak signal that has already gone by. The waterfall is always live, so the **LIVE** badge is hidden, and dragging the time scale does not scroll back; **Ctrl+drag** (Cmd on macOS) still changes the rate. The slider is dimmed and keeps its value.
+
+Turning scrollback off or on clears the waterfall, on every source, and it starts again from the next row. KiwiSDR rows follow the KiwiSDR range instead of these two sliders. With scrollback off, after switching between the radio's waterfall and a KiwiSDR one, or between KiwiSDR profiles, the rows drawn before the switch can clear the next time **Black Level** or **WtrFall Gain** moves.
+
+The 3D view is not part of the history: it always shows the live signal, also while the waterfall is scrolled back. After a large pan or zoom it refills from new rows.
 
 #### BACKGROUND
 
 | Control | What it does |
 |---------|-------------|
 | **Background: Choose…** | Pick a background image. The picker can show small icons or thumbnails. |
-| **Clear** | Back to the default logo background. |
+| **Clear** | Back to the default background, which is the same in every theme. |
 | **Off** | No background image. |
+| **Silk Wave** | Use the built-in Canon Light Silk Wave background. It stays when you change theme. |
 | **BG Opacity** | 0–100, default 80. |
 | **Color** | Solid color painted beneath the image. |
 
@@ -354,21 +412,16 @@ On a Flex radio, a band change that AetherSDR sends to a pan (a band button, a m
 | **3D Floor** | 0–24, default 6 | How far below the noise floor the surface starts. |
 | **3D Gain** | 0–100, default 70 | Ridge height. |
 | **3D Span** | 0–100, default 100 | How far the nearest rows overhang the plot edges. 100 fills edge to edge; 0 gives a narrowing trapezoid. |
+| **3D Tilt** | 10–90, default 58 | Height of the back edge, as a percentage of the plot (with 3D History at 100; more history reaches higher). Lower is flatter; higher looks down on the surface from above. Near the top of the range the ridges get shorter so that strong signals still fit. |
+| **3D History** | 100–400, default 100 | How far back in time the surface reaches. 400 is four times as long as 100. The added history lies behind the surface and recedes toward the horizon, so signals move at the same speed. A lower **3D Tilt** leaves more room for it. After you raise it, the surface fills in from the front as new signals arrive. More history uses more of the graphics card. |
 
 #### SYSTEM
 
 | Control | What it does |
 |---------|-------------|
 | **GPU:** | Which graphics adapter draws the spectrum. Only shown on computers with more than one GPU; takes effect after a restart ("Restart to apply"). See [GPU Rendering](./gpu-rendering.md). |
-| **Clone to all Pans** | Copies every Display setting from this pan to all other open pans: colors, fill, scheme, floor, 3D settings, background, and the radio-side values (FFT AVG, FPS, weighted average, waterfall rate, gain, black level). |
+| **Clone to all Pans** | Copies every Display setting from this pan to all other open pans: colors, fill, scheme, floor, 3D settings, background, and the radio-side values (FFT AVG, FPS, weighted average, waterfall rate, gain, black level). The **Scrollback** setting is copied too; the history itself is not. |
 | **Reset to Defaults** | Resets this pan's display settings, including turning the grid back on and the line width to 1.0 px. |
-
-## Known issues
-
-- With **FFT Floor Auto** off, the reference level can jump on its own when you tune to another frequency ([#5525](https://github.com/aethersdr/AetherSDR/issues/5525)).
-- After switching profiles several times, **FFT Floor Auto** can stay highlighted but stop following the noise floor until you turn it off and on ([#3186](https://github.com/aethersdr/AetherSDR/issues/3186)).
-- At a fractional UI scale (for example 85 %), mouse-wheel tuning can leave a stale, doubled strip along the top of the panadapter for about 15 seconds ([#6270](https://github.com/aethersdr/AetherSDR/issues/6270)).
-- The S-Meter applet can't be dragged to a new place in the applet panel ([#4347](https://github.com/aethersdr/AetherSDR/issues/4347)).
 
 ## Troubleshooting
 

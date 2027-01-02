@@ -25,6 +25,11 @@ These are the logging categories listed in **Help → Support & Diagnostics...**
 | VITA-49 | `aether.vita49` | UDP packet routing: FFT, waterfall, meters, DAX |
 | DSP | `aether.dsp` | NR2, RN2, CW decoder processing |
 | RADE | `aether.rade` | FreeDV Radio Autoencoder digital voice |
+| Flex waveform | `aether.flex.waveform` | Waveform registration and control plane: waveform create/set/remove and the stream ids |
+| RADE V2 codec | `aether.radev2.codec` | Codec core: start-up geometry and end-of-over tail sizing |
+| RADE V2 text | `aether.radev2.text` | Callsign channel: each text decoded, repeats included, and each text queued to send |
+| Flex waveform RX | `aether.flex.waveform.rx` | Inbound data plane: UDP bind, stream ids, VITA-49 sequence gaps |
+| Flex waveform TX | `aether.flex.waveform.tx` | Transmit lifecycle: key, tail drain on the synthesized clock, and when it is safe to unkey |
 | SmartLink | `aether.smartlink` | Auth0 login, TLS tunnel, WAN streaming |
 | TCI / CAT / rigctld | `aether.cat` | TCI server (slice and DAX arming, TX audio summary, TX\_CHRONO stall summary at debug: maxGap/latePolls/catch-up), rigctld TCP servers, PTY virtual serial ports |
 | DAX | `aether.dax` | Virtual audio bridge (PipeWire/CoreAudio) |
@@ -46,7 +51,7 @@ These are the logging categories listed in **Help → Support & Diagnostics...**
 | CW / netCW | `aether.cw` | CW keying, MIDI paddle, iambic, and netCW timing |
 | S History | `aether.shistory` | Past-Signals voice detection: noise floor, region width, band-plan filter |
 | AetherModem | `aether.ax25` | AX.25 modem lifecycle, RX/TX audio, demod, framing, and packet diagnostics |
-| AX.25 Link | `aether.ax25.link` | Connected-mode data link: session open/close, measured round-trip vs configured T1, retransmits, idle-link polls |
+| AX.25 Link | `aether.ax25.link` | Connected-mode data link: session open/close, measured round-trip vs configured T1, retransmits, idle-link polls, and the AGWPE server (Pat / Winlink) |
 | Waveform | `aether.waveform` | Docker waveform image install upload and local waveform helper lifecycle |
 | KiwiSDR | `aether.kiwisdr` | KiwiSDR remote RX antennas: connect, handshake, audio/waterfall negotiation, reconnect, profile lifecycle |
 | ANAN Protocol 2 | `aether.anan.p2` | ANAN/Saturn Protocol 2 wire session: DDC sequence gaps, speaker-audio FIFO level and underflow reports, unexpected sender ports |
@@ -55,6 +60,7 @@ These are the logging categories listed in **Help → Support & Diagnostics...**
 | External Services | `aether.network` | Failed requests to external services (update check, QRZ, maps, propagation, radar), once per service, host, error and HTTP status, with TLS errors and the TLS backend in use; URLs are logged as scheme://host only |
 | QRZ Lookup | `aether.qrz` | QRZ.com callsign lookups: session, cache, CW callsign spotting, photos |
 | AetherClock | `aether.clock` | WWV/WWVB time-signal decoder: state transitions, per-second alignment, frame decodes, voter verdicts |
+| FT8/FT4 | `aether.ft8ft4` | FT8/FT4 tool: decoder start/stop and errors, per-decode and per-stage lines |
 | Hermes-Lite 2 | `aether.hl2` | HL2 backend: band changes, J16 companion-filter selection, LNA gain, and radio health telemetry |
 | Hermes-Lite 2 TX | `aether.hl2.tx` | HL2 transmit telemetry — TWO different instruments on one toggle, and the difference is the point. The RADIO’s DSIQ FIFO depth with its underflow/overflow flags and the forward/reflected power counts; AND the HOST queue’s own starvation lines, which are NOT that FIFO and which that FIFO cannot see. Separate toggle — ticking "Hermes-Lite 2" does NOT enable this (high-rate) |
 | Icom Session | `aether.icom.session` | Icom RS-BA1 session: handshake, token/auth, capabilities, keepalive |

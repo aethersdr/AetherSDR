@@ -78,7 +78,7 @@ Save your bindings as named profiles to switch between controllers or layouts.
 
 ## Using MIDI with non-Flex radios
 
-On Hermes-Lite 2, Icom, ANAN-G2 and RTL-SDR, bindings for features the radio does not have (for example CWL, NR/ANF on, split or CWX) refuse with a warning and a once-per-session notice instead of silently doing nothing. On these radios **NR Cycle** goes straight to NR2.
+On Hermes-Lite 2, Icom, ANAN-G2 and RTL-SDR, bindings for features the radio does not have (for example split or CWX, or NR/ANF on in a mode where the radio does not offer them) refuse with a warning and a once-per-session notice instead of silently doing nothing. **NR Cycle** goes straight to NR2 where the radio offers no NR in the slice's mode.
 
 **Master Volume** sets a FlexRadio's line-out gain. On the other radios it moves the title-bar master volume while PC Audio is on, and is refused while PC Audio is off. **Headphone Volume** is refused on radios without a headphone output.
 
@@ -113,14 +113,14 @@ The tables below cover the long-standing parameters. The full list, including ev
 | AGC Threshold | Slider | 0–100 |
 | Audio Pan | Slider | 0–100 |
 | VFO Tune Knob | Slider | 0–127 (relative, center 64) |
-| Noise Blanker, Adaptive RX Filter, Noise Reduction, Auto Notch | Toggle | on/off |
-| NR2 (Spectral), RN2 (RNNoise), NR4 (Spectral Bleach), DFNR (DeepFilter) | Toggle | on/off |
+| Noise Blanker, Adaptive RX Filter, Noise Reduction, NRL, NRS, RNN, NRF, Auto Notch | Toggle | on/off |
+| NR2 (Spectral), RN2 (RNNoise), NR4 (Spectral Bleach), DFNR (DeepFilter), NNR (Neural NR), MNR (Apple), BNR (NVIDIA GPU) | Toggle | on/off |
 | Squelch Enable, Audio Mute, Tune Lock, Center Lock | Toggle | on/off |
 | RIT Enable, XIT Enable | Toggle | on/off |
 | Step Size Up, Step Size Down | Trigger | momentary |
 | NR Cycle, AGC Cycle | Trigger | momentary |
 
-**APF** and **APF Level** work in CW modes on radios that provide an audio peaking filter for the active slice. This also applies to their keyboard shortcuts.
+**APF** and **APF Level** work in CW modes on radios that provide an audio peaking filter. The **APF** toggle acts on the TX slice, or on the active slice while a SPLIT badge shows. **APF Level** and the keyboard shortcuts act on the active slice.
 
 #### TX
 | Parameter | Type | Range |
@@ -169,16 +169,16 @@ Gate parameters follow the button: press to key, release to un-key.
 #### Mode, Band, Filter, Slice, Display, Frequency
 | Category | Parameters (all triggers) |
 |----------|---------------------------|
-| Mode | Mode USB, LSB, CW, CWL, AM, SAM, FM, NFM, DFM, DSTR, DIGU, DIGL, RTTY, FDVU, FDVL |
+| Mode | Mode USB, LSB, CW, CWL, AM, SAM, FM, NFM, DFM, DSTR, DIGU, DIGL, RTTY, FDVU, FDVL, RAD2 |
 | Band | Band 160m, 80m, 60m, 40m, 30m, 20m, 17m, 15m, 12m, 10m, 6m, 2m |
 | Filter | Filter Widen, Filter Narrow |
 | Slice | Split Toggle |
 | Display | Band Zoom, Segment Zoom, Panadapter Zoom In, Panadapter Zoom Out, Open Memories |
 | Frequency | Tune Up 1 MHz, Tune Down 1 MHz |
 
-Digital-voice modes that need a helper (such as DSTR) are only offered when that helper is available. **Mode Up / Mode Down** step only through the modes the radio reports, in the order above, so a mode the radio lacks (CWL on some FlexRadio models, for example) is skipped. On a radio that reports no mode list, they step through the whole list except FDVU and FDVL. Either way they skip DSTR while the D-STAR helper is not running.
+Digital-voice modes that need a helper (such as DSTR) are only offered when that helper is available. **Mode Up / Mode Down** step only through the modes the radio reports, in the order above, so a mode the radio lacks (CWL on some FlexRadio models, for example) is skipped. On a radio that reports no mode list, they step through the whole list except FDVU, FDVL and RAD2. Either way they skip DSTR while the D-STAR helper is not running.
 
-**RADE Modem** turns the RADE modem on or off on the active slice. Turning it on switches the slice to DIGU or DIGL and makes it the TX slice; if RADE is running on another slice, it moves to the active one. Turning it off leaves the slice in DIGU/DIGL. RADE needs DAX audio, so on a radio without it the press is ignored. The parameter is present in builds with RADE support.
+**RADE Modem** puts the TX slice, or the active slice while a SPLIT badge shows, in **RAD2** ([RADE Digital Voice](./rade-digital-voice.md)) or takes it out. If another slice is in RAD2, turning it on moves RAD2 to this one. It doesn't change which slice transmits. Turning it off returns the slice to the mode it had before. When the radio doesn't offer RAD2, the press is ignored. The parameter is present in builds with RADE support.
 
 ### Coming from SmartSDR for Mac
 
@@ -313,8 +313,8 @@ SmartSDR for Mac's Stream Deck and MIDI action list, and the AetherSDR control t
 | RIT Up | **RIT Offset Up** | **RIT Offset** |
 | RX Ant 1 | **RX Antenna 1** | **RX Antenna 1** |
 | RX Ant 2 | **RX Antenna 2** | **RX Antenna 2** |
-| RX RX_A | **RX Antenna 3** | **RX Antenna 3** (by position in the radio's antenna list) |
-| RX XVTR | **RX Antenna 4** | **RX Antenna 4** (by position in the radio's antenna list) |
+| RX RX_A | **RX Antenna 3** | **RX Antenna 3** (by position in the antenna menu) |
+| RX XVTR | **RX Antenna 4** | **RX Antenna 4** (by position in the antenna menu) |
 | Select 10m Band | **10m** | **Band 10m** |
 | Select 12m Band | **12m** | **Band 12m** |
 | Select 15m Band | **15m** | **Band 15m** |
@@ -358,7 +358,7 @@ SmartSDR for Mac's Stream Deck and MIDI action list, and the AetherSDR control t
 | Tune step Previous | **Step Size Down** | **Step Size Down** |
 | TX Ant 1 | **TX Antenna 1** | **TX Antenna 1** |
 | TX Ant 2 | **TX Antenna 2** | **TX Antenna 2** |
-| TX XVTR | **TX Antenna 3** | **TX Antenna 3** (by position in the radio's antenna list) |
+| TX XVTR | **TX Antenna 3** | **TX Antenna 3** (by position in the antenna menu) |
 | View Command Bar | — | Not available: no AetherSDR equivalent |
 | View CWX Panel | **Show/Hide CWX Panel** | **Show/Hide CWX Panel** |
 | View DTMF Panel | — | Not available: no AetherSDR equivalent |

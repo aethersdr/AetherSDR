@@ -1,7 +1,7 @@
 ---
 title: "RTL-SDR"
 slug: "/rtl-sdr"
-description: "AetherSDR can use an RTL-SDR USB dongle as a receiver."
+description: "AetherSDR can use an RTL-SDR dongle as a receiver, on USB or over the network."
 status: "Experimental, receive-only"
 applies_to: ["RTL-SDR"]
 ---
@@ -12,11 +12,11 @@ applies_to: ["RTL-SDR"]
 
 :::
 
-AetherSDR can use an RTL-SDR USB dongle as a receiver. Support is **experimental and receive-only**: one slice on one panadapter, demodulated on this computer. FlexRadio remains the supported target (see [Supported Radios](./supported-radios.md)).
+AetherSDR can use an RTL-SDR dongle as a receiver, plugged into this computer or shared over the network by an `rtl_tcp` server. Support is **experimental and receive-only**: one slice on one panadapter, demodulated on this computer. FlexRadio remains the supported target (see [Supported Radios](./supported-radios.md)).
 
 ## Requirements
 
-Official AppImage, macOS DMG and Windows release packages require the RTL-SDR backend and bundle its RTL-SDR, USB and FFTW libraries. A developer build can omit it. If **Connect by IP → Radio type:** has no **RTL-SDR (USB)** entry, and no dongle ever appears in the radio list, your build does not include it. Packaging does not install a USB driver or Linux device-access rules.
+Official AppImage, macOS DMG and Windows release packages require the RTL-SDR backend and bundle its RTL-SDR, USB and FFTW libraries. A developer build can omit it. If **Connect by IP → Radio type:** has no **RTL-SDR (network)** entry, and no dongle ever appears in the radio list, your build does not include it. Packaging does not install a USB driver or Linux device-access rules.
 
 Building from source: the `ENABLE_RTL` option is on by default and takes effect when both `librtlsdr` and single-precision FFTW (`fftw3f`) are found. See [Building from Source](./building-from-source.md).
 
@@ -27,6 +27,27 @@ Building from source: the `ENABLE_RTL` option is on by default and takes effect 
 3. Select the dongle and click **Connect Selected Radio**.
 
 The radio tab shows **Connected** with a green status dot once the USB connection is established. Amber indicates discovery; a USB receiver does not need a network heartbeat to show its connected state.
+
+### A dongle on another computer
+
+The dongle can be plugged into another computer, such as a Raspberry Pi at the antenna, that runs `rtl_tcp`. `rtl_tcp` comes with the RTL-SDR tools (the `rtl-sdr` package on Debian and Raspberry Pi OS).
+
+1. On the computer with the dongle, run `rtl_tcp -a 0.0.0.0`. It listens on TCP port 1234; add `-p` for another port.
+2. In AetherSDR, open **File → Connect to Radio...** and choose **+ Add radio by IP**.
+3. Set **Radio type:** to **RTL-SDR (network)** and enter that computer's address in **Radio IP:**.
+4. Change **Server port:** if the server does not use 1234.
+5. Choose a **Sample rate:** the network can carry.
+6. Click **Connect by IP**.
+
+- **Security:** `rtl_tcp` has no password and no encryption. Use it only on a home network or a VPN; do not forward its port to the internet.
+- **Bandwidth:** the stream takes 16 bits per sample: 4 Mbit/s at 0.25 MS/s, 16 at the default 1 MS/s, 38 at 2.4 MS/s. The rate is also the width of spectrum you see. AetherSDR sets it, so `rtl_tcp`'s own `-s` option has no effect. A server you have not used before starts at 1 MS/s; after that, AetherSDR recalls the rate you last used with it.
+- **One program at a time:** the server accepts a single client.
+- **Several dongles** on one computer: run one server per dongle, each on its own port, and save a connection for each.
+- **Settings:** slices and sample rate are saved per address and port. Frequency correction, IQ DC suppression and the receive-meter switch last for the session only, because `rtl_tcp` does not report which dongle it has. **Device serial:** shows the address.
+- **Controls are not confirmed by the dongle.** `rtl_tcp` never replies to a command, so AetherSDR shows a setting once it is sent. The receiver settings page says **Settings sent, not confirmed**, and **Tools → Radio Health...** says **Sent, not confirmed**.
+- **Sample rate check:** AetherSDR measures the rate at which samples arrive and warns if it is not the one you chose. This takes about 16 seconds after connecting.
+- **Delay:** AetherSDR holds a short reserve of samples to ride over network gaps, so audio runs about a quarter second behind at 2.4 MS/s and up to three quarters at 0.25 MS/s.
+- Each retune of the capture is followed by a short silence, about half a second at 2.4 MS/s and a second or more at 0.25 MS/s, while samples from the old frequency are thrown away and the reserve refills. Tuning a slice inside the capture does not.
 
 ## Using an RTL-SDR
 
@@ -104,7 +125,7 @@ AM, SAM, FM, FM-N, analog WFM, USB, LSB, CW and CWR can share the capture in thi
 | **Suppress IQ DC** | Removes the spike at the center of the capture. It also affects a signal right at the capture center, especially an AM or CW carrier. Off by default. |
 | **Enable receive meters** | Enables relative RF meter updates. On by default. |
 
-The page shows the values the dongle actually applied and whether they were saved. Corrections are saved per dongle serial number. A dongle that reports no serial keeps its corrections for the current session only.
+The page shows the values the dongle actually applied, or for an `rtl_tcp` server the values sent to it, and whether they were saved. Corrections are saved per dongle serial number. A dongle that reports no serial, or one on an `rtl_tcp` server, keeps its corrections for the current session only.
 
 ### What is remembered
 
@@ -118,22 +139,41 @@ Frequency, mode, passband, sample rate and RF gain are saved per dongle, keyed b
 - DAX transmit, DAX IQ, SmartLink or Multi-Flex.
 - More than one receiver in a normal launch, or more than one panadapter.
 
-## Known issues
-
-- An RTL-SDR Blog V4 on macOS shows only noise on the panadapter and in the audio, with no signals ([#6016](https://github.com/aethersdr/AetherSDR/issues/6016)).
-- DX cluster, RBN, WSJT-X, POTA and manual spots are never drawn on the panadapter ([#6039](https://github.com/aethersdr/AetherSDR/issues/6039)).
-
 ## Troubleshooting
+
+### The USB dongle list stops updating
+
+A stalled USB scan can leave **Nearby radios** showing an outdated list of RTL-SDR dongles. You can still quit AetherSDR while the scan is stuck.
+
+1. Quit and reopen AetherSDR to restart USB discovery.
+2. Open **File → Connect to Radio...** and check **Nearby radios** again.
+
+### A network dongle does not connect
+
+1. **No RTL-SDR server answered**: check the address and port, that `rtl_tcp` was started with `-a 0.0.0.0` (without it, only its own computer can connect), and that its firewall allows the port.
+2. **Accepted the connection but did not answer**: another program is probably using the server. Close it, or restart `rtl_tcp`.
+3. **Invalid rtl_tcp greeting** — Check that the port runs stock `rtl_tcp`. AetherSDR refuses a server whose reported gain count disagrees with the tuner table. FC2580 and unknown tuners report one step.
+
+### A network dongle takes several seconds to connect
+
+`rtl_tcp` looks up this computer's name before it answers. On a network with no local name service that takes 5 seconds or more. To avoid the wait, add this computer's address and any name to `/etc/hosts` on the server.
+
+### Audio from a network dongle breaks up
+
+The network is not keeping up with the stream.
+
+1. Reconnect with a lower **Sample rate:**. AetherSDR warns when samples arrive more slowly than the rate you chose.
+2. Move the server or this computer from Wi-Fi to Ethernet.
 
 ### The app closes during an RTL retune or disconnect
 
-Update to a build that includes the [RTL transfer cancellation fix](https://github.com/aethersdr/AetherSDR/issues/7397). Older builds could release USB transfers while cancellation callbacks were still pending; the crashes were seen on Windows. If the problem continues after updating, include the AetherSDR version and the Windows crash report when filing an issue.
+Update to the latest AetherSDR release. Older builds could release USB transfers while cancellation callbacks were still pending; the crashes were seen on Windows. If the problem continues after updating, include the AetherSDR version and the Windows crash report when filing an issue.
 
-### No dongle in the list and no RTL-SDR (USB) radio type
+### No dongle in the list and no RTL-SDR (network) radio type
 
 Your copy of AetherSDR was built without the RTL-SDR backend.
 
-1. Check **Connect by IP → Radio type:** for an **RTL-SDR (USB)** entry.
+1. Check **Connect by IP → Radio type:** for an **RTL-SDR (network)** entry.
 2. If it is missing, use a build that includes the backend, or build from source with `librtlsdr` and `fftw3f` installed (see [Building from Source](./building-from-source.md)).
 
 ### The slice goes silent while you pan

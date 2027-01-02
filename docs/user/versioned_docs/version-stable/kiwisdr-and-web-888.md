@@ -63,6 +63,7 @@ Choose the receiver by name in the slice's RX antenna list: the RX antenna selec
 
 - Tuning the slice tunes the receiver. The receiver stays assigned across band changes, and the slice's previous mute state comes back when you stop using it.
 - In CW the carrier is audible, offset by your CW pitch.
+- With **Stereo** on (AM or SAM, on the VFO flag's audio tab), the receiver sends IQ instead of audio and AetherSDR decodes C-QUAM AM stereo from it. See [AM stereo (C-QUAM)](./vfo-widget.md#am-stereo-c-quam).
 - The connection is released when no slice is using it.
 
 The **KiwiSDR** (KSDR) applet lists each configured receiver with its type (a **Web-888** badge where it applies), its state and the slice it is assigned to. States include Disconnected, Connecting, Connected, Busy, Waiting, Monitoring, Camp ended and Error.
@@ -73,7 +74,7 @@ Public receivers have a limited number of channels. When every channel is busy, 
 
 ### Flex / Kiwi display toggle
 
-A small **Flex** / **Kiwi** button at the bottom-left of a panadapter with a KiwiSDR slice chooses where the spectrum and waterfall come from. It changes only the display; audio and meters are unchanged. While the Kiwi display is shown, transmit is inhibited on that panadapter: "Transmit is disabled because this panadapter is displaying a KiwiSDR receiver."
+A small **Flex** / **Kiwi** button at the bottom-left of a panadapter with a KiwiSDR slice chooses where the spectrum and waterfall come from. It changes only the display; audio and meters are unchanged. While the Kiwi display is shown, transmit is inhibited on that panadapter: "Transmit is disabled because this panadapter is displaying a KiwiSDR receiver." This applies to every slice on the panadapter, including one that has no KiwiSDR assigned. To transmit there, switch the panadapter back to **Flex**.
 
 The 3D stacked-trace spectrum works on KiwiSDR sources too.
 
@@ -95,11 +96,6 @@ A KiwiSDR can take one side of a diversity pair, so you hear your radio and the 
 ## KiwiSDR DX Community Spots
 
 The **Kiwi DX** toggle in **SpotHub → Display** overlays the KiwiSDR DX Community database on the panadapter. It is off by default. See [SpotHub](./spothub.md).
-
-## Known issues
-
-- Buzzing, crackling or popping can be heard while a KiwiSDR is a slice's RX antenna ([#4993](https://github.com/aethersdr/AetherSDR/issues/4993)).
-- On receivers that share their waterfall across all channels, AetherSDR can show "KiwiSDR waterfall unavailable" although the receiver sends one ([#5656](https://github.com/aethersdr/AetherSDR/issues/5656)).
 
 ## Troubleshooting
 

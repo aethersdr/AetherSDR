@@ -79,7 +79,7 @@ The panadapter is not dBm-calibrated: its levels are relative.
 
 > **Upgrading from an older version:** **AGC-T** covers −20 to 120 dB, so a given slider position gives more gain than before (at 100, 120 dB instead of 60 dB). Band-stack bookmarks saved earlier replay their slider position on this scale, so they come back louder. Lower **AGC-T** on each one and save it again.
 
-> **Receive audio is mono (L = R) in every mode.** Anything that mixes left and right to one channel (TCI mono, the decoders, Linux DAX, RADE) now gets more level than before: about 3 dB in SSB, CW, data and FM, and about 6 dB in AM or SAM with **NR** on; in DSB the change depends on the carrier's phase, as in Thetis and piHPSDR. If you set an application's input level (for example WSJT-X) against the old level, check it once.
+> **Receive audio is mono (L = R) in every mode.** Anything that mixes left and right to one channel (TCI mono, the decoders, Linux DAX) now gets more level than before: about 3 dB in SSB, CW, data and FM, and about 6 dB in AM or SAM with **NR** on; in DSB the change depends on the carrier's phase, as in Thetis and piHPSDR. If you set an application's input level (for example WSJT-X) against the old level, check it once.
 
 ## Droop Correction
 
@@ -107,10 +107,6 @@ The G2 stores none of its settings, so AetherSDR keeps these per radio: frequenc
 - A headphone level control: the **Headphone:** row under **Settings → Radio Setup... → Audio → Radio Audio Outputs** is dimmed; **Line Out:** stays available.
 
 Controls the G2 cannot honor are dimmed with a reason, or refuse with a notice; see [Supported Radios](./supported-radios.md).
-
-## Known issues
-
-- DX cluster, RBN, WSJT-X, POTA and manual spots are never drawn on the panadapter ([#6039](https://github.com/aethersdr/AetherSDR/issues/6039)).
 
 ## Troubleshooting
 

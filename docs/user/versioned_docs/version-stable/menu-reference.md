@@ -66,10 +66,13 @@ See [Profile Management](./profile-management.md).
 | **Add Panadapter...** | Opens the layout picker and adds a pan if the radio has capacity. |
 | **AetherRX...** | Opens the receive audio chain. See [Aetherial Audio](./aetherial-audio.md). |
 | **AetherTX...** | Checkable. Shows the transmit audio chain. See [Aetherial Audio](./aetherial-audio.md). |
+| **TX Linearity...** | Shows how clean your transmitted signal is. Its **Two-tone test** button **transmits**. See [TX Linearity Check](./tx-linearity-check.md). |
 | **CW Keyer** | Checkable. Shows the CW keyer panel. See [CWX Panel](./cwx-panel.md). |
 | **Copy Assist** | Checkable. Speech-to-text panel (builds with speech-to-text only). See [Copy Assist](./copy-assist.md). |
 | **AetherModem...** | Packet and HF modem workspace. See [AetherModem Packet Radio](./aethermodem-packet-radio.md). |
+| **FT8/FT4...** | Decodes FT8 and FT4 with an installed WSJT-X's `jt9`. See [FT8 and FT4](./ft8-ft4.md). |
 | **Configure KiwiSDR...** | Opens Radio Setup → Antennas. |
+| **Terrain Analysis...** | How strong an antenna is at each takeoff angle over your ground. See [Terrain Analysis](./terrain-analysis.md). |
 | **Start SWR Scan...** | **Transmits.** Runs an SWR sweep. See [AetherSweep](./aethersweep.md). |
 | **Pre-tune ATU Bands...** | **Transmits.** Steps the ATU through your bands. |
 | **Clear ATU Memories...** | Clears the radio's ATU memories after confirmation. |
@@ -95,6 +98,8 @@ See [Profile Management](./profile-management.md).
 | **Theme ▸** | Pick a theme. See [Themes and Theme Editor](./themes-and-theme-editor.md). |
 | **Theme Editor…** | Edit or create a theme. |
 | **VFO Marker Size ▸** | Default VFO marker: Off, 1 px or 3 px (default 3 px). See [VFO Widget](./vfo-widget.md). |
+| **VFO Font Size ▸** | Default VFO frequency size: Small, Medium or Large (starts at Medium on AetherSDR 2027, Small elsewhere). |
+| **VFO Flag Style ▸** | VFO flag finish on AetherSDR 2027: Chrome Prism, Clear Obsidian (default), Frosted Obsidian, Anchored Edge Glass or Adaptive Frost. Dimmed on other themes. See [VFO Widget](./vfo-widget.md#flag-style-aethersdr-2027). |
 | **VFO Filter Edge ▸** | Default filter-edge lines: Show (default) or Hide. |
 | **Single-Click to Tune** | Tune with one click instead of a double-click. Off by default. |
 | **Pan Follows VFO** | Keep the active slice in view while tuning. On by default. |
@@ -128,6 +133,10 @@ The Minimize and Full Screen keys can be rebound in **Settings → Configure Sho
 <img src="/img/screens/menu-help.png" width="281" alt="Help menu: Getting Started..., AetherSDR Help..., What's New...; Understanding Noise Cancellation..., Configuring AetherSDR Controls..., Configuring Data Modes...; AetherSDR Website, Donate to AetherSDR, Submit your Idea... (with a light-bulb icon), File an Issue..., Contributing to AetherSDR...; Support &amp; Diagnostics..., Slice Troubleshooting..., Check for Updates...; and About AetherSDR." />
 
 *The Help menu.*
+
+<img src="/img/screens/whats-new.png" width="820" alt="What's New window with a round close button in its top-right corner. The heading gives the AetherSDR version, the release title and the release date, above a scrollable panel of release notes: a summary and a Before you update list with links to the changes. A Find button sits at the bottom right." />
+
+*The What's New window. Example: the notes of v26.12.4.*
 
 | Item | What it does |
 |------|-------------|
@@ -247,10 +256,6 @@ Drag anywhere in the window to move it. **Esc** or **Ctrl+W** (Cmd+W) closes it,
 With **View → Propagation Conditions** on, click the K, A and solar flux readout on a panadapter to open the HF Propagation Dashboard. It shows current conditions, a 3-day forecast, HF and VHF band conditions, and the latest solar and lunar images. It follows the active theme.
 
 Click the solar image, or focus it and press Space, to step through the five solar views. The line under the image's wavelength label reads “Courtesy of NASA/SDO and the AIA, EVE, and HMI science teams.”
-
-## Known issues
-
-- **View → Pan Follows VFO** has no visible effect for most tuning; it does not keep the slice centered the way Center Lock does ([#5622](https://github.com/aethersdr/AetherSDR/issues/5622)).
 
 ## Troubleshooting
 
