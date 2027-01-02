@@ -75,6 +75,12 @@ public:
         return m_head.load(std::memory_order_acquire) == m_tail.load(std::memory_order_acquire);
     }
 
+    // As either side sees it; the other may be moving it.
+    [[nodiscard]] std::size_t size() const
+    {
+        return (m_head.load(std::memory_order_acquire) - m_tail.load(std::memory_order_acquire)) & m_mask;
+    }
+
     [[nodiscard]] std::size_t dropped() const
     {
         return m_dropped.load(std::memory_order_relaxed);

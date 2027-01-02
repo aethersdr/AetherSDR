@@ -1,4 +1,6 @@
 #include "core/backends/flex/FlexPdPackets.h"
+#include "core/backends/flex/FlexPdWorker.h"
+#include "core/backends/flex/FlexWaveformStream.h"
 #include "core/TxVoiceProcessor.h"
 #include <cstring>
 #include "core/txlinearity/ImdAnalyzer.h"
@@ -813,10 +815,99 @@ bool liveOperation()
     }
     return ok;
 }
+
+// The application's worker thread and sockets against a radio on this machine: it
+// asks for audio on time, plays what it holds and goes on asking after an unkey.
+bool workerOperation()
+{
+    QUdpSocket radio;
+    if (!radio.bind(QHostAddress::LocalHost, FlexWaveformStream::kVitaOutPort)) {
+        std::cout << "worker skipped: port 4991 is in use" << std::endl;
+        return true;
+    }
+    FlexPdWorker worker;
+    const quint16 port = worker.open(QHostAddress::LocalHost, QHostAddress::LocalHost);
+    check(port != 0);
+    worker.setStreams(0x84000000, kTx);
+    check(worker.configure({false, -5000, 192000, true}));
+    int phase = 0;
+    worker.source = {};
+    const auto speak = [&] {
+        std::array<float, 128> audio{};
+        for (float& x : audio) { x = float(.5 * std::sin(kTurn * 1000 * phase++ / 24000)); }
+        worker.submitAudio(audio);
+    };
+    int answers = 0, silent = 0, count = -1;
+    double positive = 0, negative = 0;
+    std::vector<Complex> heard;
+    const auto collect = [&] {
+        while (radio.hasPendingDatagrams()) {
+            QByteArray data(radio.pendingDatagramSize(), 0);
+            radio.readDatagram(data.data(), data.size());
+            check(data.size() == 28 + 128 * 8);
+            const auto* p = reinterpret_cast<const unsigned char*>(data.constData());
+            check(qFromBigEndian<quint32>(p + 4) == kTx);
+            const int next = (qFromBigEndian<quint32>(p) >> 16) & 15;
+            check(count < 0 || next == (count + 1) % 16);
+            count = next;
+            ++answers;
+            double power = 0;
+            for (int i = 0; i < 128; ++i) {
+                const Complex x(std::bit_cast<float>(qFromBigEndian<quint32>(p + 28 + i * 8)),
+                                std::bit_cast<float>(qFromBigEndian<quint32>(p + 32 + i * 8)));
+                power += std::norm(x);
+                heard.push_back(x);
+            }
+            silent += power == 0;
+        }
+    };
+    const auto request = [&](int packets, bool audio) {
+        auto next = std::chrono::steady_clock::now();
+        for (int i = 0; i < packets; ++i) {
+            if (audio) { speak(); }
+            const Packet ask = packet(i, false);
+            radio.writeDatagram(reinterpret_cast<const char*>(ask.data()), ask.size(), QHostAddress::LocalHost, port);
+            std::this_thread::sleep_until(next += std::chrono::microseconds(5333));
+            collect();
+        }
+        std::this_thread::sleep_for(std::chrono::milliseconds(20));
+        collect();
+    };
+    request(20, true);
+    check(answers == 0);   // not keyed
+    worker.key(1);
+    request(200, true);
+    check(answers == 200 + FlexPdWorker::kReservePackets && silent >= FlexPdWorker::kReservePackets);
+    std::this_thread::sleep_for(std::chrono::milliseconds(80));
+    const auto status = worker.status();
+    std::cout << "worker answered " << status.txPackets << " worst answer ms " << status.worstAnswerMs
+              << " empty " << status.emptyBlocks << " peak " << status.peakDrive << std::endl;
+    check(status.keyed && status.txPackets == 200 && status.sendErrors == 0);
+    for (size_t i = heard.size() - 4800; i < heard.size(); ++i) {
+        positive += std::norm(heard[i]);
+        negative += std::norm(heard[i] - .5 * std::polar(1., std::arg(heard[i])));
+    }
+    check(negative < positive * 1e-3);   // one steady amplitude: a single sideband
+    worker.unkey(true);
+    answers = 0;
+    request(50, true);
+    check(answers == 0);   // the radio goes on asking; answering would keep it on the air
+    worker.key(2);
+    request(10, true);
+    check(answers == 10 + FlexPdWorker::kReservePackets);
+    worker.close();
+    answers = 0;
+    request(5, true);
+    check(answers == 0);
+    return true;
+}
 }
 
 int main(int argc, char** argv)
 {
+    if (argc == 2 && std::string_view(argv[1]) == "worker") {
+        return workerOperation() ? EXIT_SUCCESS : EXIT_FAILURE;
+    }
     if (argc == 2 && std::string_view(argv[1]) == "live") {
         return liveOperation() ? EXIT_SUCCESS : EXIT_FAILURE;
     }

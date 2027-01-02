@@ -2602,6 +2602,7 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
     add_subdirectory(src/core/aetherpd)
     target_link_libraries(aethercore PRIVATE aether_pd_dsp)
     target_sources(aethercore PRIVATE src/core/aetherpd/DesktopPd.cpp
+        src/core/backends/flex/FlexPdWorker.cpp
         src/core/backends/flex/pd_stream_guard.c
         src/core/backends/flex/pd_tx_guard.c)
 endif()
