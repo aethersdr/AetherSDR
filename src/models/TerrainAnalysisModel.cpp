@@ -37,6 +37,7 @@ TerrainAnalysisModel::TerrainAnalysisModel(RadioModel* radio, QObject* parent)
     , m_elevation(&m_network)
 {
     m_network.setTransferTimeout(kTransferTimeoutMs);
+    m_pool.setMaxThreadCount(1);
     m_settle.setSingleShot(true);
     m_settle.setInterval(kSettle);
     connect(&m_settle, &QTimer::timeout, this, &TerrainAnalysisModel::calculate);
@@ -63,12 +64,41 @@ TerrainAnalysisModel::TerrainAnalysisModel(RadioModel* radio, QObject* parent)
 TerrainAnalysisModel::~TerrainAnalysisModel()
 {
     cancelCalculation();
+    if (m_openJob) {
+        m_openJob->store(true);
+    }
 }
 
 void TerrainAnalysisModel::setStation(const Station& station)
 {
     m_station = station;
     schedule();
+}
+
+void TerrainAnalysisModel::openAntennaFile(const QByteArray& data, const QString& name)
+{
+    if (m_openJob) {
+        m_openJob->store(true);
+    }
+    m_openJob = std::make_shared<std::atomic<bool>>(false);
+    // The height is the file's own only while the file's antenna is chosen.
+    const double heightFt = m_station.elements.empty() ? 0.0 : m_station.elements.front().heightFt;
+    QtConcurrent::run(&m_pool, [job = m_openJob, data, station = m_station, heightFt] {
+        return AetherSDR::openAntennaFile(data, station.frequencyMhz, station.ground, heightFt,
+                                          station.options.turnedDegrees, job.get());
+    }).then(this, [this, job = m_openJob, name](AntennaFileResult result) {
+        if (job->load()) {
+            return;
+        }
+        m_openJob.reset();
+        if (result.error == AntennaFileError::None) {
+            m_antennaModel = std::make_shared<const NecModel>(std::exchange(result.model, {}));
+            m_antennaFileName = name;
+            m_antennaFile = result;
+            schedule();
+        }
+        emit antennaFileOpened(result);
+    });
 }
 
 void TerrainAnalysisModel::useLevelGround()
@@ -184,13 +214,18 @@ void TerrainAnalysisModel::calculate()
     request.frequencyMhz = m_station.frequencyMhz;
     request.ground = m_station.ground;
     request.antenna = m_station.antenna;
+    request.options = m_station.options;
+    request.options.model = m_antennaModel;
     request.elements = m_station.elements;
     request.model = m_station.method;
 
     m_job = std::make_shared<std::atomic<bool>>(false);
     const bool isLevel = m_source == Source::Level;
-    QtConcurrent::run([job = m_job, request = std::move(request), isLevel] {
+    QtConcurrent::run(&m_pool, [job = m_job, request = std::move(request), isLevel] {
         Patterns patterns;
+        if (job->load()) {
+            return patterns;
+        }
         patterns.terrain = analyzeTerrain(request, job.get());
         if (isLevel) {
             patterns.level = patterns.terrain;

@@ -1334,10 +1334,13 @@ set(CORE_SOURCES
     src/core/TxLinearitySettings.cpp # owned config object, "TxLinearity" root key
     src/core/terrain/TerrainAnalysis.cpp
     src/core/terrain/TerrainElevationSource.cpp
+    src/core/terrain/TerrainAntennaFile.cpp
     src/core/terrain/TerrainAntennaModel.cpp
     src/core/terrain/TerrainFullWave.cpp
     src/core/terrain/TerrainProfileFile.cpp
     src/core/terrain/TerrainSettings.cpp
+    src/core/terrain/TerrainWireAntennas.cpp
+    src/core/terrain/TerrainWireSolver.cpp
     src/core/txlinearity/SpectrumWindow.cpp
     src/core/txlinearity/TxSpectrumAnalyzer.cpp
     src/core/txlinearity/ImdAnalyzer.cpp
@@ -2351,6 +2354,32 @@ else()
     target_compile_options(aether_qrcodegen PRIVATE -w)
 endif()
 
+# Bundled nec2++ 2.3.6 (GPL-2.0-or-later) with the Eigen 5.0.1 headers it needs
+# (MPL-2.0): solves the antennas of Terrain Analysis that are made of wires. Its
+# headers have names like common.h and config.h, so only the one file that calls
+# it sees them. Without Eigen's vector code every CPU gives the same numbers, at
+# the same speed.
+file(GLOB AETHER_NECPP_SOURCES CONFIGURE_DEPENDS ${CMAKE_SOURCE_DIR}/third_party/necpp/src/*.cpp)
+add_library(aether_necpp STATIC ${AETHER_NECPP_SOURCES})
+set(AETHER_NECPP_INCLUDES
+    ${CMAKE_SOURCE_DIR}/third_party/necpp/src
+    ${CMAKE_SOURCE_DIR}/third_party/necpp/eigen)
+target_include_directories(aether_necpp PRIVATE ${AETHER_NECPP_INCLUDES})
+target_compile_definitions(aether_necpp PRIVATE EIGEN_DONT_VECTORIZE)
+set_target_properties(aether_necpp PROPERTIES POSITION_INDEPENDENT_CODE ON)
+set(AETHER_NECPP_CALLER src/core/terrain/TerrainWireSolver.cpp)
+set_source_files_properties(${AETHER_NECPP_CALLER} PROPERTIES
+    INCLUDE_DIRECTORIES "${AETHER_NECPP_INCLUDES}"
+    COMPILE_DEFINITIONS "EIGEN_DONT_VECTORIZE")
+if(MSVC)
+    target_compile_options(aether_necpp PRIVATE /w /bigobj)
+    target_compile_definitions(aether_necpp PRIVATE _CRT_SECURE_NO_WARNINGS NOMINMAX)
+    set_source_files_properties(${AETHER_NECPP_CALLER} PROPERTIES COMPILE_OPTIONS "/bigobj")
+else()
+    # Eigen is dozens of times slower without optimization.
+    target_compile_options(aether_necpp PRIVATE -w $<$<CONFIG:Debug>:-O2>)
+endif()
+
 # Bundled zstd 1.5.7 (BSD), decompressor only: applies the in-app update's
 # per-file --patch-from deltas (RFC #5304, docs/architecture/update-manifest.md)
 # on every platform alike. Symbols are hidden so this copy can never interpose
@@ -2613,6 +2642,7 @@ endif()
 target_link_libraries(aethercore PRIVATE aether::wdsp)
 target_link_libraries(aethercore PRIVATE aether_monocypher)   # core: EspFirmwareCatalog, UpdateStager
 target_link_libraries(aethercore PRIVATE aether_zstd)         # core: UpdateStager
+target_link_libraries(aethercore PRIVATE aether_necpp)        # core: TerrainWireSolver
 target_compile_definitions(aethercore PRIVATE
     AETHER_FIRMWARE_DEV_OVERRIDES=$<BOOL:${AETHER_FIRMWARE_DEV_OVERRIDES}>
     AETHER_UPDATE_DEV_OVERRIDES=$<BOOL:${AETHER_UPDATE_DEV_OVERRIDES}>)

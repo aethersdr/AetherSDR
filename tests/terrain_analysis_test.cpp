@@ -1,4 +1,5 @@
 #include "core/terrain/TerrainAnalysis.h"
+#include "core/terrain/TerrainAntennaFile.h"
 #include "core/terrain/TerrainAntennaModel.h"
 #include "core/terrain/TerrainProfileFile.h"
 
@@ -24,7 +25,7 @@ bool expect(bool condition, const char* label)
 // resistance, and the solutions below are for a fixed 2.15 dBi.
 double dipoleField(const TerrainRequest& request)
 {
-    return std::abs(terrainAntennaSources(request).front().field(0.0));
+    return std::abs(terrainAntennaSources(request).horizontal.front().field(0.0));
 }
 
 double atFixedGain(const TerrainRequest& request, double gainDbi)
@@ -158,6 +159,45 @@ bool antennasMatchNec2()
     return ok;
 }
 
+// nec2++ trusts its input. Each of these would end the program, hang it or use up
+// the memory if it got there unchecked.
+bool hostileAntennaFilesAreRefused()
+{
+    using enum AntennaFileError;
+    struct Case {
+        QByteArray file;
+        AntennaFileError error;
+        int line;
+    };
+    const QByteArray dipole = "GW 1 11 0 -5 10 0 5 10 .001\n";
+    const QByteArray feed = "GE 0\nEX 0 1 6 0 1 0\nEN\n";
+    const std::array<Case, 10> cases{{
+        {dipole + "GE 0\nEX 0 1 99 0 1 0\nEN\n", NoSuchSegment, 3},
+        {dipole + "GE 0\nEX 0 1 6 0 1 0\nTL 1 6 7 1 50 0\nEN\n", NoSuchSegment, 4},
+        // The last wire ends almost on a corner of a closed loop.
+        {"GW 1 1 1 0 10 0 1 10 .0001\nGW 2 1 0 1 10 -1 0 10 .0001\n"
+         "GW 3 1 -1 0 10 0 -1 10 .0001\nGW 4 1 0 -1 10 1 0 10 .0001\n"
+         "GW 5 1 1.00142 0 10 4 0 10 .0001\nGE 0\nEX 0 2 1 0 1 0\nEN\n", WiresCross, 0},
+        {"GW 1 11 0 nan 10 0 5 10 .001\n" + feed, BadLine, 1},
+        {"GW 1 11 0 1e400 10 0 5 10 .001\n" + feed, BadLine, 1},
+        {"SY a=" + QByteArray(100000, '(') + "1\n" + dipole + feed, BadLine, 1},
+        {"GW 1 11 0 nowhere 10 0 5 10 .001\n" + feed, BadLine, 1},
+        {QByteArray(kAntennaFileMaxBytes + 1, ' '), TooLarge, 0},
+        {"GW 1 11 0 -5 1e8 0 5 1e8 .001\n" + feed, TooHigh, 1},
+        {"GW 1 2001 0 -5 10 0 5 10 .001\n" + feed, TooManySegments, 1},
+    }};
+    bool ok = openAntennaFile(dipole + feed, 14.2, {}, 0.0, 0.0).error == None;
+    for (const Case& c : cases) {
+        const AntennaFileResult result = openAntennaFile(c.file, 14.2, {}, 0.0, 0.0);
+        if (result.error != c.error || result.line != c.line) {
+            std::cout << "  " << c.file.left(70).toStdString() << "\n  error "
+                      << static_cast<int>(result.error) << " in line " << result.line << '\n';
+            ok = false;
+        }
+    }
+    return ok;
+}
+
 } // namespace
 
 int main()
@@ -176,6 +216,7 @@ int main()
                  "the full wave over rolling ground matches the method of moments");
     ok &= expect(antennasMatchNec2(),
                  "stacked, low and vertical antennas match NEC-2");
+    ok &= expect(hostileAntennaFilesAreRefused(), "antenna files that would crash or hang are refused");
 
     {
         const TerrainProfileResult meters = parseTerrainProfile("meters\r\n 0 100\r\n 30 90.5\r\n");

@@ -28,10 +28,11 @@ take is counted once, there.
   with the ground taken as level.
 - **Yagis:** the designs in `TerrainAntennaModel.cpp` are given by each element's
   reactance, so they hold at any frequency and tubing diameter.
-- **Verticals:** a quarter-wave current over a complete ground screen
-  (36.5 ohms), or over four raised radials, whose resistance comes from the same
-  integral. `FullWave` only: rays were not checked for them, and were up to 13 dB
-  off in LU5DX's own comparison.
+- **Everything made of wires**, which is every type from `InvertedV` on: see
+  below. `FullWave` only. Rays were not checked for vertical polarization, and
+  were up to 13 dB off in LU5DX's own comparison.
+- **`OwnGain`:** the design above whose free-space gain is nearest, made as strong
+  as the operator's own.
 - **`Reference`** keeps OpenHFTA's fixed antennas.
 
 Checked against NEC-2 (nec2++ 2.3.6, Sommerfeld ground, aluminum tubing), at 1 to
@@ -76,8 +77,69 @@ The NEC-2 models, to repeat this:
 | 6 | 0, 0.135, 0.299, 0.53, 0.664, 0.9 | 0.5151, 0.4774, 0.4665, 0.4431, 0.4509, 0.451 |
 | 8 | 0, 0.152, 0.3, 0.457, 0.672, 0.897, 1.144, 1.4 | 0.508, 0.4774, 0.4638, 0.4454, 0.4499, 0.443, 0.4518, 0.4485 |
 
-The ground vertical has no such check, because NEC-2 cannot model buried radials.
-Over a perfect conductor it gives the textbook 5.1 dBi.
+### Wires
+
+`TerrainWireSolver` gives an antenna to [nec2++](https://github.com/tmolteno/necpp)
+as a list of NEC cards, over level Sommerfeld ground, and takes the current on
+every segment. `TerrainAntennaModel` turns those into wave sources, one for each
+height that has current. The current along a segment is integrated as NEC-2 has
+it, a constant, a sine and a cosine. Slanted, bent and upright wires send out both
+polarizations. Each is marched on its own, and the powers are added.
+
+The cards come from `TerrainWireAntennas`, or from the operator's NEC file through
+`TerrainAntennaFile`. nec2++ is in `third_party/necpp`. It keeps state in static
+storage, so one solve runs at a time, on a thread of the window's own. It also
+trusts its input, so the solver checks every card's numbers and segments first. A
+file takes the place of the one before only after its antenna was solved once.
+
+Wires have segments of one length, with the feed in one of them. A feed between
+segments of other lengths can be off by most of a dB. Next to the foot of a
+vertical, the radials have segments as short as the vertical's own.
+
+| Antenna | Design |
+|---|---|
+| Inverted V | Two legs of 0.239 wavelength, falling 30 degrees, or less if the ends would be under a quarter of the height |
+| End-fed half wave | 0.48 wavelength, with a counterpoise of 0.05 wavelength behind the feed |
+| Off-center-fed dipole | 0.48 wavelength, fed a third of the way along |
+| Horizontal loop | A level square, 1.03 wavelengths around |
+| Hexbeam, Moxon, quad | Two elements, in proportion to the wavelength |
+| Trap tribander | Three elements on a 4.2 m (14 ft) boom, traps with a Q of 180, 20, 15 and 10 m only |
+| Verticals | 25 mm tubing. The radials are a quarter wave long, 5 mm above the soil (a ten-thousandth of a wavelength on 160 m) or four in the air. A coil with a Q of 200 tunes a short one |
+| Vertical dipole | 0.475 wavelength |
+
+The beams were designed with nec2++ for gain and front-to-back ratio in free
+space. They are not any maker's dimensions.
+
+| Check | Cases | Worst |
+|---|---|---|
+| `TerrainWireSolver` against nec2++'s own patterns: dipoles, V, loop, arc, radials and a phasing line, over three soils | 54 | 0.06 dB |
+| The same, NEC files from public repositories, raised 60 ft over average soil | 342 | 0.05 dB, but for four files |
+| `FullWave` over level ground against the same sources and their Fresnel reflection: every wire antenna, 1.85 to 50.1 MHz, four soils | about 1,500 | 0.3 dB |
+| The same: each of the four wires cut for each band and used on each band, over average soil | 2,904 | 0.7 dB, at a peak of -18 dBi |
+
+Each case counts its worst angle within 10 dB of the peak, up to 35 degrees. The
+four files are off by 0.3 to 2.9 dB. Two have a GX or GR card and loads: NEC-2
+then copies every load to the mirrored wires, and the solver does not. With those
+wires written out, NEC-2 agrees with it to 0.01 dB. The other two have a feed
+resistance near zero, or send out almost nothing (-90 dBi).
+
+500 NEC files from public repositories were read and solved with the address and
+undefined-behavior sanitizers on, without a crash or a hang. 329 could be used.
+54 have a ground with wires that touch it or are under it. The others have surface
+patches, no feed or another kind of feed, wires that cross in the middle of a
+segment, or are broken on purpose. The files are in these repositories on GitHub:
+CyberDevSpace/nec2-rs (146), maurymarkowitz/OpenNEC (137),
+sergiozxp/nec2c-windows (102), kaddy120/parallel-necpp (43),
+fizhoo/NEC-Workbench (31), tmolteno/necpp (18), flintoftid/aegnec2 (16),
+KJ7LNW/xnec2c (5), yeti01/nec2 (1) and charlieh0tel/nec2-js (1), each file counted
+once.
+
+Radials lying on the soil are NEC-2's stand-in for buried ones, which it cannot
+model. With 8 or more, the height assumed for them hardly matters (about 0.3 dB).
+With 2 to 4 it can move the gain by several dB, and the window says so. How finely
+the wires are divided matters too. From a quarter wavelength up, with 16 or more
+radials, finer segments move the gain by 0.2 dB or less. At 0.05 to 0.1 wavelength
+it is up to 1 dB, and with 1 to 4 radials it can be 3 dB.
 
 ## Models
 
@@ -150,8 +212,13 @@ do not all pass. The feature stays experimental.
 - One direction at a time, along a two-dimensional slice. No trees, buildings or
   ground to the sides.
 - Only the forward direction is traced, which matters for a dipole.
-- The antennas are typical designs, not the operator's. Their currents are solved
-  over level ground, also on a slope.
+- The antennas are typical designs, unless the operator opens a NEC file. Their
+  currents are solved over level ground, also on a slope.
+- A NEC file can have up to 2,000 segments, which take about 4 seconds to solve
+  on a desktop computer and longer on a Raspberry Pi. Segments must be shorter
+  than half a wavelength, and NEC-2 is good to a tenth. Cards other than GW, GC,
+  GA, GH, GM, GR, GS, GX, EX, LD, TL, NT, EK and 4nec2's SY are left out or, if they
+  change the antenna, refused.
 - One kind of soil along the whole profile. LU5DX's engine also has sea beyond a
   shore, which matters most for verticals and is not ported.
 - The first two angles, 0.25 and 0.5 degrees, are not modelled, and `FullWave` is

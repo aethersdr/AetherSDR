@@ -9366,12 +9366,15 @@ add_test(NAME mqtt_antenna_alias_test COMMAND mqtt_antenna_alias_test)
 add_executable(terrain_analysis_test
     tests/terrain_analysis_test.cpp
     src/core/terrain/TerrainAnalysis.cpp
+    src/core/terrain/TerrainAntennaFile.cpp
     src/core/terrain/TerrainAntennaModel.cpp
     src/core/terrain/TerrainFullWave.cpp
     src/core/terrain/TerrainProfileFile.cpp
+    src/core/terrain/TerrainWireAntennas.cpp
+    src/core/terrain/TerrainWireSolver.cpp
 )
 target_include_directories(terrain_analysis_test PRIVATE src)
-target_link_libraries(terrain_analysis_test PRIVATE Qt6::Core)
+target_link_libraries(terrain_analysis_test PRIVATE Qt6::Core aether_necpp)
 add_test(NAME terrain_analysis_test COMMAND terrain_analysis_test)
 
 # Terrain elevation downloads are opt-in and do not give away the position.
