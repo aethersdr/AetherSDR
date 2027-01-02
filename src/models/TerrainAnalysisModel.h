@@ -9,6 +9,7 @@
 #include <QObject>
 #include <QPointer>
 #include <QString>
+#include <QThreadPool>
 #include <QTimer>
 
 #include <atomic>
@@ -51,10 +52,13 @@ public:
 
     void setStation(const Station& station);
 
-    // Keeps the antenna only if the file was read without an error. The result
-    // comes without its model.
-    AntennaFileResult useAntennaFile(const QByteArray& data);
-    bool hasAntennaFile() const { return m_antennaFile != nullptr; }
+    // Reads and tries the antenna, then ends with antennaFileOpened(). It takes
+    // the place of the one before only if it can be used.
+    void openAntennaFile(const QByteArray& data, const QString& name);
+    bool isOpeningAntennaFile() const { return m_openJob != nullptr; }
+    // The file in use, without its model, and its name, or nothing.
+    const std::optional<AntennaFileResult>& antennaFile() const { return m_antennaFile; }
+    const QString& antennaFileName() const { return m_antennaFileName; }
 
     void useLevelGround();
     // The terrain changes only if the file was read without an error.
@@ -91,6 +95,7 @@ signals:
     void terrainChanged();
     void mapFailed(AetherSDR::TerrainElevationError error);
     void patternsChanged();  // or isCalculating()
+    void antennaFileOpened(const AetherSDR::AntennaFileResult& result);
     void radioPositionChanged();
 
 private:
@@ -107,13 +112,19 @@ private:
     QTimer m_settle;
 
     Station m_station;
-    std::shared_ptr<const NecModel> m_antennaFile;
+    std::optional<AntennaFileResult> m_antennaFile;
+    std::shared_ptr<const NecModel> m_antennaModel;
+    QString m_antennaFileName;
+    Cancel m_openJob;
     Source m_source{Source::Level};
     std::vector<TerrainPoint> m_profile;
     double m_bearing{0.0};
     double m_requestedBearing{0.0};
     bool m_fetching{false};
 
+    // One at a time and apart from the shared pool: a solve cannot be stopped
+    // halfway, and those behind it must not hold up the rest of AetherSDR.
+    QThreadPool m_pool;
     bool m_calculating{false};
     Cancel m_job;
     std::optional<TerrainPattern> m_pattern;

@@ -67,6 +67,7 @@ private:
 
     void openFile();
     void openAntennaFile();
+    void antennaFileOpened(const AntennaFileResult& result);
     void complain(const QString& title, const QString& text);
     // `turning` the terrain on show says nothing unless it fails.
     void fetchMap(bool turning);
@@ -142,7 +143,6 @@ private:
     QPushButton* m_antennaFile{nullptr};
     QWidget* m_antennaFileCell{nullptr};
     QLabel* m_antennaFileCaption{nullptr};
-    QString m_antennaFileName;
     LightCombo* m_soil{nullptr};
     LightKnob* m_conductivity{nullptr};
     LightKnob* m_permittivity{nullptr};

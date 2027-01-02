@@ -314,6 +314,8 @@ TerrainAnalysisWindow::TerrainAnalysisWindow(RadioModel* radio, QWidget* parent)
     });
     connect(m_model, &TerrainAnalysisModel::patternsChanged, this,
             &TerrainAnalysisWindow::showPatterns);
+    connect(m_model, &TerrainAnalysisModel::antennaFileOpened, this,
+            &TerrainAnalysisWindow::antennaFileOpened);
     connect(m_model, &TerrainAnalysisModel::radioPositionChanged, this,
             &TerrainAnalysisWindow::syncRadioPosition);
     connect(m_model, &TerrainAnalysisModel::mapFailed, this, [this](TerrainElevationError error) {
@@ -751,6 +753,7 @@ QLayout* TerrainAnalysisWindow::makeControls()
     m_antennaFile->setAccessibleName(tr("Open NEC file"));
     connect(m_antennaFile, &QPushButton::clicked, this, &TerrainAnalysisWindow::openAntennaFile);
     m_antennaFileCaption = words(tr("NEC file"), "caption");
+    m_antennaFileCaption->setTextFormat(Qt::PlainText);
     m_antennaFileCaption->setObjectName(QStringLiteral("terrainAntennaFileName"));
     m_antennaFileCell = cell(m_antennaFileCaption, m_antennaFile);
     knobs->addWidget(m_antennaFileCell, 0, kSecond);
@@ -894,37 +897,75 @@ void TerrainAnalysisWindow::openAntennaFile()
         return;
     }
     // One byte over the limit is enough for the reader to refuse it.
-    const AntennaFileResult result = m_model->useAntennaFile(file.read(kAntennaFileMaxBytes + 1));
-    switch (result.error) {
-    case AntennaFileError::None:
-        m_antennaFileName = QFileInfo(path).fileName();
-        if (result.overGround) {
+    m_model->openAntennaFile(file.read(kAntennaFileMaxBytes + 1), QFileInfo(path).fileName());
+    showAntennaSettings();
+}
+
+void TerrainAnalysisWindow::antennaFileOpened(const AntennaFileResult& result)
+{
+    if (result.error == AntennaFileError::None) {
+        if (!result.overGround) {
+            pushStation();
+        } else if (m_isFilesHeight) {
             setHeight(0, 0.0);  // it stands at its own height
         } else {
+            m_otherHeightFt = 0.0;
             pushStation();
         }
         return;
-    case AntennaFileError::BadLine:
-        complain(title, tr("Line %1 cannot be read. This may not be a NEC-2 file.").arg(result.line));
-        return;
-    case AntennaFileError::Unsupported:
-        complain(title, tr("Line %1: %2 is not supported. Only antennas made of wires and fed with a "
-                           "voltage can be calculated.").arg(result.line).arg(result.card));
-        return;
-    case AntennaFileError::NoWires:
-        complain(title, tr("The file has no wires."));
-        return;
-    case AntennaFileError::NoSource:
-        complain(title, tr("The file does not say where the antenna is fed: it has no EX line."));
-        return;
-    case AntennaFileError::SourceKind:
-        complain(title, tr("Line %1 feeds the antenna with a current. With more than one feed, all "
-                           "must be voltages.").arg(result.line));
-        return;
-    case AntennaFileError::TooLarge:
-        complain(title, tr("The file is too large for an antenna model."));
-        return;
     }
+    showAntennaSettings();
+    QString text;
+    switch (result.error) {
+    case AntennaFileError::None:
+        return;
+    case AntennaFileError::BadLine:
+        text = tr("It cannot be read. This may not be a NEC-2 file.");
+        break;
+    case AntennaFileError::Unsupported:
+        text = tr("%1 is not supported. Only antennas made of wires and fed with a voltage can be "
+                  "calculated.").arg(result.card);
+        break;
+    case AntennaFileError::NoWires:
+        text = tr("The file has no wires.");
+        break;
+    case AntennaFileError::NoSource:
+        text = tr("The file does not say where the antenna is fed: it has no EX line.");
+        break;
+    case AntennaFileError::SourceKind:
+        text = tr("It feeds the antenna with a current. With more than one feed, all must be voltages.");
+        break;
+    case AntennaFileError::TooLarge:
+        text = tr("The file is too large for an antenna model.");
+        break;
+    case AntennaFileError::BadWire:
+        text = tr("It does not make a usable wire. Wires need a length, a thickness and at least one "
+                  "segment.");
+        break;
+    case AntennaFileError::TooManySegments:
+        text = tr("The antenna has too many segments from here on. It can have %1.")
+                   .arg(static_cast<int>(kMaxWireSegments));
+        break;
+    case AntennaFileError::NoSuchSegment:
+        text = tr("It names a wire or a segment that is not in the file.");
+        break;
+    case AntennaFileError::WiresCross:
+        text = tr("Some of the wires cross, overlap or almost touch. Wires can meet only at the ends of "
+                  "segments.");
+        break;
+    case AntennaFileError::TouchesGround:
+        text = tr("This wire touches the ground or is under it. All wires must be above it.");
+        break;
+    case AntennaFileError::TooHigh:
+        text = tr("This wire is too far up or down. An antenna can be up to %1 high.")
+                   .arg(heightText(kTerrainMaxElementFt * perFoot()));
+        break;
+    case AntennaFileError::Unsolvable:
+        text = tr("The antenna in the file could not be calculated.");
+        break;
+    }
+    complain(tr("Open NEC File"),
+             result.line > 0 ? tr("Line %1: %2").arg(result.line).arg(text) : text);
 }
 
 void TerrainAnalysisWindow::fetchMap(bool turning)
@@ -1059,7 +1100,8 @@ TerrainAntennaOptions TerrainAnalysisWindow::antennaOptions() const
 {
     TerrainAntennaOptions options;
     options.cutForMhz = m_cutFor->currentData().toDouble();
-    options.turnedDegrees = -m_turned->value();  // the engine turns the other way
+    // The engine turns the other way.
+    options.turnedDegrees = isTurnable(antenna()) ? -m_turned->value() : 0.0;
     options.lengthFt = m_length.feet;
     options.radials = static_cast<int>(std::lround(m_radials->value()));
     options.gainDbi = m_ownGain->value();
@@ -1078,23 +1120,26 @@ void TerrainAnalysisWindow::showAntennaSettings()
         }
     }
     m_cutForCell->setVisible(oneWire);
-    m_turned->setVisible(oneWire || type == TerrainAntenna::OwnModel);
+    m_turned->setVisible(isTurnable(type));
     m_length.knob->setVisible(type == TerrainAntenna::VerticalOnGround
                               || type == TerrainAntenna::VerticalRaised);
     m_radials->setVisible(type == TerrainAntenna::VerticalOnGround);
     m_ownGain->setVisible(type == TerrainAntenna::OwnGain);
     m_antennaFileCell->setVisible(type == TerrainAntenna::OwnModel);
 
-    const QString open = m_antennaFileName.isEmpty()
-        ? tr("Opens an antenna model made with EZNEC, 4nec2 or another NEC-2 program.")
-        : tr("In use: %1. Opens another NEC-2 model.").arg(m_antennaFileName);
-    m_antennaFile->setToolTip(open);
+    const QString name = m_model->antennaFileName();
+    const bool opening = m_model->isOpeningAntennaFile();
+    const QString open = opening ? tr("Reading the file...")
+        : name.isEmpty() ? tr("Opens an antenna model made with EZNEC, 4nec2 or another NEC-2 program.")
+                         : tr("In use: %1. Opens another NEC-2 model.").arg(name);
+    m_antennaFile->setEnabled(!opening);
+    m_antennaFile->setToolTip(Qt::convertFromPlainText(open));
     m_antennaFile->setAccessibleDescription(open);
-    if (!m_antennaFileName.isEmpty()) {
+    if (!name.isEmpty()) {
         constexpr int kColumn = 76;
         m_antennaFileCaption->setText(m_antennaFileCaption->fontMetrics().elidedText(
-            m_antennaFileName, Qt::ElideMiddle, std::max(kColumn, m_antennaFileCaption->width())));
-        m_antennaFileCaption->setToolTip(m_antennaFileName);
+            name, Qt::ElideMiddle, std::max(kColumn, m_antennaFileCaption->width())));
+        m_antennaFileCaption->setToolTip(Qt::convertFromPlainText(name));
     }
     const QString length = tr("How tall the vertical is, from 1/20 to 5/8 of a wavelength. 0 is a "
                               "quarter wavelength. A short one is tuned with a coil at its foot.");
@@ -1156,7 +1201,7 @@ QString TerrainAnalysisWindow::antennaText() const
         parts = {tr("Own antenna, %1 dBi").arg(decimal(m_ownGain->value(), 1))};
         break;
     case TerrainAntenna::OwnModel:
-        parts = {m_antennaFileName};
+        parts = {m_model->antennaFileName()};
         turned();
         break;
     default:
@@ -1187,12 +1232,19 @@ QString TerrainAnalysisWindow::problemText() const
 {
     const TerrainAntenna type = antenna();
     if (type == TerrainAntenna::OwnModel) {
-        return !m_model->hasAntennaFile()
-            ? tr("Open a NEC file to see its pattern.")
-            : tr("This antenna could not be calculated. Its wires must stay above the ground and "
-                 "meet only at segment ends. It can have %1 segments, each shorter than half "
+        const std::optional<AntennaFileResult>& file = m_model->antennaFile();
+        if (!file) {
+            return tr("Open a NEC file to see its pattern.");
+        }
+        if (file->lowestFt + m_heights[0].feet <= 0.0) {
+            return tr("Part of the antenna would be in the ground. Set Height 1 above %1.")
+                .arg(heightText(-file->lowestFt * perFoot()));
+        }
+        constexpr double kLightFtMhz = 983.5712;
+        return file->longestSegmentFt >= kLongestWireSegment * kLightFtMhz / m_frequency->value()
+            ? tr("The segments in the file are too long for this band: they must be shorter than half "
                  "a wavelength.")
-                  .arg(static_cast<int>(kMaxWireSegments));
+            : tr("The antenna in the file could not be calculated on this band.");
     }
     if (!terrainAntennaCovers(type, m_frequency->value())) {
         return tr("The trap tribander is for 20, 15 and 10 m only.");

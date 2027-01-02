@@ -251,6 +251,7 @@ private:
   void collect_overlap_findings();
 
   void build_connections( int ignd );
+  void check_junctions() const;
   void resolve_junctions();
 
   /* Parses a geometry card from a line buffer (shared by FILE* and istream overloads) */

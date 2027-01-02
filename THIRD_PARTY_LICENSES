@@ -1192,4 +1192,7 @@ Bundled at third_party/necpp/eigen/ (v5.0.1, only the headers nec2++ needs).
 
   Copyright: Benoit Jacob, Gael Guennebaud and the Eigen contributors; see each file
   License:   MPL-2.0; text in third_party/necpp/eigen/COPYING.MPL2
+             Parts are under other terms: BFloat16.h is Apache-2.0, text in
+             COPYING.APACHE; Half.h, MKL_support.h and AlignedBox.h have BSD
+             terms, in the files themselves and COPYING.BSD
   Source:    https://gitlab.com/libeigen/eigen

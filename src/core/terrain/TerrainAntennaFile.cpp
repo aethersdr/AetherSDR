@@ -272,7 +272,8 @@ std::optional<NecCard> readCard(const QString& name, const QString& rest, int wh
                                 const Names& names, const std::vector<NecCard>& wires)
 {
     const QStringList fields = splitOutside(rest, true);
-    NecCard card{name.toStdString(), {}, {}};
+    NecCard card;
+    card.name = name.toStdString();
     for (qsizetype i = 0; i < fields.size(); ++i) {
         const auto index = static_cast<std::size_t>(i);
         const auto first = static_cast<std::size_t>(wholes);
@@ -336,7 +337,9 @@ AntennaFileResult parseAntennaFile(const QByteArray& data)
     bool hasRun = false;
     int currentSourceLine = 0;
     int number = 0;
-    const QStringList lines = QString::fromUtf8(data).split(QLatin1Char('\n'));
+    QString text = QString::fromUtf8(data);
+    text.replace("\r\n"_L1, "\n"_L1).replace(QLatin1Char('\r'), QLatin1Char('\n'));
+    const QStringList lines = text.split(QLatin1Char('\n'));
     for (const QString& whole : lines) {
         ++number;
         // 4nec2 writes remarks behind an apostrophe.
@@ -380,6 +383,7 @@ AntennaFileResult parseAntennaFile(const QByteArray& data)
         if (!card) {
             return fail(AntennaFileError::BadLine, number);
         }
+        card->line = number;
         if (name == "EX"_L1) {
             // 0 and 5 set a voltage, and 4nec2's 6 a current. For the pattern of
             // an antenna with one feed they are the same.
@@ -407,6 +411,57 @@ AntennaFileResult parseAntennaFile(const QByteArray& data)
     }
     if (sources > 1 && currentSourceLine > 0) {
         return fail(AntennaFileError::SourceKind, currentSourceLine);
+    }
+    return result;
+}
+
+AntennaFileResult openAntennaFile(const QByteArray& data, double frequencyMhz,
+                                  const TerrainGround& ground, double heightFt,
+                                  double turnedDegrees, const std::atomic<bool>* cancelled)
+{
+    constexpr double kFeetPerMeter = 1.0 / 0.3048;
+    constexpr double kLightFtMhz = 983.5712;
+    AntennaFileResult result = parseAntennaFile(data);
+    if (result.error != AntennaFileError::None) {
+        return result;
+    }
+    const auto fail = [&result](AntennaFileError error, int line) {
+        result.model = {};
+        result.error = error;
+        result.line = line;
+        return result;
+    };
+    const WireCheck check = checkWires(result.model);
+    switch (check.problem) {
+    case WireProblem::None: break;
+    case WireProblem::BadWire: return fail(AntennaFileError::BadWire, check.line);
+    case WireProblem::TooManySegments: return fail(AntennaFileError::TooManySegments, check.line);
+    case WireProblem::NoSuchSegment: return fail(AntennaFileError::NoSuchSegment, check.line);
+    case WireProblem::WiresCross: return fail(AntennaFileError::WiresCross, check.line);
+    case WireProblem::Unsolvable: return fail(AntennaFileError::Unsolvable, check.line);
+    }
+    result.lowestFt = check.lowestMeters * kFeetPerMeter;
+    result.longestSegmentFt = check.longestSegmentMeters * kFeetPerMeter;
+    if (result.overGround && result.lowestFt <= 0.0) {
+        return fail(AntennaFileError::TouchesGround, check.lowestLine);
+    }
+    if (check.highestMeters * kFeetPerMeter > kTerrainMaxElementFt) {
+        return fail(AntennaFileError::TooHigh, check.highestLine);
+    }
+    if (result.lowestFt < -kTerrainMaxElementFt) {
+        return fail(AntennaFileError::TooHigh, check.lowestLine);
+    }
+
+    if (result.longestSegmentFt >= kLongestWireSegment * kLightFtMhz / frequencyMhz) {
+        frequencyMhz = std::clamp(0.1 * kLightFtMhz / result.longestSegmentFt, 1.8, 54.0);
+    }
+    if (result.overGround) {
+        heightFt = 0.0;
+    } else if (result.lowestFt + heightFt <= 0.0) {
+        heightFt = 50.0 - result.lowestFt;
+    }
+    if (!solveWires(result.model, frequencyMhz, ground, {{heightFt, false}}, turnedDegrees, cancelled)) {
+        return fail(AntennaFileError::Unsolvable, 0);
     }
     return result;
 }

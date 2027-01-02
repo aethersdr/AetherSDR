@@ -91,9 +91,9 @@ The height of an inverted V is that of its middle. Its legs fall 30 degrees.
 
 #### Verticals
 
-- **Ground vertical** stands on the ground. **Radials** is how many lie on the soil around it, each a quarter wavelength long. With fewer than 8, the gain can be off by several dB.
+- **Ground vertical** stands on the ground. **Radials** is how many lie on the soil around it, each a quarter wavelength long. They are calculated as wires 5 mm (0.2 in) above the soil, not as buried ones. With fewer than 8, the gain can be off by several dB.
 - **Raised vertical** stands over four radials in the air. **Height 1** is the height of the radials.
-- **Length** sets how tall either one is. At 0 it is a quarter wavelength. A shorter one is tuned with a coil at its foot, which costs some power. Lengths from 1/20 to 5/8 of a wavelength can be calculated.
+- **Length** sets how tall either one is. At 0 it is a quarter wavelength. A shorter one is tuned with a coil at its foot, which costs some power. Lengths from 1/20 to 5/8 of a wavelength can be calculated. Below about 1/8, expect an error of up to 1 dB.
 - **Vertical dipole** is a half wavelength tall. **Height 1** is the height of its lower end.
 
 #### Your own antenna
@@ -101,7 +101,7 @@ The height of an inverted V is that of its middle. Its legs fall 30 degrees.
 - **My own, by gain** takes the **Gain** of a horizontal beam or dipole in free space, in dBi. If you have it in dBd, add 2.15.
 - **My own, NEC file** reads an antenna model made with EZNEC, 4nec2 or another NEC-2 program. Press **Open...** to choose it. The antenna must point along the file's x axis, or use **Turned** to turn it. **Height 1** is added to the heights in the file. It starts at 0 if the file has a ground, and its antenna is then at the height you gave it there.
 
-  The soil and the frequency come from the window, not from the file. Only antennas made of wires can be used, with up to 2,000 segments. For good results, keep each segment shorter than a tenth of a wavelength on the highest band you look at.
+  The soil and the frequency come from the window, not from the file. Only antennas made of wires can be used, with up to 2,000 segments, and all of them must be above the ground. For good results, keep each segment shorter than a tenth of a wavelength on the highest band you look at.
 
 ### Comparing heights, bands or directions
 
@@ -159,11 +159,15 @@ The map squares stay on your computer, so the same area works again without a do
 ### "This antenna could not be calculated"
 
 - Raise the antenna: no part of it can touch the ground. An 80 m quad needs more than 35 ft (11 m).
-- In a NEC file, wires must meet at the ends of segments. Split a wire where another one crosses it.
+- With a NEC file, the message says what is wrong. If the segments are too long for the band, divide the wires into more of them in the program that made the file.
 
-### "Line ... is not supported" when opening a NEC file
+### A NEC file can't be opened
 
-The file uses something other than wires, such as surface patches, or a feed other than a voltage. Change it in the program that made it.
+The message says what is wrong and, where it can, in which line. The antenna you had before stays in use. Change the file in the program that made it:
+
+- **It is not supported:** the file uses something other than wires, such as surface patches, or a feed other than a voltage.
+- **Wires cross, overlap or almost touch:** wires must meet exactly at the ends of segments. Split a wire where another one crosses it.
+- **A wire touches the ground:** this happens in a file that has its own ground. Raise the antenna a little. A vertical needs radials just above the ground instead of a connection to it.
 
 ### "This area is not saved on this computer"
 
@@ -187,7 +191,7 @@ The public map has a gap in this area. Try a position nearby, or use a `.PRO` fi
 
 ### "Calculating..." stays for several seconds
 
-Long profiles at high frequencies take longest, up to 12 seconds on a desktop computer and more on a Raspberry Pi. A NEC file with 2,000 segments takes about 4 seconds more. You can keep using AetherSDR meanwhile.
+Long profiles at high frequencies take longest, up to 12 seconds on a desktop computer and more on a Raspberry Pi. A NEC file with 2,000 segments takes about 4 seconds more, and longer on a Raspberry Pi. You can keep using AetherSDR meanwhile.
 
 ## See also
 

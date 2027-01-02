@@ -70,13 +70,20 @@ constexpr bool isStackable(TerrainAntenna antenna)
         || (antenna >= TerrainAntenna::Hexbeam && antenna <= TerrainAntenna::Tribander);
 }
 
+// Can be turned away from the terrain. Beams point at it.
+constexpr bool isTurnable(TerrainAntenna antenna)
+{
+    return antenna == TerrainAntenna::OwnModel
+        || (antenna >= TerrainAntenna::InvertedV && antenna <= TerrainAntenna::HorizontalLoop);
+}
+
 struct NecModel;
 
 // Each antenna reads only its own.
 struct TerrainAntennaOptions {
     // Wires: the frequency they are cut for, or 0 for the one in use.
     double cutForMhz{0.0};
-    // Wires and OwnModel: turned this far from facing the terrain.
+    // isTurnable() only: turned this far from facing the terrain.
     double turnedDegrees{0.0};
     // Verticals with radials: how tall, or 0 for a quarter wave.
     double lengthFt{0.0};

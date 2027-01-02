@@ -299,7 +299,8 @@ TerrainSources wireSources(const TerrainRequest& request, double wavelengthFt,
     const bool own = request.antenna == TerrainAntenna::OwnModel;
     const std::optional<WireSolution> solved
         = solveWires(own ? *request.options.model : terrainWireModel(request),
-                     request.frequencyMhz, request.ground, heights, request.options.turnedDegrees,
+                     request.frequencyMhz, request.ground, heights,
+                     isTurnable(request.antenna) ? request.options.turnedDegrees : 0.0,
                      cancelled);
     if (!solved) {
         return {};

@@ -2,12 +2,11 @@
 
 #include <c_geometry.h>
 #include <nec_context.h>
-#include <nec_exception.h>
 
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
-#include <exception>
+#include <limits>
 #include <mutex>
 #include <numbers>
 
@@ -19,25 +18,36 @@ constexpr double kMetersPerFoot = 0.3048;
 constexpr double kLightMMhz = 299.792458;
 // Above this loss tangent times permittivity the ground is a perfect conductor.
 constexpr double kPerfectSoil = 1e5;
-// In wavelengths. NEC-2 is good to segments of a tenth, and a piece of a current
-// is sent out from its middle.
-constexpr double kLongestSegment = 0.5;
+// In wavelengths. A piece of a current is sent out from its middle.
 constexpr double kLongestPiece = 0.05;
+// A tall antenna on top of the highest one a request can have. The full wave's
+// grid grows with the height.
+constexpr double kHighestWire = 2.0 * kTerrainMaxElementFt * kMetersPerFoot;
 
-struct Refused {};
+struct Refused {
+    WireProblem problem{WireProblem::Unsolvable};
+    int line{0};
+};
 
-// nec2++ trusts its input, so the size is checked before each card.
-void addGeometry(c_geometry& wires, const std::vector<NecCard>& cards)
+// nec2++ trusts its input, so the size is checked before each card. Returns the
+// line each segment is from.
+std::vector<int> addGeometry(c_geometry& wires, const std::vector<NecCard>& cards)
 {
-    const auto expect = [](bool fits) {
+    std::vector<int> lines;
+    int line = 0;
+    const auto expect = [&line](bool fits) {
         if (!fits) {
-            throw Refused{};
+            throw Refused{WireProblem::BadWire, line};
         }
     };
     const auto room = [&](std::int64_t more) {
-        expect(more > 0 && wires.n_segments + more <= static_cast<std::int64_t>(kMaxWireSegments));
+        expect(more > 0);
+        if (wires.n_segments + more > static_cast<std::int64_t>(kMaxWireSegments)) {
+            throw Refused{WireProblem::TooManySegments, line};
+        }
     };
     for (std::size_t i = 0; i < cards.size(); ++i) {
+        line = cards[i].line;
         const std::string& name = cards[i].name;
         const int first = cards[i].whole[0];
         const int second = cards[i].whole[1];
@@ -84,10 +94,12 @@ void addGeometry(c_geometry& wires, const std::vector<NecCard>& cards)
             expect(f[0] > 0.0);
             wires.scale(f[0]);
         } else {
-            throw Refused{};
+            expect(false);
         }
+        lines.resize(static_cast<std::size_t>(wires.n_segments), line);
     }
     expect(wires.n_segments > 0);
+    return lines;
 }
 
 // How many segments have this tag, or are in the whole model for tag 0.
@@ -104,9 +116,10 @@ void addProgram(nec_context& nec, const std::vector<NecCard>& cards, int tagOffs
 {
     const c_geometry& wires = *nec.get_geometry();
     // nec2++ takes a segment that does not exist without a word.
-    const auto segment = [&wires](int tag, int number) {
+    int line = 0;
+    const auto segment = [&wires, &line](int tag, int number) {
         if (tag < 0 || number < 1 || number > segmentsTagged(wires, tag)) {
-            throw Refused{};
+            throw Refused{WireProblem::NoSuchSegment, line};
         }
         return number;
     };
@@ -121,6 +134,7 @@ void addProgram(nec_context& nec, const std::vector<NecCard>& cards, int tagOffs
     for (const NecCard& card : cards) {
         const std::array<int, 4>& n = card.whole;
         const std::array<double, 7>& f = card.real;
+        line = card.line;
         if (!std::ranges::all_of(f, [](double value) { return std::isfinite(value); })) {
             throw Refused{};
         }
@@ -143,6 +157,9 @@ void addProgram(nec_context& nec, const std::vector<NecCard>& cards, int tagOffs
             if (from != 0 || to != 0) {  // a range may end past the last segment
                 from = segment(own, std::max(from, 1));
                 to = to == 0 ? from : std::min(to, segmentsTagged(wires, own));
+            }
+            if (segmentsTagged(wires, own) == 0) {
+                throw Refused{WireProblem::NoSuchSegment, line};
             }
             nec.ld_card(n[0], own, from, to, f[0], f[1], f[2]);
         } else if (card.name == "TL" || card.name == "NT") {
@@ -200,7 +217,8 @@ WireSolution solve(const NecModel& model, double frequencyMhz, const TerrainGrou
     wires.np = wires.n_segments;
     wires.m_ipsym = 0;
     for (int i = 0; i < wires.n_segments; ++i) {
-        if (!(std::min(wires.z[i], wires.z2[i]) > 0.0)) {
+        if (!(std::min(wires.z[i], wires.z2[i]) > 0.0)
+            || !(std::max(wires.z[i], wires.z2[i]) <= kHighestWire)) {
             throw Refused{};
         }
     }
@@ -228,7 +246,8 @@ WireSolution solve(const NecModel& model, double frequencyMhz, const TerrainGrou
         result.watts += watts;
     }
     const std::vector<std::complex<double>> ohms = input->get_impedance();
-    if (ohms.empty() || nec.air.size() < wires.n_segments || !std::isfinite(result.watts) || result.watts <= 0.0) {
+    if (ohms.empty() || nec.air.size() < wires.n_segments || !std::isfinite(result.watts)
+        || result.watts <= 0.0) {
         throw Refused{};
     }
     result.ohms = ohms.front();
@@ -242,7 +261,7 @@ WireSolution solve(const NecModel& model, double frequencyMhz, const TerrainGrou
         const std::complex<double> b(nec.bir[n], nec.bii[n]);
         const std::complex<double> c(nec.cir[n], nec.cii[n]);
         const double length = wires.segment_length[n];
-        if (!(length < kLongestSegment)) {
+        if (!(length < kLongestWireSegment)) {
             throw Refused{};
         }
         const int pieces = static_cast<int>(std::ceil(length / kLongestPiece));
@@ -264,7 +283,74 @@ WireSolution solve(const NecModel& model, double frequencyMhz, const TerrainGrou
     return result;
 }
 
+// nec2++ keeps some of its working values in static storage.
+std::mutex& oneAtATime()
+{
+    static std::mutex mutex;
+    return mutex;
+}
+
+// Runs `work`, and returns what was wrong if it did not get through. Besides its
+// own exceptions nec2++ throws whole numbers and text.
+template <typename Work>
+std::optional<Refused> refusalOf(const Work& work)
+{
+    try {
+        work();
+        return std::nullopt;
+    } catch (const Refused& refused) {
+        return refused;
+    } catch (...) {
+        return Refused{};
+    }
+}
+
 } // namespace
+
+WireCheck checkWires(const NecModel& model)
+{
+    WireCheck check;
+    const auto failed = [&check](const std::optional<Refused>& refused) {
+        if (refused) {
+            check.problem = refused->problem;
+            check.line = refused->line;
+        }
+        return refused.has_value();
+    };
+    const std::scoped_lock lock(oneAtATime());
+    nec_context nec;
+    if (failed(refusalOf([&] {
+            nec.initialize();
+            c_geometry& wires = *nec.get_geometry();
+            const std::vector<int> lines = addGeometry(wires, model.geometry);
+            check.lowestMeters = std::numeric_limits<double>::infinity();
+            check.highestMeters = -check.lowestMeters;
+            for (int i = 0; i < wires.n_segments; ++i) {
+                const int line = lines[static_cast<std::size_t>(i)];
+                const auto [low, high] = std::minmax(wires.z[i], wires.z2[i]);
+                if (low < check.lowestMeters) {
+                    check.lowestMeters = low;
+                    check.lowestLine = line;
+                }
+                if (high > check.highestMeters) {
+                    check.highestMeters = high;
+                    check.highestLine = line;
+                }
+                check.longestSegmentMeters
+                    = std::max(check.longestSegmentMeters,
+                               std::hypot(wires.x2[i] - wires.x[i], wires.y2[i] - wires.y[i],
+                                          wires.z2[i] - wires.z[i]));
+            }
+        }))) {
+        return check;
+    }
+    if (refusalOf([&nec] { nec.geometry_complete(0); })) {
+        check.problem = WireProblem::WiresCross;
+        return check;
+    }
+    failed(refusalOf([&] { addProgram(nec, model.program, 0, 1.0); }));
+    return check;
+}
 
 std::optional<WireSolution> solveWires(const NecModel& model, double frequencyMhz,
                                        const TerrainGround& ground,
@@ -279,10 +365,8 @@ std::optional<WireSolution> solveWires(const NecModel& model, double frequencyMh
         double turnedDegrees{0.0};
         WireSolution solution;
     };
-    // nec2++ keeps some of its working values in static storage.
-    static std::mutex oneAtATime;
     static std::optional<Last> last;
-    const std::scoped_lock lock(oneAtATime);
+    const std::scoped_lock lock(oneAtATime());
     if (cancelled && cancelled->load()) {
         return std::nullopt;
     }
@@ -291,16 +375,12 @@ std::optional<WireSolution> solveWires(const NecModel& model, double frequencyMh
         && last->model == model) {
         return last->solution;
     }
-    try {
-        WireSolution solution = solve(model, frequencyMhz, ground, heights, turnedDegrees);
-        last = {model, frequencyMhz, ground, heights, turnedDegrees, solution};
-        return solution;
-    } catch (const Refused&) {
-    } catch (const nec_exception&) {
-    } catch (const std::exception&) {
-    } catch (int) {  // nec2++ throws these too
+    std::optional<WireSolution> solution;
+    refusalOf([&] { solution = solve(model, frequencyMhz, ground, heights, turnedDegrees); });
+    if (solution) {
+        last = {model, frequencyMhz, ground, heights, turnedDegrees, *solution};
     }
-    return std::nullopt;
+    return solution;
 }
 
 } // namespace AetherSDR

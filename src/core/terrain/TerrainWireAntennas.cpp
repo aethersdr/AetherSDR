@@ -45,16 +45,27 @@ public:
 
     double wavelength() const { return m_wavelength; }
 
-    // `segments` of 0 picks 24 to a wavelength, and an odd number.
+    // 24 to a wavelength, and an odd number.
+    int segmentsFor(double meters) const
+    {
+        return static_cast<int>(std::ceil(12.0 * meters / m_wavelength)) * 2 + 1;
+    }
+
     int wire(const Spot& from, const Spot& to, double radius, int segments = 0)
     {
         if (segments == 0) {
-            segments = static_cast<int>(std::ceil(12.0 * apart(from, to) / m_wavelength)) * 2 + 1;
+            segments = segmentsFor(apart(from, to));
         }
         m_model.geometry.push_back(
             {"GW", {++m_wires, segments}, {from.x, from.y, from.z, to.x, to.y, to.z, radius}});
         m_segments = segments;
         return m_wires;
+    }
+    // Each segment is `ratio` times as long as the one before.
+    void gradedWire(const Spot& from, const Spot& to, double radius, int segments, double ratio)
+    {
+        wire(from, to, 0.0, segments);
+        m_model.geometry.push_back({"GC", {}, {ratio, radius, radius}});
     }
     int segments() const { return m_segments; }  // of the last wire
 
@@ -84,24 +95,23 @@ private:
 
 // ── Wires ───────────────────────────────────────────────────────────────
 
-// A feed between two wires is a short piece of its own.
-double gap(const Builder& build)
-{
-    return std::min(0.02 * build.wavelength(), 0.5);
-}
+// A feed next to segments of another length can be off by most of a dB, so each
+// wire has segments of one length, with the feed in one of them.
 
 NecModel invertedV(Builder build, double cutMeters, double heightMeters)
 {
     // The legs fall 30 degrees, or less where their ends would be lower than a
-    // quarter of the height.
+    // quarter of the height. The feed is a level segment between them.
     constexpr double kFall = 0.5;
-    const double half = gap(build) / 2.0;
-    const double leg = 0.239 * cutMeters - half;
+    const double arm = 0.239 * cutMeters;
+    const int segments = std::max(20, build.segmentsFor(arm));
+    const double half = arm / (2 * segments + 1);
+    const double leg = arm - half;
     const double fall = std::min(kFall, 0.75 * heightMeters / leg);
     const double out = half + leg * std::sqrt(1.0 - fall * fall);
     const int middle = build.wire({0.0, -half, 0.0}, {0.0, half, 0.0}, kWireRadius, 1);
-    build.wire({0.0, half, 0.0}, {0.0, out, -leg * fall}, kWireRadius);
-    build.wire({0.0, -half, 0.0}, {0.0, -out, -leg * fall}, kWireRadius);
+    build.wire({0.0, half, 0.0}, {0.0, out, -leg * fall}, kWireRadius, segments);
+    build.wire({0.0, -half, 0.0}, {0.0, -out, -leg * fall}, kWireRadius, segments);
     build.feed(middle, 1);
     return build.finish(kCopper);
 }
@@ -109,12 +119,10 @@ NecModel invertedV(Builder build, double cutMeters, double heightMeters)
 // A level wire, fed this far along it.
 NecModel levelWire(Builder build, double length, double feedShare)
 {
-    const double half = gap(build) / 2.0;
-    const double feed = length * (feedShare - 0.5);
-    const int middle = build.wire({0.0, feed - half, 0.0}, {0.0, feed + half, 0.0}, kWireRadius, 1);
-    build.wire({0.0, -length / 2.0, 0.0}, {0.0, feed - half, 0.0}, kWireRadius);
-    build.wire({0.0, feed + half, 0.0}, {0.0, length / 2.0, 0.0}, kWireRadius);
-    build.feed(middle, 1);
+    const int segments = std::max(41, build.segmentsFor(length));
+    const int wire = build.wire({0.0, -length / 2.0, 0.0}, {0.0, length / 2.0, 0.0}, kWireRadius,
+                                segments);
+    build.feed(wire, static_cast<int>(feedShare * segments) + 1);
     return build.finish(kCopper);
 }
 
@@ -245,15 +253,41 @@ NecModel tribander(Builder build)
 
 // ── Verticals ───────────────────────────────────────────────────────────
 
+// How much longer each of `segments` is than the one before, if the first is
+// `first` long and together they are `length`. At least 1.
+double growth(double first, double length, int segments)
+{
+    double low = 1.0;
+    double high = 10.0;
+    for (int i = 0; i < 50; ++i) {
+        const double ratio = (low + high) / 2.0;
+        double total = 0.0;
+        for (int k = 0; k < segments; ++k) {
+            total = total * ratio + first;
+        }
+        (total < length ? low : high) = ratio;
+    }
+    return low;
+}
+
 NecModel vertical(Builder build, double lengthMeters, int radials)
 {
-    build.feed(build.wire({}, {0.0, 0.0, lengthMeters}, kTubeRadius,
-                          std::max(21, static_cast<int>(std::ceil(40.0 * lengthMeters
-                                                                  / build.wavelength())))), 1);
+    // Next to the foot the radials have segments as short as the vertical's own.
+    // With even ones a short vertical can be off by 3 dB. Many radials need fewer
+    // segments each, which keeps the solve short. The vertical's segments stay
+    // longer than twice the tube is thick.
+    const bool many = radials > 80;
+    const int radialSegments = many ? 8 : 12;
+    const int segments = std::max({5, static_cast<int>(std::ceil(40.0 * lengthMeters / build.wavelength())),
+                                   std::min(many ? 10 : 20,
+                                            static_cast<int>(lengthMeters / (4.0 * kTubeRadius)))});
+    build.feed(build.wire({}, {0.0, 0.0, lengthMeters}, kTubeRadius, segments), 1);
     const double reach = 0.25 * build.wavelength();
+    const double ratio = growth(lengthMeters / segments, reach, radialSegments);
     for (int i = 0; i < radials; ++i) {
         const double angle = 2.0 * std::numbers::pi * i / radials;
-        build.wire({}, {reach * std::cos(angle), reach * std::sin(angle), 0.0}, kWireRadius, 8);
+        build.gradedWire({}, {reach * std::cos(angle), reach * std::sin(angle), 0.0}, kWireRadius,
+                         radialSegments, ratio);
     }
     return build.finish(kAluminum);
 }

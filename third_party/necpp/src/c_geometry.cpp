@@ -1935,8 +1935,37 @@ void c_geometry::build_connections( int ignd )
 }
 
 
+/* AetherSDR: wires that almost touch can be connected one way only. A walk around
+   such a junction, here or in tbf(), sbf() and trio(), never comes back to where
+   it began. See AETHERSDR-PATCHES.md. */
+void c_geometry::check_junctions() const
+{
+  for (int64_t j = 0; j < n_segments; j++ ) {
+    for (int end = -1; end <= 1; end += 2 ) {
+      int jend = end;
+      int64_t ix = (end == 1) ? icon2[j] : icon1[j];
+      if ( (ix == 0) || (ix > n_segments) )
+        continue;
+      for (int64_t steps = 0; ; steps++ ) {
+        if ( ix < 0 )
+          ix = -ix;
+        else
+          jend = -jend;
+        if ( ix == j+1 )
+          break;
+        if ( (ix == 0) || (ix > n_segments) || (steps > 2*n_segments) )
+          throw nec_exception("CONNECT - JUNCTION DOES NOT CLOSE");
+        ix = (jend == 1) ? icon2[ix-1] : icon1[ix-1];
+      }
+    }
+  }
+}
+
+
 void c_geometry::resolve_junctions()
 {
+  check_junctions();
+
   /* Allocate to connection buffers */
   jco.resize(maxcon);
   
@@ -1981,10 +2010,6 @@ void c_geometry::resolve_junctions()
         
           /* Record max. no. of connections */
           ic++;
-          /* AetherSDR: wires that almost touch can make this walk go around in
-             circles forever. See AETHERSDR-PATCHES.md. */
-          if ( ic > 2*n_segments )
-            throw nec_exception("CONNECT - ENDLESS JUNCTION");
           if ( ic >= maxcon ) {
             maxcon = ic+1;
             jco.resize(maxcon);
