@@ -2,8 +2,8 @@
 // https://github.com/LU5DX/lu5dx-terrain-analyzer
 // Copyright (C) 2026 LU5DX
 // SPDX-License-Identifier: GPL-3.0-or-later
-// Changed for AetherSDR in 2027: rewritten in C++, horizontal polarization and
-// one kind of ground only, several sources in one march.
+// Changed for AetherSDR in 2027: rewritten in C++, one kind of ground only,
+// several sources in one march, each with its own complex pattern.
 
 #include "core/terrain/TerrainFullWave.h"
 
@@ -247,8 +247,19 @@ private:
     {
         const Complex soil(m_request.ground.relativePermittivity,
                            -60.0 * m_lambda * m_request.ground.conductivitySm);
-        const Complex alpha = Complex(0.0, -m_k) * std::sqrt(soil - 1.0);
+        Complex alpha = Complex(0.0, -m_k) * std::sqrt(soil - 1.0);
+        if (m_request.verticalPolarization) {
+            alpha /= soil;
+        }
         m_a = alpha * m_dz;
+        // Over ground with almost no conductivity the wave along the ground of a
+        // vertical hardly fades with height, and the window cannot hold it. This
+        // is the least fade, e^-5 over the window. The second limit leaves good
+        // conductors alone: over the sea the boundary itself is that small.
+        const double least = std::min(5.0 / static_cast<double>(m_cells), 0.25 * std::abs(m_a));
+        if (m_request.verticalPolarization && std::abs(m_a.real()) < least) {
+            m_a.real(least);
+        }
         const Complex square = std::sqrt(1.0 + m_a * m_a);
         m_root = std::abs(square - m_a) < 1.0 ? square - m_a : -square - m_a;
         m_powers.resize(m_cells + 1);
@@ -295,12 +306,13 @@ private:
             m_carry[n - 1] = std::polar(1.0, -(kx - m_k) * m_dx);
             const Complex s(0.0, std::sin(p * m_dz));
             const Complex rho = (m_a + s) / (s - m_a);
-            const double amplitude = m_request.elementPattern(std::asin(p / m_k)) / kx * fade
-                / cells / 4.0;
+            const double elevation = std::asin(p / m_k);
+            const double amplitude = fade / kx / cells / 4.0;
             Complex sum{};
             for (const FullWaveSource& source : m_request.sources) {
                 const double phase = p * source.heightFt * kMetersPerFoot;
-                sum += source.field * (std::polar(1.0, phase) + rho * std::polar(1.0, -phase));
+                sum += source.field(elevation) * std::polar(1.0, phase)
+                    + rho * source.field(-elevation) * std::polar(1.0, -phase);
             }
             m_work[n] = amplitude * sum;
             m_work[2 * m_cells - n] = m_work[n] / rho;
@@ -310,10 +322,10 @@ private:
 
         Complex ground{};
         for (const FullWaveSource& source : m_request.sources) {
-            ground += source.field
+            ground += source.field(0.0)
                 * std::exp(m_logRoot * (source.heightFt * kMetersPerFoot / m_dz));
         }
-        ground *= 0.5 * m_request.elementPattern(0.0) / (m_groundKx * m_norm);
+        ground *= 0.5 / (m_groundKx * m_norm);
         for (std::size_t j = 0; j <= m_cells; ++j) {
             m_u[j] += mul(ground, m_powers[j]);
         }
@@ -456,8 +468,7 @@ private:
 std::optional<std::vector<double>> fullWaveField(const FullWaveRequest& request,
                                                  const std::atomic<bool>* cancelled)
 {
-    if (request.profile.size() < 2 || request.sources.empty() || request.anglesDegrees.empty()
-        || !request.elementPattern) {
+    if (request.profile.size() < 2 || request.sources.empty() || request.anglesDegrees.empty()) {
         return std::nullopt;
     }
     return March(request, cancelled).run();

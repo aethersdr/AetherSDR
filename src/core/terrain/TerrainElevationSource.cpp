@@ -212,7 +212,14 @@ void TerrainElevationSource::requestProfile(double latitude, double longitude,
     m_bearing = bearingDegrees;
     m_zoom = zoomFor(latitude);
 
-    for (const Tile& tile : blockAround(latitude, longitude)) {
+    // Every bearing from one middle square needs the same block, so a turn of
+    // the beam finds it decoded.
+    const QList<Tile> block = blockAround(latitude, longitude);
+    m_tiles.removeIf([&block](const auto& held) { return !block.contains(held.key()); });
+    for (const Tile& tile : block) {
+        if (m_tiles.contains(tile)) {
+            continue;
+        }
         QFile file(tilePath(tile));
         QImage image;
         if (file.open(QIODevice::ReadOnly)) {
@@ -411,7 +418,6 @@ void TerrainElevationSource::cancel()
     ++m_request;
     m_busy = false;
     m_waiting.clear();
-    m_tiles.clear();
     stopReplies();
 }
 
@@ -449,6 +455,9 @@ void TerrainElevationSource::setDownloadsEnabled(bool enabled)
 bool TerrainElevationSource::clearCache()
 {
     cancel();
+    for (TerrainElevationSource* source : std::as_const(sources())) {
+        source->m_tiles.clear();
+    }
     bool ok = true;
     const QDir dir(m_cacheDir);
     for (const QString& name : dir.entryList({QStringLiteral("*-*-*.png")}, QDir::Files)) {

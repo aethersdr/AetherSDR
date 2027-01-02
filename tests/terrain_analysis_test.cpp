@@ -1,4 +1,5 @@
 #include "core/terrain/TerrainAnalysis.h"
+#include "core/terrain/TerrainAntennaModel.h"
 #include "core/terrain/TerrainProfileFile.h"
 
 #include <algorithm>
@@ -17,6 +18,18 @@ bool expect(bool condition, const char* label)
 {
     std::cout << (condition ? "[ OK ] " : "[FAIL] ") << label << '\n';
     return condition;
+}
+
+// The dipole's field in free space. The ground under it changes its feed
+// resistance, and the solutions below are for a fixed 2.15 dBi.
+double dipoleField(const TerrainRequest& request)
+{
+    return std::abs(terrainAntennaSources(request).front().field(0.0));
+}
+
+double atFixedGain(const TerrainRequest& request, double gainDbi)
+{
+    return gainDbi + 2.15 - 20.0 * std::log10(dipoleField(request));
 }
 
 // Level ground has an exact solution: the antenna plus its image, weighted by
@@ -38,12 +51,13 @@ double worstFlatGroundError(TerrainModel model, double frequencyMhz, double heig
     const double k = 2.0 * std::numbers::pi * frequencyMhz / 983.5712;
     const std::complex<double> soil(ground.relativePermittivity,
                                     -ground.conductivitySm * 17975.1 / frequencyMhz);
+    const double dipole = dipoleField(request);
     const auto field = [&](std::size_t bin) {
         const double angle = static_cast<double>(bin) * 0.25 * std::numbers::pi / 180.0;
         const double s = std::sin(angle);
         const std::complex<double> root = std::sqrt(soil - (1.0 - s * s));
         const std::complex<double> gamma = (s - root) / (s + root);
-        return 1.281
+        return dipole
             * std::abs(1.0 + gamma * std::polar(1.0, -2.0 * k * heightFt * s));
     };
     double worst = 0.0;
@@ -82,7 +96,7 @@ double worstWedgeError()
     double worst = 0.0;
     for (const Expected& point : kExact) {
         const auto index = static_cast<std::size_t>(std::lround(point.degrees * 4.0)) - 1;
-        worst = std::max(worst, std::abs(pattern->gainDbi[index] - point.gainDbi));
+        worst = std::max(worst, std::abs(atFixedGain(request, pattern->gainDbi[index]) - point.gainDbi));
     }
     return worst;
 }
@@ -108,9 +122,40 @@ double worstRollingError()
                                                7.45, 7.72, 8.55, 7.70, 6.96};
     double worst = 0.0;
     for (std::size_t i = 0; i < kExpected.size(); ++i) {
-        worst = std::max(worst, std::abs(pattern->gainDbi[12 * i + 11] - kExpected[i]));
+        worst = std::max(worst, std::abs(atFixedGain(request, pattern->gainDbi[12 * i + 11])
+                                         - kExpected[i]));
     }
     return worst;
+}
+
+// Gain at 15 degrees over level average ground at 14.2 MHz, against NEC-2 with
+// Sommerfeld ground (nec2++ 2.3.6): two coupled 3-element Yagis, a dipole a
+// tenth of a wavelength up, and a vertical over four radials at that height.
+// The geometry is in docs/terrain-analysis.md.
+bool antennasMatchNec2()
+{
+    struct Case {
+        TerrainAntenna antenna;
+        std::vector<double> wavelengthsUp;
+        double gainDbi;
+        double tolerance;
+    };
+    const std::array<Case, 3> cases{{{TerrainAntenna::Yagi3, {0.5, 0.75}, 13.48, 0.2},
+                                     {TerrainAntenna::Dipole, {0.1}, -5.61, 0.05},
+                                     {TerrainAntenna::VerticalRaised, {0.1}, -0.14, 0.1}}};
+    bool ok = true;
+    for (const Case& c : cases) {
+        TerrainRequest request;
+        request.earthCurvature = false;
+        request.profile = {{0.0, 0.0}, {5000.0, 0.0}};
+        request.antenna = c.antenna;
+        for (const double up : c.wavelengthsUp) {
+            request.elements.push_back({up * 983.5712 / request.frequencyMhz, false});
+        }
+        const std::optional<TerrainPattern> pattern = analyzeTerrain(request);
+        ok &= pattern && std::abs(pattern->gainDbi[59] - c.gainDbi) < c.tolerance;
+    }
+    return ok;
 }
 
 } // namespace
@@ -129,6 +174,8 @@ int main()
                  "rays over a conducting wedge match the exact series");
     ok &= expect(worstRollingError() < 1.0,
                  "the full wave over rolling ground matches the method of moments");
+    ok &= expect(antennasMatchNec2(),
+                 "stacked, low and vertical antennas match NEC-2");
 
     {
         const TerrainProfileResult meters = parseTerrainProfile("meters\r\n 0 100\r\n 30 90.5\r\n");

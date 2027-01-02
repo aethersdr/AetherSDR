@@ -19,9 +19,10 @@ class TerrainSceneView final : public TerrainView {
 public:
     explicit TerrainSceneView(QWidget* parent = nullptr);
 
-    // `heightsFt` are the antennas' heights above the ground under them.
+    // `heightsFt` are the antennas' heights above the ground under them. A
+    // vertical stands `uprightFt` tall on its height; others have 0.
     void setTerrain(const QString& name, const std::vector<TerrainPoint>& profile,
-                    const std::vector<double>& heightsFt, bool metric);
+                    const std::vector<double>& heightsFt, double uprightFt, bool metric);
     // Stands where the numbers would, while there are none.
     void setMessage(const QString& text);
 
@@ -59,6 +60,7 @@ private:
     QString m_message;
     std::vector<TerrainPoint> m_profile;
     std::vector<double> m_heights;
+    double m_uprightFt{0.0};
     bool m_metric{false};
     Place m_place;
     // The light is worked out pixel by pixel: again only when this changes.
