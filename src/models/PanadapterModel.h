@@ -4,6 +4,7 @@
 #include <QMap>
 #include <QPointer>
 #include <functional>
+#include <memory>
 #include "core/backends/DisplayObservation.h"
 #include <QString>
 #include <QStringList>
@@ -12,6 +13,18 @@
 #include "core/backends/PanDisplayRequest.h"
 
 namespace AetherSDR {
+
+// Captured with the samples. Mapped streams must stay on this exact
+// presentation lifetime through any deferred delivery.
+struct PanDelivery {
+    std::function<bool()> valid;
+    std::optional<quint32> black;
+    quint64 ordinal = 0;
+    int height = 0;
+    // Shared only by presentations for one leased plane on the UI thread.
+    std::shared_ptr<quint64> presented;
+    bool current() const { return !valid || valid(); }
+};
 
 // Per-panadapter state model. Replaces the single-pan fields that were
 // previously in RadioModel. Each PanadapterModel represents one FFT/waterfall
@@ -33,6 +46,7 @@ public:
     // Identity
     QString panId() const { return m_panId; }
     quint32 panStreamId() const;   // numeric form of panId for VITA-49 matching
+    quint64 waterfallRevision() const { return m_waterfallRevision; }
     QString waterfallId() const { return m_waterfallId; }
     quint32 wfStreamId() const;    // numeric form of waterfallId
     void setWaterfallId(const QString& id);
@@ -311,6 +325,7 @@ private:
     AudioControlGuard m_iqBindingGuard;
     quint64 m_controlRevision{0};
     quint64 m_ownershipRevision{0};
+    quint64 m_waterfallRevision{0};
     quint64 m_fftObservationRevision{0};
     std::array<quint64, static_cast<size_t>(PanDisplayField::Count)> m_displayIntentRevisions{};
     QString     m_panId;

@@ -2359,7 +2359,7 @@ void MainWindow::wirePanLifecycle()
         return profileLoadFrameLooksRenderable(sw, binCount);
     };
 
-    const auto capturePanFrame = [this](quint32 streamId, bool waterfall) {
+    const auto capturePanFrame = [this](quint32 streamId, bool waterfall, const PanDelivery& delivery) {
         PanadapterModel* source = nullptr;
         for (auto* pan : m_radioModel.panadapters()) {
             if ((waterfall ? pan->wfStreamId() : pan->panStreamId()) == streamId) {
@@ -2367,7 +2367,7 @@ void MainWindow::wirePanLifecycle()
                 break;
             }
         }
-        return PanFrameGuard(m_radioModel.confirmsReceiveControls(), source);
+        return PanFrameGuard(m_radioModel.confirmsReceiveControls(), source, delivery, waterfall);
     };
 
     // aetherd Gap B (Step 1): bind the render path to the backend-neutral feed, not
@@ -2377,7 +2377,8 @@ void MainWindow::wirePanLifecycle()
             this, [this, profileLoadFrameReady, capturePanFrame](quint32 streamId,
                                                 const QVector<float>& bins,
                                                 qint64 emittedNs,
-                                                const SpectrumDecodeScale& decodeScale) {
+                                                const SpectrumDecodeScale& decodeScale,
+                                                const PanDelivery& delivery) {
         if (m_shuttingDown || !m_panStack) {
             return;
         }
@@ -2386,7 +2387,7 @@ void MainWindow::wirePanLifecycle()
                 PerfTelemetry::FrameKind::Panadapter,
                 static_cast<double>(PerfTelemetry::nowNs() - emittedNs) / 1000000.0);
         }
-        const PanFrameGuard frameGuard = capturePanFrame(streamId, false);
+        const PanFrameGuard frameGuard = capturePanFrame(streamId, false, delivery);
         // A held frame reaches the widget after its pan may have moved, so
         // `get tracedebug <pan> bins` refuses it (#6720). Every backend's
         // spectrum (HL2 too) arrives here as the Flex source.
@@ -2398,8 +2399,8 @@ void MainWindow::wirePanLifecycle()
             ReceivePresentationSource::Flex,
             ReceivePresentationSurface::Spectrum,
             [this, profileLoadFrameReady, streamId, bins, decodeScale, frameGuard,
-             heldForPresentation]() {
-                if (m_shuttingDown || !m_panStack || !frameGuard.isCurrent()) {
+             heldForPresentation, emittedNs]() {
+                if (m_shuttingDown || !m_panStack || !frameGuard.beginPresentation()) {
                     return;
                 }
                 for (auto* pan : m_radioModel.panadapters()) {
@@ -2409,7 +2410,18 @@ void MainWindow::wirePanLifecycle()
                                                        bins.size())) {
                                 return;
                             }
+                            const auto& observation = frameGuard.delivery();
+                            if (observation.ordinal && decodeScale.valid()) {
+                                sw->setEncoderYPixels(observation.height);
+                                sw->setEncoderDbmRange(decodeScale.minDbm, decodeScale.maxDbm,
+                                                       decodeScale.generation);
+                            }
                             sw->updateSpectrum(bins, decodeScale, heldForPresentation);
+                            static const bool trace = qEnvironmentVariableIntValue("AETHERSDR_REMOTE_DISPLAY_TRACE") == 1;
+                            if (trace && observation.ordinal) {
+                                qCInfo(lcProtocol) << "display.present" << 0 << observation.ordinal
+                                                   << bins.size() << PerfTelemetry::nowNs() - emittedNs;
+                            }
                             finishPanadapterConnectionAnimation();
                         }
                         return;
@@ -2420,7 +2432,7 @@ void MainWindow::wirePanLifecycle()
                 // from streams that were just removed can arrive after their
                 // model is gone; drawing them into the current active pane
                 // produces a brief bogus trace.
-                if (m_radioModel.panadapters().isEmpty()
+                if (!frameGuard.delivery().ordinal && m_radioModel.panadapters().isEmpty()
                     && !profileLoadRadioStateWritesHeld()) {
                     if (auto* sw = spectrum()) {
                         sw->updateSpectrum(bins, decodeScale, heldForPresentation);
@@ -2505,7 +2517,8 @@ void MainWindow::wirePanLifecycle()
                                                 double high,
                                                 quint32 tc,
                                                 qint64 emittedNs,
-                                                bool coherentSpectrumCoverage) {
+                                                bool coherentSpectrumCoverage,
+                                                const PanDelivery& delivery) {
         if (m_shuttingDown || !m_panStack) {
             return;
         }
@@ -2514,13 +2527,13 @@ void MainWindow::wirePanLifecycle()
                 PerfTelemetry::FrameKind::Waterfall,
                 static_cast<double>(PerfTelemetry::nowNs() - emittedNs) / 1000000.0);
         }
-        const PanFrameGuard frameGuard = capturePanFrame(streamId, true);
+        const PanFrameGuard frameGuard = capturePanFrame(streamId, true, delivery);
         deferReceivePresentation(
             ReceivePresentationSource::Flex,
             ReceivePresentationSurface::Waterfall,
-            [this, profileLoadFrameReady, streamId, bins, low, high, tc, frameGuard,
+            [this, profileLoadFrameReady, streamId, bins, low, high, tc, frameGuard, emittedNs,
              coherentSpectrumCoverage]() {
-                if (m_shuttingDown || !m_panStack || !frameGuard.isCurrent()) {
+                if (m_shuttingDown || !m_panStack || !frameGuard.beginPresentation()) {
                     return;
                 }
                 for (auto* pan : m_radioModel.panadapters()) {
@@ -2570,13 +2583,26 @@ void MainWindow::wirePanLifecycle()
                                                        bins.size())) {
                                 return;
                             }
+                            const auto& observation = frameGuard.delivery();
+                            if (observation.ordinal) {
+                                sw->setRadioSideAutoBlackAvailable(observation.black.has_value());
+                                if (observation.black && sw->wfAutoBlack() && sw->effectiveWfAutoBlackRadioSide()) {
+                                    sw->setRadioAutoBlackLevel(*observation.black);
+                                }
+                            }
+                            if (!frameGuard.isCurrent()) { return; }
                             sw->updateWaterfallRow(bins, rowLow, rowHigh, tc, coherentSpectrumCoverage);
+                            static const bool trace = qEnvironmentVariableIntValue("AETHERSDR_REMOTE_DISPLAY_TRACE") == 1;
+                            if (trace && observation.ordinal) {
+                                qCInfo(lcProtocol) << "display.present" << 1 << observation.ordinal
+                                                   << bins.size() << PerfTelemetry::nowNs() - emittedNs;
+                            }
                             finishPanadapterConnectionAnimation();
                         }
                         return;
                     }
                 }
-                if (m_radioModel.panadapters().isEmpty()
+                if (!frameGuard.delivery().ordinal && m_radioModel.panadapters().isEmpty()
                     && !profileLoadRadioStateWritesHeld()) {
                     if (auto* sw = spectrum()) {
                         sw->updateWaterfallRow(bins, low, high, tc, coherentSpectrumCoverage);

@@ -1704,11 +1704,13 @@ signals:
     // intensity calibration and smoothing in the renderer.
     void panFeedSpectrumReady(quint32 streamId, const QVector<float>& binsDbm,
                               qint64 emittedNs,
-                              const AetherSDR::SpectrumDecodeScale& decodeScale = {});
+                              const AetherSDR::SpectrumDecodeScale& decodeScale = {},
+                              const AetherSDR::PanDelivery& delivery = {});
     void panFeedWaterfallRowReady(quint32 streamId, const QVector<float>& binsDbm,
                                   double lowFreqMhz, double highFreqMhz,
                                   quint32 timecode, qint64 emittedNs,
-                                  bool coherentSpectrumCoverage = false);
+                                  bool coherentSpectrumCoverage = false,
+                                  const AetherSDR::PanDelivery& delivery = {});
     void panFeedWaterfallAutoBlackLevel(quint32 streamId, quint32 autoBlack);
     // Mixed speaker PCM, with the producer's native format and lifetime.
     void backendAudioFrameReady(const AetherSDR::PcmFrame& pcm);

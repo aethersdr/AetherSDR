@@ -1,6 +1,7 @@
 #pragma once
 
 #include "ControlEngine.h"
+#include "RemoteDisplaySession.h"
 
 #include <QHostAddress>
 #include <QObject>
@@ -77,6 +78,12 @@ public:
     // address not on an up WireGuard interface. Never falls back to another
     // address. Arrivals are closed until startServing().
     [[nodiscard]] bool listen(const Endpoint& endpoint, QString* error);
+    void setDisplayProvider(DisplayProvider provider)
+    {
+        if (!m_serving) {
+            m_displayProvider = std::move(provider);
+        }
+    }
     [[nodiscard]] bool startServing();
     void close();
     [[nodiscard]] bool isListening() const;
@@ -84,6 +91,7 @@ public:
     [[nodiscard]] std::size_t sessionCount() const { return m_clients.size(); }
 
 private:
+    friend struct RemoteDisplayServerTestPeer;
     struct Client;
 
     void acceptConnections();
@@ -94,6 +102,7 @@ private:
     [[nodiscard]] bool sendFrame(QWebSocket* socket, QByteArray frame);
     void refuse(QWebSocket* socket, const QString& code, const QString& message);
 
+    DisplayProvider m_displayProvider;
     ControlEngine& m_engine;
     const Mode m_mode;
     Limits m_limits;

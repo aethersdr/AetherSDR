@@ -1320,6 +1320,7 @@ set(CORE_SOURCES
     src/core/backends/aetherd/RemoteEngineCredentials.cpp
     src/core/backends/aetherd/RemoteEngineMapping.cpp
     src/core/backends/aetherd/RemoteEngineScheduler.cpp
+    src/core/control/RemoteDisplayCodec.cpp
     src/core/backends/aetherd/RemoteEngineStore.cpp      # paired engines: settings + keychain token
     src/core/backends/aetherd/RemoteEngineDiscovery.cpp  # AETHERD-DISCOVER 1 on UDP 4996
     src/core/dsp/FftwPlannerLock.cpp # the one process-global FFTW planner lock (#5895)
@@ -3439,7 +3440,10 @@ if(Qt6WebSockets_FOUND)
     target_compile_definitions(aethercore PUBLIC HAVE_WEBSOCKETS)
     target_sources(aethercore PRIVATE
         src/core/FreeDvClient.cpp
+        src/core/control/RemoteDisplaySession.cpp
+        src/core/control/RemoteDisplaySource.cpp
         src/core/control/RemoteControlServer.cpp  # aetherd network listener (aetherd-remote-clients.md)
+        src/core/backends/aetherd/RemoteDisplayReceiver.cpp
         src/core/backends/aetherd/RemoteEngineBackend.cpp  # family "aetherd" (aetherd-remote-backend.md)
         src/core/backends/aetherd/RemoteEnginePairing.cpp  # pairing.complete over wss://, code-pinned
     )
@@ -3448,6 +3452,9 @@ if(Qt6WebSockets_FOUND)
         src/gui/FreeDvReporterModel.cpp
     )
     target_link_libraries(aethercore PUBLIC Qt6::WebSockets)
+    add_executable(aetherd_remote_display_probe src/aetherd/RemoteDisplayProbe.cpp)
+    target_include_directories(aetherd_remote_display_probe PRIVATE src)
+    target_link_libraries(aetherd_remote_display_probe PRIVATE aethercore Qt6::Core Qt6::Network Qt6::WebSockets)
 endif()
 
 if(Qt6Keychain_FOUND)

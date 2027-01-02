@@ -55,6 +55,22 @@ double RemoteEngineScheduler::tokens()
     return m_tokens;
 }
 
+bool RemoteEngineScheduler::enqueueDisplay(const QString& method, const QJsonObject& params)
+{
+    Frame next{method, params, {}, false, true};
+    if (method == "display.remote.ack") {
+        if (!m_display.isEmpty() && m_display.first().method == method) {
+            m_display.first() = next;
+            return false;
+        } else {
+            m_display.prepend(next);
+        }
+    } else {
+        m_display.append(next);
+    }
+    return true;
+}
+
 void RemoteEngineScheduler::enqueuePlain(const QString& method, const QJsonObject& params)
 {
     m_plain.append(Frame{method, params, {}, false});
@@ -88,9 +104,15 @@ bool RemoteEngineScheduler::eligibleIntentWaiting() const
 
 std::optional<RemoteEngineScheduler::Frame> RemoteEngineScheduler::takeNext()
 {
-    if (m_plain.isEmpty() && !eligibleIntentWaiting()) { return std::nullopt; }
+    if (m_plain.isEmpty() && m_display.isEmpty() && !eligibleIntentWaiting()) { return std::nullopt; }
     refill();
     if (m_tokens < 1.0) { return std::nullopt; }
+    if (!m_display.isEmpty() && (m_displayTurn || (m_plain.isEmpty() && !eligibleIntentWaiting()))) {
+        m_displayTurn = false;
+        m_tokens -= 1.0;
+        return m_display.takeFirst();
+    }
+    m_displayTurn = true;
     if (!m_plain.isEmpty()) {
         m_tokens -= 1.0;
         return m_plain.takeFirst();
@@ -110,7 +132,7 @@ std::optional<RemoteEngineScheduler::Frame> RemoteEngineScheduler::takeNext()
 
 std::optional<qint64> RemoteEngineScheduler::msUntilReady()
 {
-    if (m_plain.isEmpty() && !eligibleIntentWaiting()) { return std::nullopt; }
+    if (m_plain.isEmpty() && m_display.isEmpty() && !eligibleIntentWaiting()) { return std::nullopt; }
     refill();
     if (m_tokens >= 1.0) { return 0; }
     return qint64(std::ceil((1.0 - m_tokens) * 1000.0 / m_limits.requestsPerSecond));
@@ -128,6 +150,8 @@ void RemoteEngineScheduler::completed(const QString& resourceKey)
 void RemoteEngineScheduler::clear()
 {
     m_plain.clear();
+    clearDisplay();
+    m_displayTurn = true;
     m_intents.clear();
     m_inFlight.clear();
     m_inFlightMethods.clear();
@@ -135,7 +159,7 @@ void RemoteEngineScheduler::clear()
 
 int RemoteEngineScheduler::queuedCount() const
 {
-    return int(m_plain.size() + qsizetype(m_intents.size()));
+    return int(m_plain.size() + m_display.size() + qsizetype(m_intents.size()));
 }
 
 } // namespace AetherSDR::aetherd

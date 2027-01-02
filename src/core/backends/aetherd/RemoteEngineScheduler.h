@@ -22,7 +22,8 @@ namespace AetherSDR::aetherd {
 //    a resource carries its revision. Pending intents are kept per resource
 //    AND method, so the next frequency intent never replaces a mode change;
 //    a newer intent for the same method replaces the queued one (latest wins).
-//  - Plain frames (subscribe, get) go first, in order.
+//  - Alternate display and control when both are ready. Subscribe/get
+//    precede intents within control. Cumulative credit precedes new views.
 class RemoteEngineScheduler {
 public:
     struct Limits {
@@ -43,6 +44,7 @@ public:
         // intent for the resource leaves.
         QString resourceKey;
         bool retried{false};
+        bool display{false};
     };
 
     explicit RemoteEngineScheduler(std::function<qint64()> clockMs);
@@ -50,6 +52,9 @@ public:
     void setLimits(Limits limits);
     [[nodiscard]] Limits limits() const { return m_limits; }
 
+    // False when a cumulative ACK replaced an unsent one.
+    bool enqueueDisplay(const QString& method, const QJsonObject& params);
+    void clearDisplay() { m_display.clear(); }
     void enqueuePlain(const QString& method, const QJsonObject& params);
     // Replaces any queued intent with the same resource and method.
     void submitIntent(const QString& resourceKey, const QString& method,
@@ -84,6 +89,8 @@ private:
     double m_tokens{50.0};
     qint64 m_lastRefillMs{0};
     QList<Frame> m_plain;
+    QList<Frame> m_display;
+    bool m_displayTurn = true;
     // key = resourceKey + '\n' + method
     std::map<QString, Pending> m_intents;
     QSet<QString> m_inFlight;   // resource keys

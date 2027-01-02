@@ -5,6 +5,7 @@
 #include <QFile>
 #include <QJsonDocument>
 #include <QNetworkInterface>
+#include <QPointer>
 #include <QScopeGuard>
 #include <QSslCertificate>
 #include <QSslKey>
@@ -25,6 +26,7 @@ struct RemoteControlServer::Client {
 
     std::unique_ptr<ControlSession> session;
     std::unique_ptr<ControlInputPump> input;
+    std::unique_ptr<RemoteDisplaySession> display;
     // Request lines waiting for the pump: each accepted text frame plus '\n',
     // so the pump frames them exactly as it frames the local socket.
     QByteArray pending;
@@ -278,6 +280,21 @@ void RemoteControlServer::acceptConnections()
         auto owned = std::make_unique<Client>(&m_engine.resources, m_limits.maxQueuedOutputBytes);
         Client* client = owned.get();
         ++m_engine.networkSessions;
+        if (m_displayProvider) {
+            RemoteDisplaySession::Transport output;
+            const QPointer<QWebSocket> peer(socket);
+            output.backlog = [peer] { return peer && peer->isValid() ? peer->bytesToWrite() : qint64(-1); };
+            output.write = [peer](const QByteArray& payload) {
+                if (!peer || peer->sendBinaryMessage(payload) != payload.size()) {
+                    if (peer) { peer->abort(); }
+                    return false;
+                }
+                return true;
+            };
+            output.notify = [this, peer](const QJsonObject& event) { return peer && send(peer, event); };
+            client->display = std::make_unique<RemoteDisplaySession>(
+                *client->session, m_displayProvider, std::move(output));
+        }
         if (m_mode == Mode::Secure) {
             client->session->allowPairing();   // the code's check digits pin this certificate
         }

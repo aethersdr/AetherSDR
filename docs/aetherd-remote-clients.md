@@ -156,11 +156,14 @@ written only while a remote record exists; version-1 vaults read unchanged.
 - **Build:** only with `HAVE_WEBSOCKETS`. Without it, the options are refused
   with a message.
 
-### 5. What slice 1 does not do
+### 5. Paired receive sessions
 
-- **No spectrum, waterfall or audio** over the network: that's RFC step 4.
-- **No desktop client:** that's slice 2, an `IRadioBackend` whose radio is a
-  remote aetherd.
+An authenticated network observer can opt into [binary display delivery](aetherd-remote-display.md)
+on the existing WebSocket. The [desktop backend](aetherd-remote-backend.md)
+negotiates this after the resource snapshot. A control-only client receives
+no binary frames. Client binary input remains refused.
+
+- **No receive audio** for network sessions.
 - **No transmit** for network sessions.
 - **No slice or panadapter creation methods yet.**
 

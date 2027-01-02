@@ -2209,12 +2209,12 @@ QString ConnectionPanel::formatLocalRadioLabel(const RadioInfo& radio) const
 {
     if (m_remoteEngineRows.contains(radio.serial)) {
         // A remote aetherd (docs/aetherd-remote-backend.md §3): never "in use",
-        // and the operator is told there is no spectrum or audio yet.
+        // and display support is negotiated at connection time.
         // Until the engine has advertised, the radio behind it is not known.
         const QString title = radio.model.trimmed().isEmpty()
             ? tr("Remote engine (%1)").arg(radio.nickname.trimmed())
             : tr("%1 — remote engine (%2)").arg(radio.model.trimmed(), radio.nickname.trimmed());
-        QString detail = tr("Mirrors the engine at %1 • tuning and receive controls, no spectrum or audio yet")
+        QString detail = tr("Mirrors the engine at %1 • receive controls and supported displays, no audio")
                              .arg(radio.address.toString());
         if (!aetherd::RemoteEngineStore::persistentStoreAvailable()) {
             detail += tr(" • paired for this session only");

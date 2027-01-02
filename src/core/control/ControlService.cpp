@@ -531,6 +531,13 @@ ServiceReply ControlService::handle(
         }
         return {ControlProtocolCodec::successResponse(request.id, snapshot->toJson()), false};
     }
+    if (request.method.startsWith(QStringLiteral("display.remote.")) && session->isNetwork()
+        && session->m_display) {
+        if (const auto error = session->observationError()) {
+            return failure(request.id, *error);
+        }
+        return {session->m_display(request), false};
+    }
     if (request.method == QStringLiteral("resource.subscribe")) {
         if (const std::optional<ProtocolError> error = session->observationError()) {
             return failure(request.id, *error);
@@ -929,6 +936,11 @@ QJsonObject ControlService::capabilities(const ControlSession& session) const
                 available.append(QString::fromLatin1(method));
             }
         }
+    }
+    if (observe && session.isNetwork() && session.m_display) {
+        available.append(QStringLiteral("display.remote.open"));
+        available.append(QStringLiteral("display.remote.close"));
+        available.append(QStringLiteral("display.remote.ack"));
     }
     if (m_pairingBinding && session.canControl() && !session.isNetwork()) {
         available.append(QStringLiteral("pairing.begin"));

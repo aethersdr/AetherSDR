@@ -31,6 +31,7 @@ void PanadapterModel::setWaterfallId(const QString& id)
 {
     if (m_waterfallId != id) {
         ++m_controlRevision;
+        ++m_waterfallRevision;
         m_waterfallId = id;
         emit waterfallIdChanged(id);
     }

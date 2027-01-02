@@ -134,7 +134,8 @@ a test, see *Tests*):
 1. **Connecting is silent.** No control request is sent on connect: no restored
    frequency, mode, filter, AGC or band state. `clientSettingsDomains` is empty
    (as Icom's), and whatever `RadioModel` pushes during connect is dropped until
-   the first snapshot has arrived.
+   the first snapshot has arrived. Display reads begin after this snapshot
+   and require the optional remote display capabilities.
 2. **Disconnecting never releases the radio.** `disconnectRadio()` closes the
    WebSocket and nothing else; `radio.disconnect` is never sent (and neither is
    `radio.connect`). The G2's own panel keeps the radio.
@@ -203,11 +204,16 @@ Seam verbs become protocol methods:
 Anything else the seam offers stays at its default (unsupported) and its
 capability is absent (#5554: no capability without a verb behind it).
 
-**No spectrum, no audio** in this slice. The panadapter carries the engine's
+**Display-capable engines.** The [remote display protocol](aetherd-remote-display.md)
+delivers separate leased spectrum frames and waterfall rows. Each view
+shares the existing resource subscription and request budget. The mapped
+pan must exist before presentation. Audio remains unavailable.
+
+**Older engines without display delivery.** The panadapter carries the engine's
 center, bandwidth and RF gain, but no frames, and there is no receive audio.
 Both wait for the binary data plane: step 4 of RFC #3849, numbered step 5 in
 [`aetherd-headless-engine-design.md`](aetherd-headless-engine-design.md) §10.
-The radio list labels the entry so the operator knows.
+Upgrade both endpoints for display streaming.
 
 **Builds without `HAVE_WEBSOCKETS`.** Qt6::WebSockets is optional. For any
 family it does not recognize, `RadioModel::makeBackend()` falls through to
@@ -267,7 +273,7 @@ Remote engine section, and the discovery probe is not sent.
 
 ## Out of scope for slice 2
 
-Spectrum and waterfall frames and audio (the data plane, above), transmit,
+Receive audio, transmit,
 pairing over the tailnet, slice and panadapter creation (no methods yet),
 `radio.connect`/`radio.disconnect`, remote engines over SmartLink.
 
@@ -288,7 +294,7 @@ desktop process like every current family, and speaks only aetherd's protocol.
 - **Loopback** (socket-owning, 127.0.0.1, ephemeral port, as
   `remote_control_loopback_test`): the backend against an in-process
   `ControlEngine` plus `RemoteControlServer`, with a fake receive target.
-  - connect sends nothing but `hello` and `resource.subscribe` (rule 1);
+  - without a display provider, connect sends only `hello` and `resource.subscribe` (rule 1),
   - disconnect sends nothing and the engine still holds its radio (rule 2);
   - **the rate (rule 3):** frequency intents paced at one per millisecond for
     3 s, against the real server limits (100/s, burst 200). The session must

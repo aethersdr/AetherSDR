@@ -37,6 +37,17 @@ struct ReceiveDataEpoch {
 };
 using ReceiveDataLease = std::shared_ptr<const ReceiveDataEpoch>;
 
+struct ReceivePanMapping {
+    QString id;
+    qint64 centerHz = 0;
+    qint64 bandwidthHz = 0;
+    int height = 0;
+    bool coherent = false;
+    bool hasBlack = false;
+    quint64 ordinal = 0;
+    std::shared_ptr<quint64> presented{};
+};
+
 struct ReceiveSpectrumFrame {
     quint32 streamId = 0;
     QVector<float> binsDbm;
@@ -44,6 +55,7 @@ struct ReceiveSpectrumFrame {
     qint64 emittedNs = 0;
     ReceiveReceipt receipt;
     ReceiveDataLease lease;
+    ReceivePanMapping mapping{};
     bool current() const { return lease && lease->current(); }
 };
 
@@ -57,6 +69,7 @@ struct ReceiveWaterfallRow {
     qint64 emittedNs = 0;
     ReceiveReceipt receipt;
     ReceiveDataLease lease;
+    ReceivePanMapping mapping{};
     bool current() const { return lease && lease->current(); }
 };
 

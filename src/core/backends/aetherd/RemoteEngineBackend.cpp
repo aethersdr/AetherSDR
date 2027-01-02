@@ -1,5 +1,7 @@
 #include "RemoteEngineBackend.h"
 #include "RemoteEngineMapping.h"
+#include "RemoteDisplayReceiver.h"
+#include <QPointer>
 
 #include "core/control/ControlProtocolCodec.h"
 
@@ -186,6 +188,13 @@ void RemoteEngineBackend::openSocket(const RemoteEngineRecord& record, bool tail
     m_scheduler.setLimits({});
     m_socket = std::make_unique<QWebSocket>(QStringLiteral("aethersdr"), QWebSocketProtocol::VersionLatest);
     QWebSocket* socket = m_socket.get();
+    m_display = std::make_shared<RemoteDisplayReceiver>(*this);
+    connect(socket, &QWebSocket::binaryMessageReceived, this, [this, generation](const QByteArray& payload) {
+        if (generation == m_generation && m_display) {
+            const auto display = m_display;
+            display->receive(payload);
+        }
+    });
     if (tailnet) { socket->setProxy(QNetworkProxy::NoProxy); }
     socket->setMaxAllowedIncomingFrameSize(control::ProtocolLimits::kMaxMessageBytes);
     socket->setMaxAllowedIncomingMessageSize(control::ProtocolLimits::kMaxMessageBytes);
@@ -282,7 +291,9 @@ void RemoteEngineBackend::pump()
     while (std::optional<RemoteEngineScheduler::Frame> frame = m_scheduler.takeNext()) {
         Pending::Kind kind = Pending::Kind::Intent;
         QString key = frame->resourceKey;
-        if (frame->method == QLatin1String("resource.subscribe")) {
+        if (frame->display) {
+            kind = Pending::Kind::Display;
+        } else if (frame->method == QLatin1String("resource.subscribe")) {
             kind = Pending::Kind::Subscribe;
         } else if (frame->method == QLatin1String("resource.get")) {
             kind = Pending::Kind::Get;
@@ -305,6 +316,11 @@ void RemoteEngineBackend::pump()
 void RemoteEngineBackend::subscribe()
 {
     if (m_phase != Phase::Live || m_subscribePending) { return; }
+    if (m_display) {
+        m_display->reset();
+        m_scheduler.clearDisplay();
+        m_pending.removeIf([](auto it) { return it.value().kind == Pending::Kind::Display; });
+    }
     m_subscribePending = true;
     m_scheduler.enqueuePlain(QStringLiteral("resource.subscribe"), QJsonObject{
         {QStringLiteral("resources"), QJsonArray{
@@ -321,7 +337,16 @@ void RemoteEngineBackend::onText(const QString& text)
     const QJsonObject message = QJsonDocument::fromJson(text.toUtf8()).object();
     if (message.isEmpty()) { return; }
     if (message.contains(QStringLiteral("event"))) {
+        if (m_display && message["event"] == "display.remote.state") {
+            m_display->event(message);
+            return;
+        }
+        const QPointer<RemoteEngineBackend> guard(this);
+        const quint64 generation = m_generation;
         onEvent(message);
+        if (guard && generation == m_generation && m_display) {
+            m_display->reconcile();
+        }
     } else if (message.contains(QStringLiteral("id"))) {
         onResponse(message);
     }
@@ -337,7 +362,15 @@ void RemoteEngineBackend::onResponse(const QJsonObject& message)
     const QString code = error.value(QStringLiteral("code")).toString();
     const QJsonObject result = message.value(QStringLiteral("result")).toObject();
 
+    if (m_display && pending.kind == Pending::Kind::Subscribe && code.isEmpty()) {
+        m_display->baseline(result["subscription"].toString());
+    }
     switch (pending.kind) {
+    case Pending::Kind::Display: {
+        const auto display = m_display;
+        if (display) { display->response(pending.method, pending.params, result, code); }
+        return;
+    }
     case Pending::Kind::Hello:
         if (!code.isEmpty()) {
             if (code.startsWith(QLatin1String("auth."))) {
@@ -350,6 +383,7 @@ void RemoteEngineBackend::onResponse(const QJsonObject& message)
             }
             return;
         }
+        if (m_display) { m_display->welcome(result); }
         m_sessionId = result.value(QStringLiteral("sessionId")).toString();
         m_scheduler.setLimits(RemoteEngineScheduler::clientLimits(
             result.value(QStringLiteral("limits")).toObject()));
@@ -753,6 +787,8 @@ void RemoteEngineBackend::finish()
     if (m_phase == Phase::Idle) { return; }
     // Rule 2: closing the socket is all a disconnect does. Nothing is sent.
     ++m_generation;
+    if (m_display) { m_display->reset(); }
+    m_display.reset();
     m_phase = Phase::Idle;
     m_pumpTimer.stop();
     m_scheduler.clear();
@@ -769,6 +805,17 @@ void RemoteEngineBackend::finish()
     const bool wasConnected = m_connected;
     m_connected = false;
     if (wasConnected) { emit disconnected(); }
+}
+
+void RemoteEngineBackend::configureDisplay(std::optional<control::RemoteView> view,
+                                           const QString& pan, int ackDelayMs)
+{
+    if (m_display) { m_display->configure(view, pan, ackDelayMs); }
+}
+
+QJsonObject RemoteEngineBackend::displaySummary() const
+{
+    return m_display ? m_display->summary() : QJsonObject{};
 }
 
 void RemoteEngineBackend::disconnectRadio()
