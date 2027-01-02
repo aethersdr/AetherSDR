@@ -181,8 +181,8 @@ These end it, and it never resumes: **STOP**, **Esc**, switching **MOX** off,
 closing AetherTX, losing the connection, or changing the band, the mode or the
 transmit slice. Your PTT also ends it: that press only unkeys, and the next one
 puts your microphone on the air. PTT at the radio itself does the same on
-FlexRadio and Hermes-Lite 2; other radios do not report it, so use **STOP** or
-**Esc** there.
+FlexRadio, and on a Hermes-Lite 2 whose gateware has a PTT input. Other radios
+do not report it, so use **STOP** or **Esc** there.
 
 It needs a voice mode, and works where the [voice keyer](./dvk-panel.md) on this
 computer does. Only one of the two can transmit at a time.

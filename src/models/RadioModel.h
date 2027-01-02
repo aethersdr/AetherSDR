@@ -3232,7 +3232,7 @@ private:
     void publishBackendTransmitEdge(bool tx);
     // Key or release the host for a radioPttObservation backend's own PTT edge.
     void followRadioPtt(bool down);
-    bool pttEndsPlayback(TransmitModel::PttSource source) const;
+    bool stopPlaybackForPtt(TransmitModel::PttSource source) const;
     std::function<bool()> m_pttStopsPlayback;
     // Command-edge fallback for a backend with no radio TX readback. One that
     // declares RadioCapabilities::hasRadioPttReadback (Icom) waits for the

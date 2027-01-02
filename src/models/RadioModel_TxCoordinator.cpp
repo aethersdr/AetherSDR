@@ -216,7 +216,7 @@ void RadioModel::abortTxProducerInputs(const TxCoordinator::Producer& producer,
     }
 }
 
-bool RadioModel::pttEndsPlayback(TransmitModel::PttSource source) const
+bool RadioModel::stopPlaybackForPtt(TransmitModel::PttSource source) const
 {
     return source != TransmitModel::PttSource::Dax && source != TransmitModel::PttSource::Wspr
         && m_pttStopsPlayback && m_pttStopsPlayback();
@@ -229,7 +229,7 @@ bool RadioModel::requestProducerPttOn(const TxCoordinator::Request& request,
         || !(static_cast<unsigned>(activity) & kPttActivities)) {
         return false;
     }
-    if (pttEndsPlayback(source) && !m_txCoordinator.isIndependentRequest(request)) {
+    if (stopPlaybackForPtt(source) && !m_txCoordinator.isIndependentRequest(request)) {
         (void)setProducerTransmit(request, false, source);   // retire it: a used-up press keys nothing later
         return false;
     }

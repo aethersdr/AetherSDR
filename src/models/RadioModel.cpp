@@ -6428,7 +6428,7 @@ void RadioModel::followRadioPtt(bool down)
 
 void RadioModel::setTransmit(bool tx, TransmitModel::PttSource source)
 {
-    if (tx && QThread::currentThread() == thread() && pttEndsPlayback(source)) {
+    if (tx && QThread::currentThread() == thread() && stopPlaybackForPtt(source)) {
         return;
     }
     (void)setTransmitImpl(tx, source, nullptr);

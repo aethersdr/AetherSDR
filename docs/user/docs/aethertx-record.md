@@ -90,7 +90,7 @@ To stop early, click **STOP**, press **Esc** or press your PTT. That press only 
 
 :::warning[PTT at the radio]
 
-A microphone or foot switch connected to the radio stops the recording on FlexRadio and Hermes-Lite 2 only. On other radios, use **STOP** or **Esc**. The radio itself can stay keyed, without audio, until you let go.
+A microphone or foot switch connected to the radio stops the recording only on FlexRadio, and on a Hermes-Lite 2 whose gateware has a PTT input. On other radios, use **STOP** or **Esc**. The radio itself can stay keyed, without audio, until you let go.
 
 :::
 
