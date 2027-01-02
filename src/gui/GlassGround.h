@@ -1,5 +1,6 @@
 #pragma once
 
+#include "GlassDialogIcons.h"
 #include "core/ThemeManager.h"
 
 #include <QPixmap>
@@ -59,6 +60,7 @@ private:
 
     QWidget*                 m_body;
     FramelessWindowTitleBar* m_titleBar;
+    GlassDialogIcons         m_icons;
     QString                  m_bodyTemplate;   // what this set, to leave a dialog's own sheet alone
     QPixmap                  m_ground;
     QColor                   m_plain;

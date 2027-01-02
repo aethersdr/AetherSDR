@@ -12674,6 +12674,12 @@ add_executable(spectrum_overlay_wheel_guard_test
     tests/spectrum_overlay_wheel_guard_test.cpp
     src/gui/SpectrumOverlayWheelGuard.cpp
     $<TARGET_OBJECTS:aether_test_drag_value_popup>   # GuardedSlider.h (ControlsLock coverage)
+    $<TARGET_OBJECTS:aether_test_theme_manager>
+    $<TARGET_OBJECTS:aether_test_theme_seed>
+    $<TARGET_OBJECTS:aether_test_settings>
+    $<TARGET_OBJECTS:aether_test_log_manager>
+    $<TARGET_OBJECTS:aether_test_async_log_writer>
+    $<TARGET_OBJECTS:aether_test_resources>
 )
 target_include_directories(spectrum_overlay_wheel_guard_test PRIVATE src)
 target_link_libraries(spectrum_overlay_wheel_guard_test PRIVATE
@@ -14620,6 +14626,8 @@ add_executable(net_scheduler_dialog_test
     $<TARGET_OBJECTS:aether_test_canon_message_box>
     $<TARGET_OBJECTS:aether_test_canon_window>
     $<TARGET_OBJECTS:aether_test_modem_chrome>
+    $<TARGET_OBJECTS:aether_test_persistent_dialog>   # NetReminderBanner's GlassGround
+    $<TARGET_OBJECTS:aether_test_frameless_title_bar>
     $<TARGET_OBJECTS:aether_test_frameless_resizer>
 )
 target_compile_definitions(net_scheduler_dialog_test PRIVATE AETHER_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}")
@@ -15640,6 +15648,7 @@ set(AETHER_SETTINGS_CONSUMERS
     hgauge_hover_popup_test
     relay_bar_a11y_test
     hgauge_range_test
+    spectrum_overlay_wheel_guard_test
     filter_passband_widget_test
     canon_window_test
     callsign_lookup_dialog_test

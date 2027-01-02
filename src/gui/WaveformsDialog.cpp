@@ -755,6 +755,7 @@ int installedWaveformTypeBadgeWidth(const QLabel* label,
 QWidget* makeEmptyWaveformsState(QWidget* parent = nullptr)
 {
     auto* state = new QWidget(parent);
+    state->setObjectName(QStringLiteral("WaveformListEmpty"));
     state->setAccessibleName(QObject::tr("No radio waveforms installed"));
     auto* layout = new QVBoxLayout(state);
     layout->setContentsMargins(12, 18, 12, 18);
@@ -912,7 +913,11 @@ WaveformsDialog::WaveformsDialog(RadioModel* model, QWidget* parent)
     FramelessResizer::install(this);
     bodyWidget()->setObjectName(QStringLiteral("waveformsBody"));
     applyCanonSheet(bodyWidget(), [] {
-        return QString::fromLatin1(kWaveformsDialogStyle) + canonIndicatorRules();
+        return QString::fromLatin1(kWaveformsDialogStyle) + canonIndicatorRules()
+            // The main window's sheet would fill the list on glass.
+            + (glassMenus() ? QStringLiteral(
+                "QScrollArea > QWidget, QWidget#WaveformList, QWidget#WaveformListEmpty { background: transparent; }")
+                            : QString());
     });
 
     auto* root = new QVBoxLayout(bodyWidget());
@@ -1420,6 +1425,7 @@ WaveformsDialog::WaveformsDialog(RadioModel* model, QWidget* parent)
     scroll->setFrameShape(QFrame::NoFrame);
 
     m_listContainer = new QWidget;
+    m_listContainer->setObjectName(QStringLiteral("WaveformList"));
     m_listLayout = new QVBoxLayout(m_listContainer);
     m_listLayout->setSpacing(4);
     m_listLayout->setContentsMargins(0, 0, 0, 0);

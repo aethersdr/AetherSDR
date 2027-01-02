@@ -328,8 +328,7 @@ MapView::MapView(QWidget* parent, ViewportMode viewportMode)
     m_map->addItem(m_markerLayer);
 
     // Mandatory attribution per the OSM tile usage policy.
-    m_attribution = new QLabel(
-        QStringLiteral("© <a href=\"https://www.openstreetmap.org/copyright\">OpenStreetMap</a> contributors"), this);
+    m_attribution = new QLabel(this);
     m_attribution->setObjectName(QStringLiteral("flatMapAttribution"));
     m_attribution->setOpenExternalLinks(true);
     updateAttributionStyle();
@@ -942,7 +941,7 @@ void MapView::setDetailedAttributionVisible(bool visible)
 
 void MapView::updateMapAttribution()
 {
-    QString text = QStringLiteral("© <a href=\"https://www.openstreetmap.org/copyright\">OpenStreetMap</a> contributors");
+    QString text = BasemapStyle::osmCredit(m_attribution);
     if (m_detailedAttributionVisible && m_cityLightsVisible) {
         text += QStringLiteral(" · Lights: NASA/GSFC, 2016");
     }
@@ -965,8 +964,7 @@ void MapView::updateAttributionStyle()
             " color: {{color.text.primary}};"
             " border: 1px solid {{color.border.subtle}};"
             " border-radius: 4px; padding: 4px 6px; font-size: 10px; }"));
-    m_attribution->adjustSize();
-    layoutOverlayButtons();
+    updateMapAttribution();   // its link color follows the theme
 }
 
 void MapView::rebuildPaths()
