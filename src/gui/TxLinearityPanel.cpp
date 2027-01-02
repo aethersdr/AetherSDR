@@ -639,9 +639,10 @@ void TxLinearityPanel::updateTest()
     m_correction->setChecked(d.correction.enabled);
     m_correction->setText(!d.correction.enabled ? tr("APD off")
                           : d.correction.applied ? tr("APD active") : tr("APD on"));
-    setUsable(m_correction, d.correction.available && !running,
-              running ? tr("A test is running") : d.correction.text,
-              tr("Predistortion: %1").arg(d.correction.text));
+    const QString detail = running ? tr("A test is running") : d.correction.text;
+    const QString description = tr("Radio SmartSignal APD — %1. Desktop AetherPD is available for offline testing only.")
+                                    .arg(detail);
+    setUsable(m_correction, d.correction.available && !running, description, description);
     updateResults();
     updateStatus();
 }

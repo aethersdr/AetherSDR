@@ -143,6 +143,7 @@ struct DesktopPd::Engine {
     bool fail()
     {
         state = State::Fault;
+        pd_core_pause(core.get(), 0);
         return false;
     }
 
@@ -185,7 +186,10 @@ struct DesktopPd::Engine {
             }
             const bool signal = pd_align_signal_present(align.get());
             if (signal && pd_align_coherence(align.get()) < .9) {
-                return ++weak < 8 || fail();
+                if (state == State::Correcting || ++weak >= 8) {
+                    return fail();
+                }
+                return true;
             }
             if (signal) {
                 weak = 0;

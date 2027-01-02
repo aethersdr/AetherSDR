@@ -1,7 +1,11 @@
 #include "core/backends/flex/FlexPdPackets.h"
 #include "core/txlinearity/ImdAnalyzer.h"
 #include "core/aetherpd/PdFeedback.h"
+#include "core/txlinearity/LiveAnalyzer.h"
+#include <QCryptographicHash>
+#include <QFile>
 #include <algorithm>
+#include <string_view>
 #include <array>
 #include <bit>
 #include <chrono>
@@ -143,13 +147,57 @@ void faults()
     check(!other.process(1, 10, audio, block));
 }
 
-LinearityResult simulate(bool lower, bool learn, bool brief)
+void speechReport(std::span<const std::complex<float>> signal, bool lower)
+{
+    LiveAnalyzer analyzer;
+    LiveConfig config;
+    config.source = LiveSource::RadioOutput;
+    config.sampleRateHz = 24000;
+    config.passband = {LiveMode::Voice, 0, lower ? -2900. : 100., lower ? -100. : 2900.};
+    analyzer.configure(config);
+    LiveSnapshot report;
+    unsigned seed = 13;
+    std::array<std::complex<float>, 800> block;
+    const auto noise = [&] {
+        seed = seed * 1664525u + 1013904223u;
+        return float(((seed >> 8) / 16777216. - .5) * .00002);
+    };
+    for (size_t frame = 0; frame < 60 + signal.size() / block.size(); ++frame) {
+        if (frame == 60) {
+            analyzer.setKeyed(true);
+        }
+        for (size_t i = 0; i < block.size(); ++i) {
+            block[i] = {noise(), noise()};
+            if (frame >= 60) {
+                block[i] += signal[(frame - 60) * block.size() + i];
+            }
+        }
+        const auto now = 1000000 + frame * 1000 / 30;
+        analyzer.push(block, now);
+        analyzer.snapshot(now, 1. / 30, report);
+    }
+    std::cout << "speech valid " << report.figuresValid << " occupied " << report.occupiedHz()
+              << " average " << report.averageDbfs << " floor " << report.noiseFloorDb << '\n';
+    for (const auto& side : {report.lower, report.upper}) {
+        std::cout << "side valid " << side.valid << " shoulder " << side.shoulderDb
+                  << " adjacent valid " << side.adjacentValid << " adjacent " << side.adjacentDb
+                  << " floor limited " << side.limitedByFloor << " contaminated " << side.otherSignals << '\n';
+    }
+    check(report.figuresValid);
+}
+
+LinearityResult simulate(bool lower, bool learn, bool brief, const QByteArray& voice, bool stress)
 {
     DesktopPd engine;
     check(engine.start(42, lower, -1000, learn, false));
     FlexPdPackets wire(42, kTx, kIq);
     std::array<Complex, 1234> delay{};
-    Complex memory{};
+    Complex memory{}, lastSampler{};
+    unsigned noiseSeed = 29;
+    const auto samplerNoise = [&] {
+        noiseSeed = noiseSeed * 1664525u + 1013904223u;
+        return .00002 * ((noiseSeed >> 8) / 16777216. - .5);
+    };
     std::array<Complex, 32> paHistory{};
     std::array<double, 32> taps{};
     for (int i = 0; i < 32; ++i) {
@@ -161,8 +209,14 @@ LinearityResult simulate(bool lower, bool learn, bool brief)
     int tick = 0;
     std::vector<std::complex<float>> capture;
     DesktopPd::SampleBlock drive;
+    std::array<DesktopPd::SampleBlock, 10> tail{};
+    std::array<DesktopPd::Audio, 4> audioTail{};
+    std::chrono::nanoseconds maximum{};
+    int missed = 0;
     const int kStart = brief ? 1300 : 3200;
-    for (int index = 0; index < kStart + kFrames * kSize / 128; ++index) {
+    const int voiceStart = kStart + kFrames * kSize / 128;
+    const int end = voiceStart + int(voice.size() / 256);
+    for (int index = 0; index < end; ++index) {
         Packet mic = packet(index, false);
         for (int j = 0; j < 128; ++j) {
             const int t = index * 128 + j;
@@ -173,16 +227,26 @@ LinearityResult simulate(bool lower, bool learn, bool brief)
                 env = .2 + .8 * ((seed >> 8) / 16777216.);
             }
             const double phase = kTurn * t / 24000;
-            const float sample = index < (brief ? 725 : 950) ? 4 * env * lp
+            float sample = index < (brief ? 725 : 950) ? 4 * env * lp
                 : .35 * (std::cos(710 * phase) + std::cos(1900 * phase));
+            if (index >= voiceStart) {
+                sample = qFromLittleEndian<qint16>(voice.data() + (index - voiceStart) * 256 + j * 2) / 32768.f;
+            }
             qToBigEndian(std::bit_cast<quint32>(sample), mic.data() + 28 + j * 8);
         }
         DesktopPd::Audio samples{};
-        const qint64 now = 1000000 + qint64(index) * 5333333;
+        const qint64 jitter = stress ? (index % 3 - 1) * 200000 : 0;
+        const qint64 now = 1000000 + qint64(index) * 5333333 + jitter;
+        const auto start = std::chrono::steady_clock::now();
         check(wire.microphone(42, mic, now, 1000, samples));
+        audioTail[index % 4] = samples;
         check(engine.process(42, now, samples, drive));
         Packet returned{};
         check(wire.rawReturn(drive, 100 + now / 1000000000, (now % 1000000000) * 1000, returned, now + 100000));
+        const auto elapsed = std::chrono::duration_cast<std::chrono::nanoseconds>(
+            std::chrono::steady_clock::now() - start);
+        maximum = std::max(maximum, elapsed);
+        missed += elapsed.count() >= 5333333;
         check(qFromBigEndian<quint32>(returned.data() + 4) == kTx);
         for (int half = 0; half < 2; ++half) {
             Packet feedback = packet(index * 2 + half, true);
@@ -207,6 +271,15 @@ LinearityResult simulate(bool lower, bool learn, bool brief)
                 }
                 for (const Complex& point : {interpolated, paHistory[15]}) {
                     Complex y = delay[tick % delay.size()] * std::polar(.6, -kTurn * 999.95 * tick / 48000);
+                    if (stress) {
+                        // 0.25 ppm over this fixture stays within one ADC sample.
+                        const double fraction = tick * .25e-6;
+                        const Complex delayed = (1 - fraction) * y + fraction * lastSampler;
+                        lastSampler = y;
+                        const double phaseStep = index >= 1700 ? .04 : 0;
+                        const double gain = index >= 2200 ? .98 : 1.;
+                        y = delayed * std::polar(gain, phaseStep) + Complex(samplerNoise(), samplerNoise());
+                    }
                     delay[tick++ % delay.size()] = point;
                     auto* dest = feedback.data() + 28 + (tick - 1) % 128 * 8;
                     qToLittleEndian(std::bit_cast<quint32>(float(y.real())), dest);
@@ -216,6 +289,7 @@ LinearityResult simulate(bool lower, bool learn, bool brief)
             }
             DesktopPd::SampleBlock raw;
             check(wire.feedback(42, feedback, now, 2000, raw));
+            tail[raw.index % 10] = raw;
             check(engine.feedback(raw));
         }
         if (learn) {
@@ -229,6 +303,31 @@ LinearityResult simulate(bool lower, bool learn, bool brief)
     check(engine.monitorDrops() > 0);
     check(!learn || (status.state == DesktopPd::State::Correcting && status.fits > 0
                      && status.flags == 0 && std::abs(status.delay - 663.5) < 2));
+    std::cout << "dispatch max ns " << maximum.count() << " missed " << missed << '\n';
+    if (!voice.isEmpty()) {
+        speechReport(std::span(capture).subspan(kFrames * kSize), lower);
+    } else if (learn) {
+        // Keep the transport counters continuous. Slip the sampler contents by
+        // one 128-sample drive block relative to the replayed last four blocks.
+        const int next = kStart + kFrames * kSize / 128;
+        bool accepted = true;
+        for (int packet = 0; packet < 4 && accepted; ++packet) {
+            const qint64 now = 1000000 + qint64(next + packet) * 5333333;
+            check(engine.process(42, now, audioTail[packet], drive));
+            for (int j = 0; j < 2 && accepted; ++j) {
+                const int index = (next + packet) * 2 + j;
+                auto raw = tail[(index - 10) % 10];
+                raw.index = index;
+                raw.arrivalNs = now;
+                if (lower) {
+                    raw.iq.fill({});
+                }
+                accepted = engine.feedback(raw);
+            }
+        }
+        check(!accepted && engine.status().state == DesktopPd::State::Fault);
+        check(!engine.process(42, 0, {}, drive));
+    }
     TxSpectrumAnalyzer analyzer(kSize, WindowKind::BlackmanHarris7);
     for (int i = 0; i < kFrames; ++i) {
         check(analyzer.accumulate(std::span(capture).subspan(i * kSize, kSize)));
@@ -251,14 +350,24 @@ LinearityResult simulate(bool lower, bool learn, bool brief)
 }
 }
 
-int main(int argc, char**)
+int main(int argc, char** argv)
 {
-    const bool brief = argc > 1;
+    const bool brief = argc == 2 && std::string_view(argv[1]) == "short";
+    QByteArray voice;
+    const bool stress = argc == 2 && std::string_view(argv[1]) == "stress";
+    if (argc == 2 && !brief && !stress) {
+        QFile file(QString::fromLocal8Bit(argv[1]));
+        check(file.open(QIODevice::ReadOnly) && file.size() == 468502);
+        const QByteArray wav = file.readAll();
+        check(QCryptographicHash::hash(wav, QCryptographicHash::Sha256).toHex()
+              == "0b4bc13f5489bd90dd52b2f949c373d23bafc70c8e8f5b0dcd28e19ebeec4afe");
+        voice = wav.mid(46);
+    }
     ownership();
     faults();
     for (bool lower : {false, true}) {
-        const auto before = simulate(lower, false, brief);
-        const auto after = simulate(lower, true, brief);
+        const auto before = simulate(lower, false, brief, voice, stress);
+        const auto after = simulate(lower, true, brief, voice, stress);
         check(std::abs(before.tone1.powerDb - after.tone1.powerDb) < .25);
         check(std::abs(before.tone2.powerDb - after.tone2.powerDb) < .25);
         for (size_t i = 0; i < before.products.size(); ++i) {

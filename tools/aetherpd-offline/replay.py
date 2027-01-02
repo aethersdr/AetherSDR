@@ -11,12 +11,7 @@ import tempfile
 from archive import ROOT, SOURCE, git
 
 
-def replay(build, driver, work):
-    binary = work / "desktop-replay"
-    subprocess.run(["gcc", "-I", ROOT / "src/core/aetherpd", driver,
-                    build / "src/core/aetherpd/libaether_pd_dsp.a",
-                    build / "third_party/wdsp/libaether_wdsp.a", "-lfftw3",
-                    "-lm", "-pthread", "-o", binary], check=True)
+def windows(work):
     for stem, count, residual in [("LOWESS-MANAGED", 114995, "-28.561212442"),
                                   ("PHASE-TRACKER-REPLAY", 134899, "-29.636309316")]:
         data = json.loads(gzip.decompress(git(
@@ -28,6 +23,16 @@ def replay(build, driver, work):
             raise ValueError(stem)
         path = work / stem
         path.write_bytes(raw)
+        yield path, residual
+
+
+def replay(build, driver, work):
+    binary = work / "desktop-replay"
+    subprocess.run(["gcc", "-I", ROOT / "src/core/aetherpd", driver,
+                    build / "src/core/aetherpd/libaether_pd_dsp.a",
+                    build / "third_party/wdsp/libaether_wdsp.a", "-lfftw3",
+                    "-lm", "-pthread", "-o", binary], check=True)
+    for path, residual in windows(work):
         line = subprocess.check_output([binary, path], text=True, timeout=25).strip()
         print(line)
         if (not line.endswith("solution 1 correcting 1 flags 0")

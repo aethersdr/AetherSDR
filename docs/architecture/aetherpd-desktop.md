@@ -191,3 +191,34 @@ speech quality, independent shutdown and hardware routing remain open. Never
 fall back to duplicated audio for complex output. If measured RAW is filtered,
 compare its passband against the needed cancellation products. Retain analysis
 only for unsupported paths. Native operation remains on its separate branch.
+
+## Differential and fault checks
+
+Run `python3 -B tools/aetherpd-offline/compare.py "$B/base" "$B/main" "$E/replay-window.c"`.
+This instruments a disposable copy of the archived driver after the original
+window. A 512-point rotating amplitude ramp from 0 to 0.7 compares the two
+final IQ curves. Relative RMS difference must be ≤2% and the change from
+bypass >0.1%. First run matched exactly with 5 and 6 fits respectively and
+7.53% and 7.43% change from bypass. Scheduling may select different final fits.
+
+The ordinary desktop test now slips feedback content by 128 drive samples while
+keeping indices continuous, and separately removes all feedback energy. The
+first trial incorrectly kept returning corrected output after the first bad
+512-sample window. Loss of coherence while correcting now invalidates the fit
+and latches a fault. It does not diagnose the original natural stall.
+
+`"$B/main/desktop_pd_test" stress` adds deterministic ±200 µs arrival jitter,
+noise seed 29, 0.25 ppm interpolation drift over the fixture, a 0.04 rad phase
+step and a 2% feedback gain reduction. USB gained 26.32/20.11 dB IMD3,
+LSB 27.63/20.77 dB. Peak mic decode through return encoding was 57.64 µs,
+zero measured slot misses in that run. The measurement excludes acquisition,
+feedback handling, sockets, UI and scheduling. It is not a real-time guarantee.
+
+`"$B/main/desktop_pd_test" resources/demo_voice.wav` follows the same training
+and tones with the repository's 24 kHz mono speech fixture. LiveAnalyzer used
+a separate seeded noise baseline and measured 2425.78 Hz occupied bandwidth
+both ways. Average power fell about 0.32 dB. USB lower and LSB upper were marked
+contaminated. On the other sides USB shoulder changed −42.91 to −43.97 dB,
+adjacent −47.23 to −47.03 dB. LSB shoulder changed −43.74 to −43.91 dB,
+adjacent −47.34 to −47.01 dB. No general speech improvement or intelligibility
+claim. These synthetic tests use no radio and never emit a datagram.
