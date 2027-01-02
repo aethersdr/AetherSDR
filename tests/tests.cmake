@@ -13822,6 +13822,33 @@ target_link_libraries(cquam_model_test PRIVATE aethercore Qt6::Core Qt6::Network
 add_test(NAME cquam_model_test COMMAND cquam_model_test)
 set_tests_properties(cquam_model_test PROPERTIES TIMEOUT 60)
 
+# Station exposure accounting is specific to the offline bench.
+add_executable(pd_bench_exposure_test tests/pd_bench_exposure_test.cpp
+    tools/aetherpd-offline/BenchExposure.cpp)
+target_include_directories(pd_bench_exposure_test PRIVATE tools/aetherpd-offline)
+target_link_libraries(pd_bench_exposure_test PRIVATE Qt6::Core)
+add_test(NAME pd_bench_exposure_test COMMAND pd_bench_exposure_test)
+set_tests_properties(pd_bench_exposure_test PROPERTIES TIMEOUT 30)
+
+# The candidate acquisition worker needs unnamed POSIX semaphores and PI mutexes.
+if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+    add_executable(desktop_pd_test tools/aetherpd-offline/bench.cpp)
+    set_target_properties(desktop_pd_test PROPERTIES OUTPUT_NAME aetherpd_bench)
+    target_include_directories(desktop_pd_test PRIVATE src tools/aetherpd-offline)
+    target_link_libraries(desktop_pd_test PRIVATE aethercore Qt6::Network)
+    add_test(NAME desktop_pd_test COMMAND desktop_pd_test)
+    set_tests_properties(desktop_pd_test PROPERTIES TIMEOUT 90)
+    # Talks to a real radio. Not a test, and built by name only.
+    add_executable(aetherpd_station EXCLUDE_FROM_ALL tools/aetherpd-offline/station.cpp
+        tools/aetherpd-offline/BenchExposure.cpp)
+    target_include_directories(aetherpd_station PRIVATE src tools/aetherpd-offline)
+    target_link_libraries(aetherpd_station PRIVATE aethercore Qt6::Network)
+    # The app's models against a real radio, receive only. By name only.
+    add_executable(aetherpd_product EXCLUDE_FROM_ALL tools/aetherpd-offline/product.cpp)
+    target_include_directories(aetherpd_product PRIVATE src)
+    target_link_libraries(aetherpd_product PRIVATE aethercore Qt6::Network)
+endif()
+
 # TX linearity measurement core. Hardware-free: every expected value comes in
 # closed form from the amplifier model in tests/TxLinearityTestSignals.h.
 add_executable(tx_linearity_spectrum_test tests/tx_linearity_spectrum_test.cpp)

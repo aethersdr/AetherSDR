@@ -1,6 +1,7 @@
 #pragma once
 
 #include "core/OpusCodec.h"
+#include "core/backends/flex/FlexPdTap.h"
 #include "core/backends/flex/OpusTxPacer.h"
 #include "core/ReceiveData.h"
 #include "core/backends/TxAudioOutput.h"
@@ -14,7 +15,8 @@ class PanadapterStream;
 class FlexTxAudio final : public QObject, public TxAudioOutput {
     Q_OBJECT
 public:
-    explicit FlexTxAudio(ReceiveDataLease binding, PanadapterStream* stream);
+    explicit FlexTxAudio(ReceiveDataLease binding, PanadapterStream* stream,
+                         std::shared_ptr<FlexPdAudioTap> predistortion = {});
     void microphone(const QByteArray& int16Stereo, const TxCoordinator::Context& context,
                     const MicrophoneRoute& route, bool transmitting) override;
     Result dax(const QByteArray& pcm, Format format, TxAudioSource source,
@@ -39,6 +41,7 @@ private:
     };
     const std::shared_ptr<Revisions> m_revisions = std::make_shared<Revisions>();
     const ReceiveDataLease m_binding;
+    const std::shared_ptr<FlexPdAudioTap> m_predistortion;
     quint8 m_count = 0;
     QByteArray m_pcm;
     Format m_format = Format::FloatStereo;

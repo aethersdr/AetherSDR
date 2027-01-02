@@ -29,6 +29,12 @@
   "split": "",
   "confidence": "high"
  },
+ "models/AetherPDModel.h": {
+  "tag": "universal",
+  "note": "Desktop predistortion as the operator sees it: when it may run, what ends it and what it forgets. No wire text; it asks through IRadioBackend::requestPredistortion and capabilities().desktopPredistortion gates it.",
+  "split": "",
+  "confidence": "high"
+ },
  "core/backends/WaveformSession.h": {
   "tag": "universal",
   "note": "Seam vocabulary for a client-hosted waveform: the spec with its validation, the open/close/TX-step request, lifecycle events and the passband block. No wire text; FlexBackend encodes it and capabilities().waveformHost gates it.",

@@ -226,12 +226,10 @@ int FlexWaveformStream::decodeRxPayload(const char* payload, int payloadBytes,
     return pairs;
 }
 
-QByteArray FlexWaveformStream::buildAudioPacket(quint32 streamId, int packetCount,
-                                                quint64 utcSec, quint64 fracPicos,
-                                                std::span<const float> mono) {
-    const int n = static_cast<int>(mono.size());
+// The header every packet to the radio has, with room for n sample pairs.
+static QByteArray packetFor(quint32 streamId, int packetCount, quint64 utcSec, quint64 fracPicos, int n) {
     QByteArray pkt;
-    pkt.resize(kVitaHeaderBytes + n * 8);
+    pkt.resize(FlexWaveformStream::kVitaHeaderBytes + n * 8);
     char* p = pkt.data();
 
     // §7.1 E4 — the measured header. Packet size counts 32-bit WORDS: seven
@@ -239,20 +237,28 @@ QByteArray FlexWaveformStream::buildAudioPacket(quint32 streamId, int packetCoun
     //
     // Note kHdrIfDataStream (type 1), NOT the type 3 the radio sends us. The
     // asymmetry is real; matching the inbound type does not work.
-    const quint32 word0 = kHdrIfDataStream | kHdrClassPresent
-                        | kHdrTsiUtc | kHdrTsfRealTime
+    const quint32 word0 = FlexWaveformStream::kHdrIfDataStream | FlexWaveformStream::kHdrClassPresent
+                        | FlexWaveformStream::kHdrTsiUtc | FlexWaveformStream::kHdrTsfRealTime
                         | (static_cast<quint32>(packetCount & 0x0F) << 16)
                         | static_cast<quint32>(7 + n * 2);
 
     putBeU32(p +  0, word0);
     putBeU32(p +  4, streamId);
-    putBeU32(p +  8, kFlexOui);
-    putBeU32(p + 12, kAudioClassId);
+    putBeU32(p +  8, FlexWaveformStream::kFlexOui);
+    putBeU32(p + 12, FlexWaveformStream::kAudioClassId);
     putBeU32(p + 16, static_cast<quint32>(utcSec));
     // Fractional timestamp is 64-bit PICOseconds, high word first.
     putBeU32(p + 20, static_cast<quint32>((fracPicos >> 32) & 0xFFFFFFFFu));
     putBeU32(p + 24, static_cast<quint32>(fracPicos & 0xFFFFFFFFu));
+    return pkt;
+}
 
+QByteArray FlexWaveformStream::buildAudioPacket(quint32 streamId, int packetCount,
+                                                quint64 utcSec, quint64 fracPicos,
+                                                std::span<const float> mono) {
+    const int n = static_cast<int>(mono.size());
+    QByteArray pkt = packetFor(streamId, packetCount, utcSec, fracPicos, n);
+    char* p = pkt.data();
     // ─────────────────────────────────────────────────────────────────────
     // §7.1 E2 — STEREO AUDIO. The same sample in both slots, unmodified.
     //
@@ -267,6 +273,18 @@ QByteArray FlexWaveformStream::buildAudioPacket(quint32 streamId, int packetCoun
     for (int i = 0; i < n; ++i) {
         putBeFloat(pay + i * 8,     mono[static_cast<size_t>(i)]);
         putBeFloat(pay + i * 8 + 4, mono[static_cast<size_t>(i)]);
+    }
+    return pkt;
+}
+
+QByteArray FlexWaveformStream::buildComplexPacket(quint32 streamId, int packetCount,
+                                                  quint64 utcSec, quint64 fracPicos,
+                                                  std::span<const std::complex<float>> iq) {
+    QByteArray pkt = packetFor(streamId, packetCount, utcSec, fracPicos, static_cast<int>(iq.size()));
+    char* pay = pkt.data() + kVitaHeaderBytes;
+    for (size_t i = 0; i < iq.size(); ++i) {
+        putBeFloat(pay + i * 8,     iq[i].real());
+        putBeFloat(pay + i * 8 + 4, iq[i].imag());
     }
     return pkt;
 }

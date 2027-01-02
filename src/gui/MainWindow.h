@@ -274,6 +274,7 @@ class WfmDemodulator;
 class CquamModel;
 class OnAirMonitor;
 class RecordingSender;
+class AetherPDModel;
 class TxLinearityModel;
 
 // Wheel mode for FlexControl: determines what the encoder knob adjusts.
@@ -2735,6 +2736,7 @@ private:
     void reflectWfmButtons(bool on, int sliceId);
 
     std::unique_ptr<TxLinearityModel> m_txLinearity;
+    std::unique_ptr<AetherPDModel> m_aetherPd;   // uses the one above
     CanonWindow* m_txLinearityWindow{nullptr};   // created on first use
     std::unique_ptr<OnAirMonitor> m_onAirMonitor;   // before the model it listens to
     std::unique_ptr<RecordingSender> m_recordingSender;   // before the monitor and keyer it uses

@@ -36,12 +36,13 @@ std::shared_ptr<TxAudioOutput> FlexBackend::createTxAudioOutput()
 {
     const ReceiveDataLease binding = m_receiveData->sessionLease();
     if (!binding || !binding->current() || !isConnected() || connectionClosing()) { return {}; }
-    auto writer = std::make_unique<FlexTxAudio>(binding, m_panStream);
+    auto writer = std::make_unique<FlexTxAudio>(binding, m_panStream, m_desktopPdAudio);
     return std::shared_ptr<FlexTxAudio>(writer.release(), [](FlexTxAudio* output) { output->deleteLater(); });
 }
 
-FlexTxAudio::FlexTxAudio(ReceiveDataLease binding, PanadapterStream* stream)
-    : m_binding(std::move(binding))
+FlexTxAudio::FlexTxAudio(ReceiveDataLease binding, PanadapterStream* stream,
+                         std::shared_ptr<FlexPdAudioTap> predistortion)
+    : m_binding(std::move(binding)), m_predistortion(std::move(predistortion))
 {
     if (!stream) { return; }
     // Qt retires the connection with the UDP worker. The lease also fences
@@ -107,6 +108,10 @@ TxAudioOutput::Result FlexTxAudio::dax(const QByteArray& pcm, Format format, TxA
         m_permit = permit;
         m_daxContext = context;
     }
+    if (stereo && m_predistortion && m_predistortion->takeFloatStereo(pcm)) {
+        result.queued = daxPacketCount(pcm.size(), format);
+        return result;
+    }
     m_pcm.append(pcm);
     qsizetype offset = 0;
     while (m_pcm.size() - offset >= bytes) {
@@ -143,6 +148,7 @@ void FlexTxAudio::microphone(const QByteArray& pcm, const TxCoordinator::Context
         m_mic = route;
         m_micContext = context;
     }
+    if (m_predistortion && m_predistortion->takeInt16Stereo(pcm)) { return; }
     if (!m_codec) {
         m_codec = std::make_unique<OpusCodec>();
         if (!m_codec->isValid()) {

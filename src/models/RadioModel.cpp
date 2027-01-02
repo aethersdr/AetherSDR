@@ -912,6 +912,7 @@ void RadioModel::setupBackend(const QString& family)
     m_daxReceive = m_backend ? m_backend->daxReceive() : nullptr;
     wireBackendPcm();
     wireBackendWaveformSessions();
+    wireBackendPredistortion();
 
     wireBackendReceiverState();
 
@@ -12204,6 +12205,7 @@ void RadioModel::setBackendForTest(std::unique_ptr<IRadioBackend> backend,
     m_family = family;
     wireBackendPcm();
     wireBackendWaveformSessions();
+    wireBackendPredistortion();
     wireBackendReceiverState();
     wireBackendReceiveData();
     wireBackendMemories();

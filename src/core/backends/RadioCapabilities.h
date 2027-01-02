@@ -1269,6 +1269,15 @@ struct RadioCapabilities {
     // §6 decision 11, §16 Q12).
     struct WaveformHost { int maxSessions{1}; };
     std::optional<WaveformHost> waveformHost;
+    // Predistortion computed on this computer can take over a slice's transmit
+    // audio (PredistortionRequest). built: this build of the app contains it.
+    // measured: it was shown to work on this model with a power meter and a
+    // dummy load; on any other model the app says that it was not.
+    struct DesktopPredistortion {
+        bool built{false};
+        bool measured{false};
+    };
+    std::optional<DesktopPredistortion> desktopPredistortion;
     // The radio keeps its own list of NTP time sources that a client can list,
     // add, remove, enable and disable (Flex `ntp_sources …`, SmartSDR 4.3.16+ on
     // every platform, FLEX-6000 included). Engaged gates NtpSourceRequest and the

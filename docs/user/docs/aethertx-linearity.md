@@ -12,7 +12,7 @@ applies_to: ["FlexRadio"]
 
 :::
 
-TX Linearity shows how clean your signal is **after** the radio and the amplifier. It is a measuring tool with a window of its own, and it works with any microphone, also one plugged into the radio. It never changes your audio.
+TX Linearity shows how clean your signal is **after** the radio and the amplifier. It is a measuring tool with a window of its own, and it works with any microphone, also one plugged into the radio. It never changes your audio, unless you turn on **AetherPD**.
 
 ## What it is for
 
@@ -82,6 +82,8 @@ Was it better before you changed something? Don't guess; record both.
 Things worth comparing: AetherVoice on and off, 100 W and 80 W, amplifier in and out, **APD** off and on.
 
 **APD** is the radio's own correction for its amplifier, on radios that have it. The button is dimmed when the radio offers none on this band.
+
+**AetherPD** is a correction made by AetherSDR on your computer. It is experimental, works on Linux, and is measured on one radio model so far. See [Correct your signal with AetherPD](./tx-linearity-check.md#correct-your-signal-with-aetherpd).
 
 ## The two-tone test
 

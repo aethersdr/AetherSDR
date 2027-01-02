@@ -165,6 +165,13 @@ public:
                                        quint64 utcSec, quint64 fracPicos,
                                        std::span<const float> mono);
 
+    // The same packet for a waveform on underlying_mode=RAW, where the two slots
+    // are I and Q instead of two audio channels (aetherpd-desktop.md). Never for
+    // another underlying mode: E2 holds there.
+    static QByteArray buildComplexPacket(quint32 streamId, int packetCount,
+                                         quint64 utcSec, quint64 fracPicos,
+                                         std::span<const std::complex<float>> iq);
+
     // ─── Emit ──────────────────────────────────────────────────────────────
     //
     // §7.1 E1 — 🔇 EMIT ON THE INBOUND ID. The `*_out` ids are not honoured;

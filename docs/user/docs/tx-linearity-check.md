@@ -14,7 +14,7 @@ applies_to: ["FlexRadio"]
 
 A transmitter or amplifier that is driven too hard spreads your signal onto the channels beside it. The linearity check shows that while you transmit: how wide your signal is, and how much of it lands outside your transmit filter.
 
-Open it from **Tools → TX Linearity...**. It works with any microphone, also one plugged into the radio. There is a smaller **TX Linearity** applet (applet-tray button **LIN**, closed by default) that shows the same live picture and the power meter. The gear in the applet's title bar opens the window, where all the controls are. The check never changes your audio.
+Open it from **Tools → TX Linearity...**. It works with any microphone, also one plugged into the radio. There is a smaller **TX Linearity** applet (applet-tray button **LIN**, closed by default) that shows the same live picture and the power meter. The gear in the applet's title bar opens the window, where all the controls are. The check never changes your audio; only AetherPD does, and only while you have it on.
 
 The picture has two views:
 
@@ -24,6 +24,7 @@ The picture has two views:
 The other controls in the window:
 
 - **APD** turns the radio's predistortion (SmartSignal) on and off. It reads **APD active** while the radio is correcting your signal, and **APD on** while it is on but not correcting yet. It is dimmed when the radio offers none on this band.
+- **AetherPD** corrects your signal on this computer. See [Correct your signal with AetherPD](#correct-your-signal-with-aetherpd).
 - **Run A** and **Run B** record what you transmit, so that you can compare two settings. See [Compare two runs](#compare-two-runs).
 - **Report** opens every figure, and the two runs side by side. The window stays open and follows the measurement. It is dimmed until something is measured.
 - **Clear** forgets both runs, the two-tone result and the live figures, and ends a recording.
@@ -212,6 +213,48 @@ In the picture the two tall light blue bars are the tones. The white bars beside
 ### Compare predistortion off and on
 
 On a FlexRadio with SmartSignal, record a two-tone test as **Run A** with **APD** off, and another as **Run B** with it on, at the same frequency and power. In the report, a negative difference for a product is an improvement. In the picture, the wider gray bars behind the white ones are the last test with APD off.
+
+## Correct your signal with AetherPD
+
+:::info[Experimental]
+
+**Needs:** a FlexRadio on your local network · AetherSDR for Linux · USB or LSB · the **PC** microphone.
+
+Tested on a FLEX-8600 at 5 W into a dummy load, without an amplifier. On other models the button's tooltip says that it was not measured there. Start with low power into a dummy load, and check the result.
+
+:::
+
+AetherPD listens to your transmitted signal through the **Sampler input** and bends your audio the other way, so that the distortion cancels out. It learns while you talk. It never keys the radio.
+
+1. Choose the **Sampler input**, as for the check itself. Use a port that hears your signal after the amplifier, such as **RX_A**, and mind the [safe level](#set-up-feedback-from-the-radio).
+2. Turn off the radio's own **APD**. The two cannot run together.
+3. Press **AetherPD**. The line below says **ready: transmit to calibrate**.
+4. Transmit and talk normally for some seconds. The line goes from **Looking for your signal** to **Calibrating** and **Correcting**.
+
+| Button | Does |
+|---|---|
+| **AetherPD** | On and off. Off during a transmission takes effect when it ends. It is always off after a start and after connecting |
+| **Bypass** | Sends the same signal without the correction. Use it with [Run A and Run B](#compare-two-runs) to hear and see the difference |
+| **Calibrate** | Forgets what was learned and learns again while you transmit |
+| **Copy details** | Copies the numbers behind the line, for a bug report |
+
+What was learned is kept from one transmission to the next. It is forgotten when you change the frequency, the power, the antenna, or the state of the amplifier or tuner. Until it has learned again, your signal goes out uncorrected. The same happens when the sampler signal is lost or too strong; your transmission goes on.
+
+Good to know:
+
+- You can close the TX Linearity window. AetherPD goes on.
+- AetherPD makes the signal itself, with your transmit filter. Your audio still goes through AetherTX. The radio's own speech processor and equalizer are not in the path.
+- Your average power can be a little different with AetherPD on. Look at your wattmeter, and don't raise the power to make up for it.
+- The two-tone test and the radio's recorded messages (DVK) are not available while it is on, because the radio makes those after AetherPD.
+- Changing to a mode other than USB or LSB turns it off.
+
+| The line says | Do this |
+|---|---|
+| **your loudest syllables do not reach full drive yet** | Raise the AetherTX output, or speak up. It learns from your peaks |
+| **the sampler input is overloaded** | Add attenuation in the sampler path, or lower that panadapter's RF gain |
+| **AetherPD stopped the audio after an error** | Nothing is sent any more. Turn **AetherPD** off and on, and send the details with a bug report |
+| **the sampler signal was lost** | Check the cable and the **Sampler input** |
+| **move the panadapter's center closer to your frequency** | Do that, or zoom in on your signal |
 
 ## Troubleshooting
 

@@ -9,14 +9,18 @@
 #include "LightCombo.h"
 #include "core/ThemeManager.h"
 #include "core/TxKeyingMarker.h"
+#include "models/AetherPDModel.h"
 #include "models/TxLinearityModel.h"
 
 #include <QAccessible>
+#include <QClipboard>
+#include <QGuiApplication>
 #include <QComboBox>
 #include <QEvent>
 #include <QHBoxLayout>
 #include <QLabel>
 #include <QPushButton>
+#include <QRegularExpression>
 #include <QSignalBlocker>
 #include <QStackedWidget>
 #include <QScreen>
@@ -84,7 +88,8 @@ TxLinearityPanel::TxLinearityPanel(Layout layout, QWidget* parent) : QWidget(par
         "QCheckBox:focus { text-decoration: underline; }"
         "QPushButton:disabled, QCheckBox:disabled { color: {{color.canon.muted}};"
         " border-color: {{color.canon.line}}; }"
-        "QPushButton#txLinearityCorrection:checked { color: {{color.canon.onAccent}};"
+        "QPushButton#txLinearityCorrection:checked, QPushButton#aetherPdOn:checked,"
+        " QPushButton#aetherPdBypass:checked { color: {{color.canon.onAccent}};"
         " background: {{color.canon.cyan}}; border-color: {{color.canon.cyan}}; }"
         // Recording: as on a recorder.
         "QPushButton#txLinearityRunA:checked, QPushButton#txLinearityRunB:checked {"
@@ -117,6 +122,7 @@ TxLinearityPanel::TxLinearityPanel(Layout layout, QWidget* parent) : QWidget(par
         m_status = label(this, tr("Status"));
         m_status->setObjectName(QStringLiteral("txLinearityStatus"));
         box->addWidget(buildHead());
+        box->addWidget(buildPredistortion());
     }
     m_pages = new QStackedWidget(this);
     m_liveView = new TxLinearityLiveView(m_pages);
@@ -256,6 +262,94 @@ QWidget* TxLinearityPanel::buildHead()
     return head;
 }
 
+QWidget* TxLinearityPanel::buildPredistortion()
+{
+    m_pdRow = new QWidget(this);
+    auto* col = new QVBoxLayout(m_pdRow);
+    col->setContentsMargins(0, 0, 0, 0);
+    col->setSpacing(3);
+    auto* row = new QHBoxLayout;
+    row->setSpacing(4);
+    col->addLayout(row);
+    const auto button = [&](const QString& text, const char* name) {
+        auto* b = new QPushButton(text, m_pdRow);
+        b->setObjectName(QLatin1String(name));
+        b->setAutoDefault(false);
+        row->addWidget(b);
+        return b;
+    };
+    m_pdOn = button(tr("AetherPD"), "aetherPdOn");
+    m_pdOn->setCheckable(true);
+    m_pdOn->setAccessibleName(tr("AetherPD predistortion"));
+    m_pdBypass = button(tr("Bypass"), "aetherPdBypass");
+    m_pdBypass->setCheckable(true);
+    m_pdBypass->setAccessibleName(tr("Bypass the AetherPD correction"));
+    m_pdRelearn = button(tr("Calibrate"), "aetherPdRelearn");
+    m_pdRelearn->setAccessibleName(tr("Calibrate AetherPD again"));
+    m_pdCopy = button(tr("Copy details"), "aetherPdCopy");
+    m_pdCopy->setAccessibleName(tr("Copy the AetherPD details"));
+    m_pdText = label(m_pdRow, tr("AetherPD status"));
+    m_pdText->setObjectName(QStringLiteral("aetherPdStatus"));
+    row->addStretch(1);
+    col->addWidget(m_pdText);
+    connect(m_pdOn, &QPushButton::clicked, this, [this](bool on) {
+        if (m_pd) { m_pd->setOn(on); }
+        updatePredistortion();   // also after a refusal
+    });
+    connect(m_pdBypass, &QPushButton::clicked, this, [this](bool on) {
+        if (m_pd) { m_pd->setBypassed(on); }
+        updatePredistortion();
+    });
+    connect(m_pdRelearn, &QPushButton::clicked, this, [this] {
+        if (m_pd) { m_pd->relearn(); }
+    });
+    connect(m_pdCopy, &QPushButton::clicked, this, [this] {
+        if (m_pd) { QGuiApplication::clipboard()->setText(m_pd->details()); }
+    });
+    m_pdRow->hide();
+    return m_pdRow;
+}
+
+void TxLinearityPanel::setPredistortion(AetherPDModel* model)
+{
+    if (m_compact || m_pd == model) {
+        return;
+    }
+    if (m_pd) {
+        disconnect(m_pd, nullptr, this, nullptr);
+    }
+    m_pd = model;
+    if (m_pd) {
+        connect(m_pd, &AetherPDModel::changed, this, &TxLinearityPanel::updatePredistortion);
+    }
+    updatePredistortion();
+}
+
+void TxLinearityPanel::updatePredistortion()
+{
+    if (m_compact) {
+        return;
+    }
+    const bool on = m_pd && m_pd->on();
+    m_pdRow->setVisible(m_pd && (on || m_pd->offered()));
+    if (!m_pd) {
+        return;
+    }
+    const QString problem = on ? QString() : m_pd->problem();
+    m_pdOn->setChecked(on);
+    setUsable(m_pdOn, problem.isEmpty(), problem, m_pd->about());
+    m_pdBypass->setChecked(m_pd->bypassed());
+    const QString off = tr("Turn AetherPD on first");
+    setUsable(m_pdBypass, on, off, tr("Sends the same signal without the correction, to compare"));
+    setUsable(m_pdRelearn, on, off, tr("Forgets what was learned and learns again while you transmit"));
+    setUsable(m_pdCopy, on, off, tr("Copies the numbers behind this line, for a bug report"));
+    const QString text = m_pd->text();
+    // Spoken when the state changes, not with every new level.
+    static const QRegularExpression level(QStringLiteral(" \\(.*\\)$"));
+    const QString state = QString(text).remove(level);
+    setSpoken(m_pdText, text, state != QString(m_pdText->text()).remove(level));
+}
+
 QWidget* TxLinearityPanel::buildFoot()
 {
     auto* foot = new QWidget(this);
@@ -383,6 +477,7 @@ void TxLinearityPanel::showEvent(QShowEvent* event)
     updateTest();
     updatePower();
     updateRuns();
+    updatePredistortion();
     // A frame of the power bar.
     const double rate = screen() ? screen()->refreshRate() : 60.0;
     m_powerTimer->start(std::clamp(int(1000.0 / std::max(rate, 1.0)), 7, 16));

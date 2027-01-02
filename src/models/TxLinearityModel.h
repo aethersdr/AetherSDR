@@ -13,11 +13,13 @@
 #include <QPointer>
 #include <QString>
 #include <QStringList>
+#include <QVector>
 
 #include <array>
 #include <functional>
 #include <memory>
 #include <optional>
+#include <span>
 
 namespace AetherSDR {
 
@@ -123,7 +125,7 @@ public:
 
     // Nothing is computed and no radio stream is held unless a view is visible.
     void setViewVisible(QObject* view, bool visible);
-    [[nodiscard]] bool active() const { return !m_views.isEmpty() || m_heldForTake; }
+    [[nodiscard]] bool active() const { return !m_views.isEmpty() || m_heldForTake || m_heldForPredistortion; }
 
     [[nodiscard]] const txlin::LiveSnapshot& live() const { return *m_live; }
     [[nodiscard]] const Feedback& feedback() const { return m_feedback; }
@@ -192,6 +194,16 @@ public:
     // The transmission is over; what is still on its way belongs to it.
     void endTake() { m_take.end(epochMs()); }
     [[nodiscard]] txlin::OnAirTake finishTake(std::span<const std::int16_t> chain) { return m_take.finish(chain); }
+
+    // ── Desktop predistortion (AetherPDModel) ──────────────────────────────
+    // Holds the feedback while it runs, also with every view closed. The tap
+    // gets each block of the feedback, silent while the receiver is on the
+    // operator's own antenna: the correction counts samples.
+    void holdForPredistortion(bool on);
+    using FeedbackTap = std::function<void(std::span<const float> iq, double fullScale, bool gap)>;
+    void setFeedbackTap(FeedbackTap tap) { m_tap = std::move(tap); }
+    // The transmit carrier from the center of the feedback, while there is any.
+    [[nodiscard]] std::optional<double> carrierOffsetHz() const;
 
     // ── Output power ───────────────────────────────────────────────────────
     enum class PowerKind { Radio, Amplifier, Tuner, Wattmeter };
@@ -310,6 +322,10 @@ private:
     QHash<QObject*, QMetaObject::Connection> m_views;
 
     bool m_heldForTake{false};
+    bool m_heldForPredistortion{false};
+    FeedbackTap m_tap;
+    bool m_tapGap{false};
+    QVector<float> m_tapSilence;
     bool m_voiceKeyed{false};
     bool m_tuneOnAir{false};
     txlin::OnAirRecorder m_take;

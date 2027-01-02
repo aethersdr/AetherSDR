@@ -36,6 +36,8 @@ ReceiveDispatch FlexBackend::requestDvk(const DvkRequest& request,
         break;
     }
     if (request.operation == Operation::PlaybackStart) {
+        // The radio's own recordings do not pass through this computer.
+        if (desktopPdEngaged()) { return ReceiveDispatch::Unsupported; }
         const auto sink = m_repliedTxSink;
         return sink && fence.keying && sink(command, fence, serviceReply(completion))
             ? ReceiveDispatch::Dispatched : ReceiveDispatch::Unsupported;
