@@ -39,7 +39,13 @@ RecordingSender::RecordingSender(RadioModel& radio, ClientPuduMonitor& monitor,
         onFinished(outcome == GeneratedAudioTransmitter::Outcome::Failed, reason);
     });
     connect(&m_radio, &RadioModel::localTransmitEngaged, this, &RecordingSender::onOperatorKeyed);
-    connect(&m_radio, &RadioModel::ownedHardwarePttReported, this, &RecordingSender::takeOver,
+    m_radio.setPttStopsPlayback([this] {
+        const bool was = m_sending;
+        stop();
+        return was;
+    });
+    // After the radio's report is done with.
+    connect(&m_radio, &RadioModel::ownedHardwarePttReported, this, [this] { stop(); },
             Qt::QueuedConnection);
     // Why the last one ended is old news with the next recording or playback.
     const auto forget = [this] {
@@ -56,6 +62,7 @@ RecordingSender::RecordingSender(RadioModel& radio, ClientPuduMonitor& monitor,
 
 RecordingSender::~RecordingSender()
 {
+    m_radio.setPttStopsPlayback({});
     blockSignals(true);   // whoever listens may hold this by the pointer being cleared
     stop();
 }
@@ -140,25 +147,14 @@ void RecordingSender::watchSlice()
     });
 }
 
-// Every accepted key-down comes here, this one's own included.
+// A tune, an ATU cycle or any other key-down that was accepted beside it.
 void RecordingSender::onOperatorKeyed()
 {
     using Source = TransmitModel::PttSource;
     const Source source = m_radio.transmitModel().activePttSource();
-    if (!m_sending || source == Source::Dax || source == Source::Wspr) {
-        return;
+    if (source != Source::Dax && source != Source::Wspr) {
+        stop();
     }
-    // After the key-down is done. It may be over by then, which is a stop.
-    QMetaObject::invokeMethod(this, &RecordingSender::takeOver, Qt::QueuedConnection);
-}
-
-void RecordingSender::takeOver()
-{
-    if (!m_sending) {
-        return;
-    }
-    m_keyer.route().handOverToMicrophone();
-    stop();
 }
 
 void RecordingSender::onFinished(bool failed, const QString& reason)

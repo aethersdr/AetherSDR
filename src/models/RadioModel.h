@@ -835,13 +835,10 @@ public:
     };
     void acquireTransmitDax(DaxTxFlagHolder who);
     void releaseTransmitDax(DaxTxFlagHolder who);
-    // The same, for a hold that ends because the operator keyed over it: the
-    // flag goes back while the radio still transmits, so that their microphone
-    // is on the air now and not from the next over. Only while
-    // pttHeldBesides() is so; any other end must wait for receive.
-    void releaseTransmitDaxToMicrophone(DaxTxFlagHolder who);
-    // Whether PTT stays held, here or at the radio, without `request`.
-    bool pttHeldBesides(const TxCoordinator::Request& request) const;
+    // While a recording is transmitted, the operator's PTT unkeys instead of
+    // keying (RFC #8355). `stop` ends the recording and returns true when there
+    // was one; the press is then used up and never puts the microphone on the air.
+    void setPttStopsPlayback(std::function<bool()> stop) { m_pttStopsPlayback = std::move(stop); }
     // Why a voice transmission may not start now, as MOX would say it.
     QString voiceTransmitRefusal() const { return localPttInterlockMessage(TransmitModel::PttSource::Mox); }
     bool transmitDaxHeldBy(DaxTxFlagHolder who) const;
@@ -1860,8 +1857,8 @@ signals:
     // Accepted local PTT intent, including re-engage during a deferred tail.
     // Not radio readback: never use this to publish observed transmit state.
     void localTransmitEngaged();
-    // The radio says its own PTT input (microphone, ACC, RCA) is held and the
-    // transmission is ours; repeated with its reports.
+    // The radio says that a PTT wired to it is held: on a Flex while the
+    // transmission is ours, repeated with its reports, on an HL2 once a press.
     void ownedHardwarePttReported();
     // MOX was switched off by an input that was not holding it: the operator
     // ends what something else here is sending.
@@ -3235,6 +3232,8 @@ private:
     void publishBackendTransmitEdge(bool tx);
     // Key or release the host for a radioPttObservation backend's own PTT edge.
     void followRadioPtt(bool down);
+    bool pttEndsPlayback(TransmitModel::PttSource source) const;
+    std::function<bool()> m_pttStopsPlayback;
     // Command-edge fallback for a backend with no radio TX readback. One that
     // declares RadioCapabilities::hasRadioPttReadback (Icom) waits for the
     // decoded backend edge instead.
@@ -3561,7 +3560,7 @@ private:
     // and that newer choice is not the hold's to undo (#7822).
     quint64     m_transmitDaxOwnWriteMark{0};
     void        resetTransmitDaxSessionState();
-    void        finishTransmitDaxRelease(bool whileKeyed = false);
+    void        finishTransmitDaxRelease();
     bool        transmitDaxEffective() const;
     bool        radioReceivingForTransmitDax() const;
     bool        localTxCompletionDrained() const;

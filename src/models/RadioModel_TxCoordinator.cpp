@@ -216,11 +216,21 @@ void RadioModel::abortTxProducerInputs(const TxCoordinator::Producer& producer,
     }
 }
 
+bool RadioModel::pttEndsPlayback(TransmitModel::PttSource source) const
+{
+    return source != TransmitModel::PttSource::Dax && source != TransmitModel::PttSource::Wspr
+        && m_pttStopsPlayback && m_pttStopsPlayback();
+}
+
 bool RadioModel::requestProducerPttOn(const TxCoordinator::Request& request,
                                      TransmitModel::PttSource source, TxActivity activity)
 {
     if (QThread::currentThread() != thread()
         || !(static_cast<unsigned>(activity) & kPttActivities)) {
+        return false;
+    }
+    if (pttEndsPlayback(source) && !m_txCoordinator.isIndependentRequest(request)) {
+        (void)setProducerTransmit(request, false, source);   // retire it: a used-up press keys nothing later
         return false;
     }
     bool engaged = false;
@@ -926,11 +936,6 @@ bool RadioModel::hasOtherPttHolds(const TxCoordinator::Operation& operation,
     constexpr unsigned kHoldingActivities = kPttActivities
         | static_cast<unsigned>(TxActivity::CwPtt) | static_cast<unsigned>(TxActivity::Tune);
     return m_txCoordinator.hasOtherIntents(operation, excluded, kHoldingActivities, false);
-}
-
-bool RadioModel::pttHeldBesides(const TxCoordinator::Request& request) const
-{
-    return hasOtherPttHolds(m_txOperation, m_txCoordinator.requestIntent(request)) || ownedHardwarePtt();
 }
 
 void RadioModel::completeLocalTxIfDrained()

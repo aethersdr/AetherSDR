@@ -41,10 +41,6 @@ public:
 
     void claimAudioPath() override;
     void releaseAudioPath() override;
-    // The operator keyed over this transmission. Called just before it is
-    // stopped: its end then gives them the microphone at once, if they still
-    // hold PTT, instead of when the radio is next in receive.
-    void handOverToMicrophone();
 
     bool keyOn() override;
     void keyOff() override;
@@ -66,7 +62,6 @@ private:
     bool m_prevAudioDax{false};
     // PTT was asked for against m_request; keyOff() hands back only what it took.
     bool m_pttRequested{false};
-    bool m_handOver{false};
 };
 
 }  // namespace AetherSDR

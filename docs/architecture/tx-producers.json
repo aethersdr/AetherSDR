@@ -28,7 +28,6 @@
     "prepareWsprTransmit",
     "producerCwPaddleHeld",
     "producerRequestHasWork",
-    "pttHeldBesides",
     "queueProducerCwKeyEdge",
     "releaseWsprTransmit",
     "requestProducerAtu",
@@ -231,7 +230,6 @@
         "abortProducerPtt",
         "captureDaxTxMedia",
         "noteDaxTxInput",
-        "pttHeldBesides",
         "requestProducerPttOff",
         "requestProducerPttOn"
       ],

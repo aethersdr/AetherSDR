@@ -18,8 +18,8 @@ class VoiceKeyerController;
 // transmitter, so what stops a voice keyer message stops this too, and only one
 // of them can be on the air. A stop is final: nothing here ever resumes.
 //
-// The operator's own PTT ends the recording but not the transmission: the
-// microphone takes over, and the radio unkeys when they let go.
+// The operator's own PTT is an unkey while the recording is on the air: it ends
+// the recording and never puts the microphone on. The next press keys as usual.
 class RecordingSender : public QObject
 {
     Q_OBJECT
@@ -45,7 +45,6 @@ private:
     void start();
     void watchSlice();
     void onOperatorKeyed();
-    void takeOver();
     void onFinished(bool failed, const QString& reason);
 
     RadioModel& m_radio;

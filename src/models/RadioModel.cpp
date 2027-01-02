@@ -6401,6 +6401,7 @@ void RadioModel::followRadioPtt(bool down)
         }
         return;
     }
+    emit ownedHardwarePttReported();
     if (m_radioPttKeyed || !m_backend
         || !m_backend->capabilities().radioPttObservation.has_value()
         || m_txRequested || m_transmitModel.isTransmitting()
@@ -6427,6 +6428,9 @@ void RadioModel::followRadioPtt(bool down)
 
 void RadioModel::setTransmit(bool tx, TransmitModel::PttSource source)
 {
+    if (tx && QThread::currentThread() == thread() && pttEndsPlayback(source)) {
+        return;
+    }
     (void)setTransmitImpl(tx, source, nullptr);
 }
 
@@ -13769,12 +13773,6 @@ void RadioModel::acquireTransmitDax(DaxTxFlagHolder who)
     }
 }
 
-void RadioModel::releaseTransmitDaxToMicrophone(DaxTxFlagHolder who)
-{
-    releaseTransmitDax(who);
-    finishTransmitDaxRelease(/*whileKeyed=*/true);
-}
-
 void RadioModel::releaseTransmitDax(DaxTxFlagHolder who)
 {
     const quint8 bit = transmitDaxHolderBit(who);
@@ -13810,16 +13808,15 @@ bool RadioModel::radioReceivingForTransmitDax() const
         || m_interlockState == QLatin1String("NOT_READY");
 }
 
-void RadioModel::finishTransmitDaxRelease(bool whileKeyed)
+void RadioModel::finishTransmitDaxRelease()
 {
     // Pending only ever follows the last release; any acquire clears it.
     if (!m_transmitDaxRestorePending) {
         return;
     }
     // The abort paths release while the carrier may still be up; switching
-    // the modulator to the mic mid-over would put the room on the air, which is
-    // right only when the operator's own PTT took the over.
-    if (!whileKeyed && !radioReceivingForTransmitDax()) {
+    // the modulator to the mic mid-over would put the room on the air.
+    if (!radioReceivingForTransmitDax()) {
         return;
     }
     m_transmitDaxRestorePending = false;

@@ -280,10 +280,10 @@ void hardwarePttBridge()
     const auto hardware = QObject::connect(&f.model, &RadioModel::ownedHardwarePttReported, [&] { ++ownPtt; });
     interlock({{"source", "ACC,SW"}});
     check(!permitted(), "another latched PTT source retires the grant");
-    check(ownPtt == 1 && f.model.pttHeldBesides({}), "PTT at the radio over our own key is reported as held");
+    check(ownPtt == 1, "PTT at the radio over our own key is reported");
     interlock({{"source", "SW"}});
     interlock({{"source", "ACC"}, {"tx_client_handle", "0xabcdef12"}});
-    check(ownPtt == 1 && !f.model.pttHeldBesides({}), "our own key alone is not, nor another station's");
+    check(ownPtt == 1, "our own key alone is not, nor another station's");
     QObject::disconnect(hardware);
     key("RCA");
     check(permitted(), "RCA footswitch can start a fresh over");

@@ -6,8 +6,6 @@
 #include "models/SliceModel.h"
 #include "models/TransmitModel.h"
 
-#include <utility>
-
 namespace AetherSDR {
 
 VoiceKeyerTxRoute::VoiceKeyerTxRoute(RadioModel& radio, AudioEngine* audio, QObject* parent)
@@ -55,7 +53,6 @@ bool VoiceKeyerTxRoute::requestStream()
 
 void VoiceKeyerTxRoute::claimAudioPath()
 {
-    m_handOver = false;   // one asked for before an earlier claim is void
     // Local DAX TX mode keeps the mic off the wire on every family;
     // `transmit dax` only means something to a radio with its own modulator
     // input choice (see Ax25HfPacketDecodeDialog).
@@ -70,18 +67,9 @@ void VoiceKeyerTxRoute::claimAudioPath()
 
 void VoiceKeyerTxRoute::releaseAudioPath()
 {
-    if (std::exchange(m_handOver, false)) {
-        m_radio.releaseTransmitDaxToMicrophone(RadioModel::DaxTxFlagHolder::VoiceKeyer);
-    } else {
-        m_radio.releaseTransmitDax(RadioModel::DaxTxFlagHolder::VoiceKeyer);
-    }
+    m_radio.releaseTransmitDax(RadioModel::DaxTxFlagHolder::VoiceKeyer);
     if (m_audio)
         m_audio->setDaxTxMode(m_prevAudioDax);
-}
-
-void VoiceKeyerTxRoute::handOverToMicrophone()
-{
-    m_handOver = m_radio.pttHeldBesides(m_request);
 }
 
 bool VoiceKeyerTxRoute::admitOperation()

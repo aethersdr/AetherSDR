@@ -179,9 +179,10 @@ recording**.
 
 These end it, and it never resumes: **STOP**, **Esc**, switching **MOX** off,
 closing AetherTX, losing the connection, or changing the band, the mode or the
-transmit slice. Your own PTT in AetherSDR also ends it, and puts your microphone
-on the air instead until you release PTT. PTT at the radio itself does the same
-on FlexRadio only; no other radio reports it, so use **STOP** or **Esc** there.
+transmit slice. Your PTT also ends it: that press only unkeys, and the next one
+puts your microphone on the air. PTT at the radio itself does the same on
+FlexRadio and Hermes-Lite 2; other radios do not report it, so use **STOP** or
+**Esc** there.
 
 It needs a voice mode, and works where the [voice keyer](./dvk-panel.md) on this
 computer does. Only one of the two can transmit at a time.

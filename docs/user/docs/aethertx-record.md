@@ -86,11 +86,11 @@ One click keys the radio. Use a dummy load, or a clear frequency, and identify.
 
 **SEND** sends what AetherTX made of your voice, with the settings it had when you recorded it. To compare two settings, record and send one, then the other, with the same words.
 
-To stop early, click **STOP** or press **Esc**. If you press your own PTT in AetherSDR, the recording stops and your microphone is on the air until you let go. Changing the band, the mode or the transmit slice also stops it.
+To stop early, click **STOP**, press **Esc** or press your PTT. That press only unkeys: your microphone does not go on the air until you press PTT again. Changing the band, the mode or the transmit slice also stops it.
 
 :::warning[PTT at the radio]
 
-Only FlexRadio radios report a microphone or foot switch connected to the radio. On any other radio that PTT does not stop the recording: use **STOP** or **Esc**.
+A microphone or foot switch connected to the radio stops the recording on FlexRadio and Hermes-Lite 2 only. On other radios, use **STOP** or **Esc**. The radio itself can stay keyed, without audio, until you let go.
 
 :::
 
