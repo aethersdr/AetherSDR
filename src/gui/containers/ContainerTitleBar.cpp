@@ -1,5 +1,6 @@
 #include "ContainerTitleBar.h"
 #include "gui/FramelessMoveHelper.h"
+#include "gui/HeaderArtwork.h"
 
 #include <QEnterEvent>
 #include <QEvent>
@@ -522,6 +523,10 @@ void ContainerTitleBar::paintEvent(QPaintEvent* ev)
     const qreal w = width();
     const qreal h = height();
 
+    // A Plasma Style draws the strip of an applet, which lies on its panel.
+    const bool artwork = !testAttribute(Qt::WA_OpaquePaintEvent)
+        && HeaderArtwork::paint(p, this, true);
+
     // 1. Frosted Obsidian sapphire-glass 3-stop sheen.
     QLinearGradient bg(0.0, 0.0, 0.0, h);
     bg.setColorAt(0.0, tm.color(this, m_hovered
@@ -533,11 +538,11 @@ void ContainerTitleBar::paintEvent(QPaintEvent* ev)
     bg.setColorAt(1.0, tm.color(this, m_hovered
         ? QStringLiteral("color.appletHeader.hoverBottom")
         : QStringLiteral("color.appletHeader.gradientBottom")));
-    p.fillRect(QRectF(0.0, 0.0, w, h), bg);
+    p.fillRect(QRectF(0.0, 0.0, w, h), bg);   // on a panel: clear but for the hover
 
     // 2. Subtle ambient cobalt sheen behind the header text.
     QColor bloom = tm.color(this, QStringLiteral("color.appletHeader.bloom"));
-    if (bloom.isValid() && bloom.alpha() > 0) {
+    if (!artwork && bloom.isValid() && bloom.alpha() > 0) {
         if (m_hovered) {
             bloom.setAlphaF(qMin(1.0, bloom.alphaF() * 1.5));
         }
@@ -550,7 +555,7 @@ void ContainerTitleBar::paintEvent(QPaintEvent* ev)
     }
 
     // 3. 1 px frosted top specular rim peaking softly in the middle.
-    if (w > 0.0) {
+    if (!artwork && w > 0.0) {
         QLinearGradient topLine(0.0, 0.0, w, 0.0);
         topLine.setColorAt(0.0, tm.color(this, QStringLiteral("color.appletHeader.topLineStart")));
         topLine.setColorAt(0.50, tm.color(this, QStringLiteral("color.appletHeader.topLineMid")));
@@ -559,8 +564,10 @@ void ContainerTitleBar::paintEvent(QPaintEvent* ev)
     }
 
     // 4. Subtle bottom rail separator.
-    p.fillRect(QRectF(0.0, h - 1.0, w, 1.0),
-               tm.color(this, QStringLiteral("color.appletHeader.bottomLine")));
+    if (!artwork) {
+        p.fillRect(QRectF(0.0, h - 1.0, w, 1.0),
+                   tm.color(this, QStringLiteral("color.appletHeader.bottomLine")));
+    }
 
     // 5. Crisp painted 2x3 grip dots.
     const QColor gripColor = tm.color(

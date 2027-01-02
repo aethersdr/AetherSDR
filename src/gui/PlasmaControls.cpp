@@ -1,6 +1,7 @@
 #include "PlasmaControls.h"
 
 #include "CanonWindow.h"
+#include "HeaderArtwork.h"
 #include "PlasmaArtwork.h"
 #include "PlasmaPanel.h"
 #include "PlasmaSheet.h"
@@ -42,6 +43,7 @@ void followTheme()
     State& s = state();
     ThemeManager& themes = ThemeManager::instance();
     s.sheets.clear();
+    PlasmaPanel::forgetHeadings();
     const QString path =
         themes.isArtworkTheme(themes.activeTheme()) ? themes.activeThemePath() : QString();
     if (path == s.path || !s.style) {
@@ -120,6 +122,8 @@ void PlasmaControls::install()
     QApplication::setStyle(style);
     ThemeManager::instance().setArtworkHooks(followTheme, filterSheet);
     CanonGround::instance().setArtwork(&PlasmaPanel::active, &PlasmaPanel::paintGround);
+    HeaderArtwork::painter() = &PlasmaPanel::paintHeading;
+    HeaderArtwork::barPainter() = &PlasmaPanel::paintBar;
     followTheme();
 }
 

@@ -96,6 +96,7 @@ public:
     // Drives the Canon Light title-bar atmosphere tint while the radio is
     // actively transmitting (any TX source, including operator PTT/MOX or DAX).
     void setTransmitting(bool active);
+    void invalidateBackdrop();   // what the bar is painted from has changed
     // Introspection for the automation bridge (`txtimer` verb): visible /
     // running / holding / fading / elapsedMs / text / opacity.
     QVariantMap txTimerState() const;
@@ -201,7 +202,6 @@ private:
     QWidget*     m_dragGutter{nullptr};
     QTimer*      m_waveTimer{nullptr};
     qreal        m_wavePhase{0.0};
-    void         invalidateBackdrop();
     void         rebuildBackdrop();
     qreal        activeTabCenterX() const;
     void         paintGutterWave(QPainter& p) const;

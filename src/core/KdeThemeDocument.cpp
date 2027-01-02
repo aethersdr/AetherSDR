@@ -504,6 +504,16 @@ void showPanelArtwork(QJsonObject* document)
         root = with(root, {QStringLiteral("applet"), QLatin1String(name)}, solid);
     }
 
+    // The main window's bars let the backdrop through. Text in the quiet ink keeps
+    // 4.5:1 on them, so a word this close to that ink keeps 3:1.
+    const QColor quiet(tokens.value(QLatin1String("color.text.secondary")).toString());
+    const QColor off = moveUntil(QColor(tokens.value(QLatin1String("color.status.off")).toString()),
+                                 quiet, [&quiet](const QColor& tried) {
+        return contrastRatio(tried, quiet) <= kText / kControl;
+    });
+    root = with(root, {}, {{QStringLiteral("color.status.off"), off.name()},
+                           {QStringLiteral("color.status.grip"), faded("color.background.app", 0.0F)}});
+
     // An applet's header lies on its panel too.
     QJsonObject header;
     for (const char* name : {"gradientTop", "gradientMid", "gradientBottom", "bloom"}) {

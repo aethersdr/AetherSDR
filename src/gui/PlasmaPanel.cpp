@@ -8,6 +8,7 @@
 #include "core/ColorContrast.h"
 #include "core/ThemeManager.h"
 
+#include <QCache>
 #include <QEvent>
 #include <QImage>
 #include <QJsonDocument>
@@ -28,12 +29,15 @@ const QString kTransparency = QStringLiteral("transparency");
 constexpr double kTextContrast = 4.55;   // 4.5 in docs/a11y.md, and rounding
 
 constexpr QMargins kNoText(6, 6, 6, 6);   // a panel's border
+constexpr QMargins kBarEdge(0, 2, 0, 2);  // a bar's or a heading's own line
+constexpr int kHeadingKilobytes = 8 * 1024;
 
 struct State {
     QList<QPointer<PlasmaPanel>> panels;
     QString theme;        // what `percent` belongs to
     int percent{-1};
     bool unsaved{false};
+    QCache<QString, QPixmap> headings{kHeadingKilobytes};
 };
 
 State& state()
@@ -104,8 +108,95 @@ void paintBackdrop(QPainter* painter, const QWidget* scope, const QRectF& r)
     painter->fillRect(r, glow);
 }
 
+QList<QColor> inksOn(const QWidget* scope)
+{
+    const ThemeManager& theme = ThemeManager::instance();
+    return {theme.color(scope, QStringLiteral("color.text.primary")),
+            theme.color(scope, QStringLiteral("color.text.secondary")),
+            theme.color(scope, QStringLiteral("color.accent"))};
+}
+
+// The title bar and the status bar report in these as well.
+QList<QColor> signalInks(const QWidget* scope)
+{
+    QList<QColor> inks;
+    for (const char* token : {"status.good", "status.warning", "status.danger", "accent.danger",
+                              "networkQuality.excellent", "networkQuality.good",
+                              "networkQuality.fair", "networkQuality.poor",
+                              "networkQuality.off"}) {
+        const QColor ink = ThemeManager::instance().color(
+            scope, QLatin1String("color.") + QLatin1String(token));
+        if (ink.isValid()) {
+            inks.append(ink);
+        }
+    }
+    return inks;
+}
+
+bool isReadable(const QList<QColor>& inks, const QList<QColor>& seen)
+{
+    return std::all_of(inks.cbegin(), inks.cend(), [&seen](const QColor& ink) {
+        return worstContrast(ink, seen) >= kTextContrast;
+    });
+}
+
+// The darkest and the lightest color of `drawn`, at `opacity`, over each of `behind`.
+QList<QColor> extremes(const QImage& drawn, const QList<QColor>& behind, double opacity = 1.0)
+{
+    QColor darkest;
+    QColor lightest;
+    const int step = qMax(5, qMax(drawn.width(), drawn.height()) / 120);   // enough for a large window
+    const int border = qRound(6 * drawn.devicePixelRatio());
+    for (int y = border; y < drawn.height() - border; y += step) {
+        for (int x = border; x < drawn.width() - border; x += step) {
+            const QColor c = drawn.pixelColor(x, y);
+            for (const QColor& under : behind) {
+                const QColor seen = mix(under, c, c.alphaF() * opacity);
+                if (!darkest.isValid() || relativeLuminance(seen) < relativeLuminance(darkest)) {
+                    darkest = seen;
+                }
+                if (!lightest.isValid() || relativeLuminance(seen) > relativeLuminance(lightest)) {
+                    lightest = seen;
+                }
+            }
+        }
+    }
+    return darkest.isValid() ? QList<QColor>{darkest, lightest} : QList<QColor>();
+}
+
+// Lays the window color over `ground`, which lies on the backdrop, until text
+// can be read on it. Returns the darkest and the lightest color then seen.
+QList<QColor> coverUntilReadable(QPixmap* ground, const QWidget* scope, const QRect& area,
+                                 const QList<QColor>& inks, const QMargins& margins)
+{
+    const Backdrop behind = backdrop(scope);
+    const QColor window = ThemeManager::instance().color(scope, QStringLiteral("color.background.app"));
+    const QList<QColor> drawn = extremes(ground->toImage().convertToFormat(QImage::Format_ARGB32),
+                                         {behind.top, behind.bottom, behind.light});
+    if (drawn.isEmpty()) {
+        return {window};
+    }
+    for (int cover = 0;; cover += 5) {
+        const double share = cover / 100.0;
+        const QList<QColor> seen{mix(drawn.first(), window, share), mix(drawn.last(), window, share)};
+        if (cover < 100 && !isReadable(inks, seen)) {
+            continue;
+        }
+        if (cover > 0) {
+            QPainter over(ground);
+            over.setOpacity(share);
+            over.fillRect(area, window);
+        }
+        // Those samples are for the ground as a whole. A thin line can lie between them.
+        keepReadable(ground, margins, {behind.top, behind.bottom, behind.light}, window, inks,
+                     kTextContrast);
+        return seen;
+    }
+}
+
 // The style's panel, see-through as the operator set it.
-QPixmap panelArtwork(const QWidget* scope, const QSize& size, qreal scale)
+QPixmap panelArtwork(const QWidget* scope, const QSize& size, qreal scale,
+                     QList<QColor>* seen = nullptr)
 {
     const QRect area(QPoint(), size);
     QPixmap ground((QSizeF(size) * scale).toSize());
@@ -118,54 +209,20 @@ QPixmap panelArtwork(const QWidget* scope, const QSize& size, qreal scale)
 
     // Text lies right on this. Where the artwork, over the backdrop, leaves it
     // too little contrast, the window color is laid over the artwork.
-    const Backdrop behind = backdrop(scope);
-    const ThemeManager& theme = ThemeManager::instance();
-    const QList<QColor> inks{theme.color(scope, QStringLiteral("color.text.primary")),
-                             theme.color(scope, QStringLiteral("color.text.secondary")),
-                             theme.color(scope, QStringLiteral("color.accent"))};
-    const QColor window = theme.color(scope, QStringLiteral("color.background.app"));
-    const QImage drawn = ground.toImage().convertToFormat(QImage::Format_ARGB32);
-    QColor darkest;
-    QColor lightest;
-    const int step = qMax(5, qMax(drawn.width(), drawn.height()) / 120);   // enough for a large window
-    const int border = qRound(6 * ground.devicePixelRatio());
-    for (int y = border; y < drawn.height() - border; y += step) {
-        for (int x = border; x < drawn.width() - border; x += step) {
-            const QColor c = drawn.pixelColor(x, y);
-            for (const QColor& under : {behind.top, behind.bottom, behind.light}) {
-                const QColor seen = mix(under, c, c.alphaF());
-                if (!darkest.isValid() || relativeLuminance(seen) < relativeLuminance(darkest)) {
-                    darkest = seen;
-                }
-                if (!lightest.isValid() || relativeLuminance(seen) > relativeLuminance(lightest)) {
-                    lightest = seen;
-                }
-            }
-        }
+    const QList<QColor> colors = coverUntilReadable(&ground, scope, area.adjusted(1, 1, -1, -1),
+                                                    inksOn(scope), kNoText);
+    if (seen) {
+        *seen = colors;
     }
-    if (!darkest.isValid()) {
-        return ground;
-    }
-    for (int cover = 0; cover <= 100; cover += 5) {
-        const double share = cover / 100.0;
-        const QList<QColor> seen{mix(darkest, window, share), mix(lightest, window, share)};
-        const bool readable = std::all_of(inks.cbegin(), inks.cend(), [&seen](const QColor& ink) {
-            return worstContrast(ink, seen) >= kTextContrast;
-        });
-        if (readable || cover == 100) {
-            if (cover > 0) {
-                QPainter over(&ground);
-                over.setOpacity(share);
-                over.setCompositionMode(QPainter::CompositionMode_SourceOver);
-                over.fillRect(area.adjusted(1, 1, -1, -1), window);
-            }
-            break;
-        }
-    }
-    // The samples above are for the panel as a whole. A thin line can lie between them.
-    keepReadable(&ground, kNoText, {behind.top, behind.bottom, behind.light}, window, inks,
-                 kTextContrast);
     return ground;
+}
+
+// What lies below a heading: the style's panel over the backdrop.
+QList<QColor> panelColors(const QWidget* scope)
+{
+    QList<QColor> seen;
+    panelArtwork(scope, QSize(200, 200), 1.0, &seen);
+    return seen;
 }
 
 } // namespace
@@ -281,6 +338,83 @@ void PlasmaPanel::paintGround(QPainter& p, const QWidget* scope, const QSize& si
     }
     painter.end();
     p.drawPixmap(0, 0, ground);
+}
+
+bool PlasmaPanel::paintBar(QPainter& p, const QWidget* scope, const QSize& size, Qt::Edge edge)
+{
+    PlasmaArtwork* artwork = PlasmaControls::artwork();
+    if (!active() || !artwork->hasBar()) {
+        return false;
+    }
+    const qreal scale = p.device()->devicePixelRatioF();
+    const QRect area(QPoint(), size);
+    QPixmap bar((QSizeF(size) * scale).toSize());
+    bar.setDevicePixelRatio(scale);
+    bar.fill(Qt::transparent);
+    QPainter painter(&bar);
+    artwork->drawBar(&painter, area, edge, transparency() / 100.0);
+    painter.end();
+    coverUntilReadable(&bar, scope, area, inksOn(scope) + signalInks(scope), kBarEdge);
+    paintBackdrop(&p, scope, area);
+    p.drawPixmap(0, 0, bar);
+    return true;
+}
+
+bool PlasmaPanel::paintHeading(QPainter& p, const QWidget* bar, bool onPanel)
+{
+    const QString image = QStringLiteral("widgets/plasmoidheading");
+    const QString prefix = QStringLiteral("header");
+    PlasmaArtwork* artwork = PlasmaControls::artwork();
+    if (!active() || !artwork->hasFrame(image, prefix)) {
+        return false;
+    }
+    const qreal scale = p.device()->devicePixelRatioF();
+    const QSize pixels = (QSizeF(bar->size()) * scale).toSize();
+    if (pixels.isEmpty()) {
+        return true;
+    }
+    const QString key = QStringLiteral("%1|%2x%3@%4|%5|%6")
+        .arg(ThemeManager::instance().containerPathFor(bar)).arg(pixels.width())
+        .arg(pixels.height()).arg(scale).arg(onPanel).arg(transparency());
+    QCache<QString, QPixmap>& kept = state().headings;
+    if (const QPixmap* known = kept.object(key)) {
+        p.drawPixmap(0, 0, *known);
+        return true;
+    }
+
+    const QRect area(QPoint(), bar->size());
+    QPixmap strip(pixels);
+    strip.setDevicePixelRatio(scale);
+    strip.fill(Qt::transparent);
+    QPainter painter(&strip);
+    artwork->drawFrame(&painter, image, prefix, area);
+    painter.end();
+    // What lies below it can be read on, so a strip that can't be is thinned.
+    const QColor window = ThemeManager::instance().color(bar, QStringLiteral("color.background.app"));
+    const QList<QColor> behind = onPanel ? panelColors(bar) : QList<QColor>{window};
+    const QImage drawn = strip.toImage().convertToFormat(QImage::Format_ARGB32);
+    // It fades with the panel where the operator wants that clearer.
+    const qreal own = artwork->panelTransparency();
+    const qreal clear = transparency() / 100.0;
+    int percent = clear > own && onPanel ? qRound(100 * (1.0 - clear) / (1.0 - own)) : 100;
+    while (percent > 0 && !isReadable(inksOn(bar), extremes(drawn, behind, percent / 100.0))) {
+        percent = qMax(0, percent - 10);
+    }
+    QPixmap heading(pixels);
+    heading.setDevicePixelRatio(scale);
+    heading.fill(onPanel ? QColor(Qt::transparent) : window);
+    painter.begin(&heading);
+    painter.setOpacity(percent / 100.0);
+    painter.drawPixmap(0, 0, strip);
+    painter.end();
+    p.drawPixmap(0, 0, heading);
+    kept.insert(key, new QPixmap(heading), qMax(1, pixels.width() * pixels.height() * 4 / 1024));
+    return true;
+}
+
+void PlasmaPanel::forgetHeadings()
+{
+    state().headings.clear();
 }
 
 void PlasmaPanel::refresh()

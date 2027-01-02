@@ -111,7 +111,7 @@ This menu changes how the operator workspace is presented.
 
 - `Workspace Canvas` controls the optional canvas layout and additional canvas windows.
 - `Band Plan` controls band-plan overlays and region selection.
-- `Theme` selects the application theme. `Install Theme…` in it installs a color scheme or Plasma Style downloaded from store.kde.org; you can also drop the file on the main window. `Panel Transparency…` sets how see-through the applet panels and windows are while a Plasma Style is active.
+- `Theme` selects the application theme. `Install Theme…` in it installs a color scheme or Plasma Style downloaded from store.kde.org; you can also drop the file on the main window. `Panel Transparency…` sets how see-through the applet panels, windows, title bar and status bar are while a Plasma Style is active.
 - `Theme Editor...` customizes the application theme.
 - `VFO Marker Size` and `VFO Filter Edge` set the defaults used by VFO markers.
 - `Single-Click to Tune` changes tuning behavior on the spectrum.

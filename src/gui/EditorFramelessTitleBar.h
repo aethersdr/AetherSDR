@@ -26,6 +26,9 @@ public:
     // Lay the bar over its window's glass ground: taller, with no strip of its own.
     void setGlass(bool on);
 
+    // The same over a Plasma Style's window panel: no strip but the one the style draws.
+    void setOnPanel(bool on);
+
 protected:
     void mousePressEvent(QMouseEvent* ev) override;
     void mouseMoveEvent(QMouseEvent* ev) override;
@@ -38,6 +41,7 @@ private:
     void applyStyles();
 
     bool    m_glass{false};
+    bool    m_onPanel{false};
     QLabel* m_titleLbl{nullptr};
     QLabel* m_minLbl{nullptr};
     QLabel* m_maxLbl{nullptr};

@@ -217,8 +217,8 @@ void MainWindow::installThemes(const QStringList& paths)
                                 .arg(names.size()).arg(names.first()));
         } else if (ThemeManager::instance().isArtworkTheme(names.first())) {
             showThemeNotice(this, tr("Theme installed"),
-                            tr("AetherSDR uses the colors, controls and panels of \"%1\". "
-                               "Its title bars are not drawn yet.").arg(names.first()));
+                            tr("AetherSDR uses the colors, controls, panels and title bars of \"%1\".")
+                                .arg(names.first()));
         }
         if (!self) {
             return;

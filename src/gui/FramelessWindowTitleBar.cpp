@@ -1,5 +1,6 @@
 #include "FramelessWindowTitleBar.h"
 #include "FramelessMoveHelper.h"
+#include "HeaderArtwork.h"
 #include "core/ThemeManager.h"
 
 #include <QEnterEvent>
@@ -152,9 +153,21 @@ void FramelessWindowTitleBar::setGlass(bool on)
     }
     m_glass = on;
     // Under glass the bar paints only its hairline, over the ground below it.
-    setAttribute(Qt::WA_OpaquePaintEvent, !on);
+    setAttribute(Qt::WA_OpaquePaintEvent, !on && !m_onPanel);
     setFixedHeight(on ? kGlassHeightPx : kBarHeightPx);
     layout()->setContentsMargins(on ? kGlassMarginPx : kGripReservePx, 0, on ? kGlassMarginPx - 4 : 4, 0);
+    refreshTheme();
+}
+
+void FramelessWindowTitleBar::setOnPanel(bool on)
+{
+    if (m_onPanel == on) {
+        return;
+    }
+    m_onPanel = on;
+    setAttribute(Qt::WA_OpaquePaintEvent, !on && !m_glass);
+    // The applets' headers lie on a panel too.
+    theme::setContainer(this, on ? QStringLiteral("titlebar/applet") : QStringLiteral("titlebar"));
     refreshTheme();
 }
 
@@ -242,6 +255,10 @@ void FramelessWindowTitleBar::paintEvent(QPaintEvent* event)
         return;
     }
 
+    // A Plasma Style draws the strip. Below it, on a panel, only the hover shows.
+    const bool onPanel = !testAttribute(Qt::WA_OpaquePaintEvent);
+    const bool artwork = HeaderArtwork::paint(p, this, onPanel);
+
     // 1. Frosted Obsidian sapphire-glass 3-stop sheen (matches ContainerTitleBar).
     QLinearGradient bg(0.0, 0.0, 0.0, h);
     bg.setColorAt(0.0, tm.color(this, m_hovered
@@ -253,11 +270,13 @@ void FramelessWindowTitleBar::paintEvent(QPaintEvent* event)
     bg.setColorAt(1.0, tm.color(this, m_hovered
         ? QStringLiteral("color.appletHeader.hoverBottom")
         : QStringLiteral("color.appletHeader.gradientBottom")));
-    p.fillRect(QRectF(0.0, 0.0, w, h), bg);
+    if (!artwork || onPanel) {
+        p.fillRect(QRectF(0.0, 0.0, w, h), bg);   // on a panel: clear but for the hover
+    }
 
     // 2. Subtle ambient cobalt sheen behind the title text.
     QColor bloom = tm.color(this, QStringLiteral("color.appletHeader.bloom"));
-    if (bloom.isValid() && bloom.alpha() > 0) {
+    if (!artwork && bloom.isValid() && bloom.alpha() > 0) {
         if (m_hovered) {
             bloom.setAlphaF(qMin(1.0, bloom.alphaF() * 1.5));
         }
@@ -270,7 +289,7 @@ void FramelessWindowTitleBar::paintEvent(QPaintEvent* event)
     }
 
     // 3. 1 px frosted top specular rim peaking softly in the middle.
-    if (w > 0.0) {
+    if (!artwork && w > 0.0) {
         QLinearGradient topLine(0.0, 0.0, w, 0.0);
         topLine.setColorAt(0.0, tm.color(this, QStringLiteral("color.appletHeader.topLineStart")));
         topLine.setColorAt(0.50, tm.color(this, QStringLiteral("color.appletHeader.topLineMid")));
@@ -279,8 +298,10 @@ void FramelessWindowTitleBar::paintEvent(QPaintEvent* event)
     }
 
     // 4. Subtle bottom rail separator.
-    p.fillRect(QRectF(0.0, h - 1.0, w, 1.0),
-               tm.color(this, QStringLiteral("color.appletHeader.bottomLine")));
+    if (!artwork) {
+        p.fillRect(QRectF(0.0, h - 1.0, w, 1.0),
+                   tm.color(this, QStringLiteral("color.appletHeader.bottomLine")));
+    }
 
     // 5. Crisp painted 2x3 grip dots.
     const QColor gripColor = tm.color(

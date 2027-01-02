@@ -48,6 +48,7 @@
 #include "ConnectedStationsDialog.h"
 #include "TitleBar.h"
 #include "CanonStatusBar.h"
+#include "CanonWindow.h"
 #include "containers/ContainerTitleBar.h"
 #include "UpdatesWindow.h"
 #include "core/BundledRuntime.h"
@@ -5826,6 +5827,8 @@ void MainWindow::buildUI()
 {
     // ── Title bar + central splitter ─────────────────────────────────────────
     m_titleBar = new TitleBar(this);
+    connect(&CanonGround::instance(), &CanonGround::changed,
+            m_titleBar, &TitleBar::invalidateBackdrop);
     // Embed the menu bar into the title bar (left side)
     m_titleBar->setMenuBar(menuBar());
     updatePcAudioTooltip();
@@ -6257,6 +6260,8 @@ void MainWindow::buildUI()
     m_sizeGrip = new QSizeGrip(this);
     m_sizeGrip->setFixedSize(16, 16);
     m_sizeGrip->raise();
+    AetherSDR::ThemeManager::instance().applyStyleSheet(
+        m_sizeGrip, "QSizeGrip { background-color: {{color.status.grip|color.background.0}}; }");
     m_sizeGrip->setVisible(
         AppSettings::instance().value("FramelessWindow", "True").toString() == "True");
     AetherSDR::ThemeManager::instance().applyStyleSheet(

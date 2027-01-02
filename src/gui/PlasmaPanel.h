@@ -27,6 +27,13 @@ public:
     // The ground of a whole window or a panel that is no applet: backdrop and
     // artwork together. `radius` above 0: a window with see-through corners.
     static void paintGround(QPainter& p, const QWidget* scope, const QSize& size, qreal radius);
+    // The ground of the main window's title bar (top edge) or status bar (bottom
+    // edge). Returns false, drawing nothing, when the theme has no artwork for it.
+    static bool paintBar(QPainter& p, const QWidget* scope, const QSize& size, Qt::Edge edge);
+    // The strip behind a window's or an applet's title (HeaderArtwork).
+    static bool paintHeading(QPainter& p, const QWidget* bar, bool onPanel);
+    // The theme changed: drops the headings kept from the last one.
+    static void forgetHeadings();
     // Room between two applets, so each reads as a panel of its own.
     static constexpr int kGap = 4;
 

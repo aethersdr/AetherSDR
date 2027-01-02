@@ -62,12 +62,21 @@ public:
     // The theme's own choice: how much its panel lets through, 0 to 1.
     qreal panelTransparency() const;
 
+    // A bar along the window's top or bottom edge, drawn as the theme's taskbar:
+    // with a border only where it meets the rest of the window. `transparency` is
+    // on the panel's scale, so at panelTransparency() the bar looks as the theme
+    // made it.
+    bool hasBar() const;
+    void drawBar(QPainter* painter, const QRect& rect, Qt::Edge edge, qreal transparency);
+
     // For the prototype's speed readout.
     int renderedCount() const { return m_rendered; }
     qint64 renderNanoseconds() const { return m_renderNs; }
 
 private:
     QString panelImage(const QString& variant) const;
+    QString variantOf(const QString& plain, const QString& variant) const;
+    qreal transparencyOf(const QString& image, const QString& prefix) const;
     QSvgRenderer* renderer(const QString& image) const;
     QByteArray recolored(const QByteArray& svg) const;
     QPixmap render(const QString& image, const QString& element, const QSize& pixels) const;

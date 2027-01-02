@@ -22,6 +22,10 @@ public:
     // (GlassGround paints the ground behind it).
     void setGlass(bool on);
 
+    // On a Plasma Style's window panel, which GlassGround paints: no strip but
+    // the one the style draws.
+    void setOnPanel(bool on);
+
     // For a pop-up that is answered and gone: no Minimize or Maximize.
     void setCloseOnly(bool on);
 
@@ -44,6 +48,7 @@ private:
     QPushButton* m_closeBtn{nullptr};
     bool         m_hovered{false};
     bool         m_glass{false};
+    bool         m_onPanel{false};
 };
 
 } // namespace AetherSDR

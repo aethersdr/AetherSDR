@@ -1,5 +1,6 @@
 #include "EditorFramelessTitleBar.h"
 #include "FramelessMoveHelper.h"
+#include "HeaderArtwork.h"
 
 #include <QHBoxLayout>
 #include <QLabel>
@@ -63,25 +64,41 @@ void EditorFramelessTitleBar::setGlass(bool on)
     applyStyles();
 }
 
+void EditorFramelessTitleBar::setOnPanel(bool on)
+{
+    if (m_onPanel == on) {
+        return;
+    }
+    m_onPanel = on;
+    applyStyles();
+}
+
 void EditorFramelessTitleBar::applyStyles()
 {
     auto& tm = ThemeManager::instance();
     tm.applyStyleSheet(this, QStringLiteral("background: %1;")
-        .arg(m_glass ? QStringLiteral("transparent") : QStringLiteral("{{color.background.0}}")));
+        .arg(m_glass || m_onPanel ? QStringLiteral("transparent") : QStringLiteral("{{color.background.0}}")));
     tm.applyStyleSheet(m_titleLbl, QStringLiteral(
         "QLabel { color: {{color.text.primary}}; font-size: %1px; font-weight: bold; background: transparent; }")
         .arg(m_glass ? 14 : 11));
     const QString control = QStringLiteral(
         "QLabel { color: {{color.tile.inkSoft|#8aa8c0}}; font-size: 14px; padding: 0 8px; border-radius: 3px; }"
-        "QLabel:hover { color: #ffffff; background: %1; }");
-    tm.applyStyleSheet(m_minLbl, control.arg(QStringLiteral("{{color.tile.keyHover|#203040}}")));
-    tm.applyStyleSheet(m_maxLbl, control.arg(QStringLiteral("{{color.tile.keyHover|#203040}}")));
-    tm.applyStyleSheet(m_closeLbl, control.arg(QStringLiteral("{{color.tile.danger|#cc2030}}")));
+        "QLabel:hover { color: %2; background: %1; }");
+    const QString ink = QStringLiteral("{{color.key.ink|#ffffff}}");
+    tm.applyStyleSheet(m_minLbl, control.arg(QStringLiteral("{{color.tile.keyHover|#203040}}"), ink));
+    tm.applyStyleSheet(m_maxLbl, control.arg(QStringLiteral("{{color.tile.keyHover|#203040}}"), ink));
+    tm.applyStyleSheet(m_closeLbl, control.arg(QStringLiteral("{{color.tile.danger|#cc2030}}"),
+                                               QStringLiteral("#ffffff")));
 }
 
 void EditorFramelessTitleBar::paintEvent(QPaintEvent* ev)
 {
     QWidget::paintEvent(ev);
+    if (m_onPanel) {
+        QPainter p(this);
+        HeaderArtwork::paint(p, this, true);
+        return;
+    }
     if (m_glass) {
         QPainter(this).fillRect(8, height() - 1, width() - 16, 1,
                                 ThemeManager::instance().color(this, QStringLiteral("color.tile.line")));
