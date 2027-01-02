@@ -59,7 +59,7 @@ The column on the left is the path your voice takes, top to bottom.
 - **Tick the box** beside it to switch the stage on.
 - **Drag the dots** on the left to change the order.
 
-A page is gray while its stage is off. The picture on each page shows your own voice, so talk while you work. Nothing is transmitted unless you key the radio.
+A page is gray while its stage is off. The picture on each page shows your own voice, so talk while you work. Nothing is transmitted unless you key the radio or click **SEND**.
 
 At the foot of the column:
 
@@ -68,6 +68,7 @@ At the foot of the column:
 | **MIC** | Green when your computer microphone really feeds the chain |
 | **TX** | Red while you transmit |
 | **REC**, **PLAY** | Record yourself and listen. See [Record and Listen](./aethertx-record.md) |
+| **SEND** | Transmit the recording once. See [Send your recording](./aethertx-record.md#send-your-recording) |
 | **ON AIR** | Record what the radio puts out |
 | **⚙** | Save and load your settings. See [Profiles](./aethertx-profiles.md) |
 | **BYPASS** | Every stage off at once |

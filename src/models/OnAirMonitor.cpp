@@ -63,6 +63,9 @@ void OnAirMonitor::setOnAir(bool on)
 
 void OnAirMonitor::toggleRecord()
 {
+    if (m_sending) {
+        return;
+    }
     if (m_monitor.isRecording()) {
         m_monitor.stopRecording();
         return;
@@ -84,8 +87,20 @@ void OnAirMonitor::toggleRecord()
     }
 }
 
+void OnAirMonitor::setSending(bool sending)
+{
+    m_sending = sending;
+    if (sending) {
+        cancelWaiting();   // it would take the recording for the operator's voice
+        m_playWhenUnkeyed = false;
+    }
+}
+
 void OnAirMonitor::togglePlay()
 {
+    if (m_sending) {
+        return;
+    }
     if (m_monitor.isPlaying()) {
         m_monitor.stopPlayback();
     } else if (!m_monitor.isRecording()) {

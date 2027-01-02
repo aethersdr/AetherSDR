@@ -4245,6 +4245,9 @@ void RadioModel::applyInterlockStatus(const InterlockStatusDelta& d)
             emitInterlockNotification(tr("The RTTY transmission was ended by the radio's PTT input."),
                                       QStringLiteral("rtty-interrupted"));
         }
+        if (d.source && ownedHardwarePtt()) {
+            emit ownedHardwarePttReported();
+        }
         if (d.state && !m_afterRtty.empty() && radioReceivingForTransmitDax()) {
             runAfterRtty();
         }
@@ -6398,6 +6401,7 @@ void RadioModel::followRadioPtt(bool down)
         }
         return;
     }
+    emit ownedHardwarePttReported();
     if (m_radioPttKeyed || !m_backend
         || !m_backend->capabilities().radioPttObservation.has_value()
         || m_txRequested || m_transmitModel.isTransmitting()
@@ -6424,6 +6428,16 @@ void RadioModel::followRadioPtt(bool down)
 
 void RadioModel::setTransmit(bool tx, TransmitModel::PttSource source)
 {
+    if (QThread::currentThread() == thread()) {
+        if (tx && playbackTakesKeyDown(nullptr, source)) {
+            return;
+        }
+        // A MOX toggle with no input of its own, a MIDI button for one.
+        if (!tx && source == TransmitModel::PttSource::Mox
+            && !holdsPtt(m_localTxIntents.value(TxActivity::Mox))) {
+            emit unheldMoxReleased();
+        }
+    }
     (void)setTransmitImpl(tx, source, nullptr);
 }
 
@@ -6433,7 +6447,10 @@ bool RadioModel::setProducerTransmit(const TxCoordinator::Request& request, bool
     if (!tx) {
         noteTxTimeoutRelease(request);
     }
-    const bool accepted = setTransmitImpl(tx, source, &request);
+    // CAT, TCI and the radio's own PTT key here without requestProducerPttOn().
+    const bool accepted = !(tx && QThread::currentThread() == thread()
+                            && playbackTakesKeyDown(&request, source))
+        && setTransmitImpl(tx, source, &request);
     if (tx && !accepted) {
         // Synchronous notifications may refuse after admission. Retire the
         // original request too, not only its optimistic state. A retry needs

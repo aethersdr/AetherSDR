@@ -132,7 +132,7 @@ Screen readers announce each slot as, for example, "Slot 3: CQ Contest, 4.2s", a
 | Key | Action |
 |-----|--------|
 | F1–F12 | Play that slot on-air; press again to stop. Works while the TX slice is in a voice mode, even with the panel closed. |
-| Escape | Stop any active recording, playback, or preview (or cancel a rename) |
+| Escape | Stop any active recording, playback, or preview (or cancel a rename). Also stops AetherTX's **SEND** |
 | Menu key or Shift+F10 | On a focused F-key button in the panel, open that slot's menu (Rename, Clear, Import, Export) |
 
 F1–F12 follow the transmit slice's mode: in voice modes they play DVK recordings, in CW they send CWX macros (see [CWX Panel](./cwx-panel.md)), and only one of the two responds.

@@ -107,6 +107,25 @@ int main(int argc, char** argv)
     }
 
     {
+        // AetherTX's SEND has the transmitter: no message starts beside it.
+        DvkModel model;
+        DvkPanel panel(&model);
+        QList<DvkRequest> sent;
+        QObject::connect(&model, &DvkModel::controlRequested, &model,
+                         [&sent](const DvkRequest& request, quint64) { sent << request; });
+        seed(model);
+        auto* f1 = panel.findChild<QPushButton*>(QStringLiteral("dvkPlaySlot1"));
+        const bool before = panel.slotStartable(1);
+        panel.setSendingRecording(true);
+        f1->click();
+        report("no keyer message starts while SEND transmits",
+               before && sent.isEmpty() && !f1->isEnabled() && !panel.slotStartable(1));
+        panel.setSendingRecording(false);
+        f1->click();
+        report("and it starts again afterwards", sent.size() == 1);
+    }
+
+    {
         // A running import or export blocks every start control.
         DvkModel model;
         DvkPanel panel(&model);

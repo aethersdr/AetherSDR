@@ -1,10 +1,12 @@
 ---
 title: "AetherTX: Record and Listen"
 slug: "/aethertx-record"
-description: "Use REC, PLAY and ON AIR to hear your own transmit audio, with or without going on the air."
+description: "Use REC, PLAY and ON AIR to hear your own transmit audio, and SEND to put the recording on the air."
 ---
 
 You can't judge your own voice while you talk. You hear it through your head, and never the way it leaves the radio. AetherTX records it, so that you can listen afterwards.
+
+You can also send the recording to a friend on the air and ask how it sounds.
 
 There are two recordings. **REC** alone records your voice after AetherTX and transmits nothing. **ON AIR** also records what the radio really puts out.
 
@@ -70,6 +72,28 @@ Use a dummy load, or a clear frequency, and identify.
 
 Now turn **ON AIR** off and on while it plays. You switch between the voice AetherTX sent and the same words as they went out, at the same loudness. A small difference is normal: the transmit filter takes the edges off. Roughness that is only in the **ON AIR** version comes from the radio or the amplifier. The [TX Linearity](./aethertx-linearity.md) window shows how much.
 
+## Send your recording
+
+:::warning[SEND transmits]
+
+One click keys the radio. Use a dummy load, or a clear frequency, and identify.
+
+:::
+
+1. Record yourself with **REC**.
+2. Choose the transmit slice, in a voice mode such as USB or LSB.
+3. Click **SEND**. The radio transmits the recording once and then unkeys.
+
+**SEND** sends what AetherTX made of your voice, with the settings it had when you recorded it. To compare two settings, record and send one, then the other, with the same words.
+
+To stop early, click **STOP**, press **Esc** or press your PTT. That press only unkeys: your microphone does not go on the air until you press PTT again. Changing the band, the mode or the transmit slice also stops it.
+
+:::warning[PTT at the radio]
+
+A microphone or foot switch connected to the radio stops the recording only on FlexRadio, and on a Hermes-Lite 2 whose gateware has a PTT input. On other radios, use **STOP** or **Esc**. The radio itself can stay keyed, without audio, until you let go.
+
+:::
+
 ## Troubleshooting
 
 ### ON AIR is dimmed
@@ -88,9 +112,13 @@ The sampler input hears nothing. Check the cable, and that **Sampler input** nam
 
 The sampler input is still being set up. Click **REC** to cancel, check **Sampler input** in **Tools → TX Linearity...**, and try again.
 
-### PLAY is dimmed
+### SEND does not transmit
 
-Nothing has been recorded yet.
+AetherTX says why at the top of its window. Most often the transmit slice is not in a voice mode, the radio already transmits, the voice keyer is busy, or your transmit filter reaches past the band edge.
+
+### PLAY or SEND is dimmed
+
+Nothing has been recorded yet, or a recording is being made or transmitted.
 
 ## See also
 

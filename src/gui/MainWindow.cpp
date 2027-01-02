@@ -14,6 +14,7 @@
 #endif
 #include "models/CquamModel.h"
 #include "models/OnAirMonitor.h"
+#include "models/RecordingSender.h"
 #include "models/TxLinearityModel.h"
 #include <utility>
 #include "core/AppActivity.h"
@@ -2756,6 +2757,7 @@ MainWindow::~MainWindow()
         m_cwxLocalKeyer.reset();
     }
 
+    m_recordingSender.reset();
     m_onAirMonitor.reset();
     m_txLinearity.reset();
     m_cquam->deactivate();
@@ -5921,6 +5923,9 @@ void MainWindow::buildUI()
         return transfer && transfer->isBusy();
     });
     m_dvkPanel = new DvkPanel(m_voiceKeyer->bound(), splitter);
+    connect(m_dvkPanel, &DvkPanel::stopSendingRequested, this, [this] {
+        if (m_recordingSender) { m_recordingSender->stop(); }
+    });
     new GlassGround(m_dvkPanel, nullptr, nullptr);
     splitter->addWidget(m_dvkPanel);
     connect(m_dvkPanel, &DvkPanel::settingsRequested, this, [this] {
@@ -10701,12 +10706,19 @@ void MainWindow::toggleAetherialStrip()
         // The receiver is not kept waiting behind a closed window.
         connect(m_aetherialStrip, &AetherialAudioStrip::stripHidden,
                 m_onAirMonitor.get(), &OnAirMonitor::cancelWaiting);
+        connect(m_aetherialStrip, &AetherialAudioStrip::monitorSendClicked,
+                m_recordingSender.get(), &RecordingSender::toggle);
+        connect(m_aetherialStrip, &AetherialAudioStrip::monitorSendRequested,
+                m_recordingSender.get(), &RecordingSender::toggleFrom);
+        // Nor does a recording stay on the air without its stop button.
+        connect(m_aetherialStrip, &AetherialAudioStrip::stripHidden,
+                m_recordingSender.get(), [this] { m_recordingSender->stop(); });
         refreshMonitorButtons();
         // Seed the chain's MIC-ready + TX-active indicators (reuse the
         // tx alias declared above for the EQ cutoff seeding).
         const bool ready = txMicChainReady();
         m_aetherialStrip->setMicInputReady(ready);
-        m_aetherialStrip->setTxActive(ready && tx.isTransmitting());
+        m_aetherialStrip->setTxActive((ready || sendingRecording()) && tx.isTransmitting());
         updateTxAudioPathNotice();
     }
     // windowIsShowing() rather than isVisible(): a minimized strip still

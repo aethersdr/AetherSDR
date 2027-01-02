@@ -276,8 +276,15 @@ void hardwarePttBridge()
           "queued media cannot cross into a new hardware over with the same stream ID");
     f.audio.feedDaxBridgeTxAudio(pcm, media);
     check(sent() == 2, "fresh ACC audio passes after rekey");
+    int ownPtt = 0;
+    const auto hardware = QObject::connect(&f.model, &RadioModel::ownedHardwarePttReported, [&] { ++ownPtt; });
     interlock({{"source", "ACC,SW"}});
     check(!permitted(), "another latched PTT source retires the grant");
+    check(ownPtt == 1, "PTT at the radio over our own key is reported");
+    interlock({{"source", "SW"}});
+    interlock({{"source", "ACC"}, {"tx_client_handle", "0xabcdef12"}});
+    check(ownPtt == 1, "our own key alone is not, nor another station's");
+    QObject::disconnect(hardware);
     key("RCA");
     check(permitted(), "RCA footswitch can start a fresh over");
     interlock({{"tx_client_handle", "0"}});

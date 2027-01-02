@@ -23,7 +23,7 @@ QString VoiceKeyerTxRoute::startRefusal() const
     if (!s)
         return QStringLiteral("No transmit slice is assigned.");
     if (!isVoiceTransmitMode(s->mode(), m_radio.backendCapabilities().receiveOnlyModes)) {
-        return QStringLiteral("The transmit slice is in %1 — voice keyer playback needs a "
+        return QStringLiteral("The transmit slice is in %1 — a recording needs a "
                               "transmit-capable voice mode.").arg(s->mode());
     }
     if (m_radio.transmitModel().isTransmitting())

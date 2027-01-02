@@ -170,6 +170,23 @@ quiet countryside" covers most sounds.
 Each recording is also written to `pudu_monitor.wav` in the system temporary
 folder, overwritten every time, so you can inspect it in an audio editor.
 
+#### SEND: put the recording on the air
+
+**SEND** transmits the recording once, as AetherTX processed it, and then
+unkeys. It always sends AetherTX's version, also with **ON AIR** on. While it
+transmits, the button reads **STOP** and the window says **Transmitting a
+recording**.
+
+These end it, and it never resumes: **STOP**, **Esc**, switching **MOX** off,
+closing AetherTX, losing the connection, or changing the band, the mode or the
+transmit slice. Your PTT also ends it: that press only unkeys, and the next one
+puts your microphone on the air. PTT at the radio itself does the same on
+FlexRadio, and on a Hermes-Lite 2 whose gateware has a PTT input. Other radios
+do not report it, so use **STOP** or **Esc** there.
+
+It needs a voice mode, and works where the [voice keyer](./dvk-panel.md) on this
+computer does. Only one of the two can transmit at a time.
+
 #### ON AIR: hear what the radio puts out
 
 **ON AIR** records your signal after the radio and amplifier, through the

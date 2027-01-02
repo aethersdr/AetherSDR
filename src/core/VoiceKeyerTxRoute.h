@@ -52,6 +52,9 @@ public:
     bool finishAudio(quint64 token) override;
     void clearAudio() override;
 
+    // Whether this transmission's own key goes by `request`.
+    bool keysWith(const TxCoordinator::Request& request) const { return m_request.sameRequest(request); }
+
 private:
     RadioModel& m_radio;
     QPointer<AudioEngine> m_audio;
