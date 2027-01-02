@@ -328,6 +328,7 @@ TxLinearityModel::TxLinearityModel(RadioModel& radio, QObject* parent)
             m_askedAntenna.clear();
             m_askedFullDuplex.reset();
             m_freeing.reset();
+            m_cleared.reset();
             m_freeAskedAgain = false;
             m_freeingDeadline->stop();
             m_askedDeadline->stop();
@@ -862,8 +863,25 @@ std::optional<QString> TxLinearityModel::awayFrom(const QString& panId) const
 
 bool TxLinearityModel::isTaken(const PanadapterModel& pan) const
 {
-    return pan.daxiqChannel() != 0 && !otherLease(pan.panId()) && !isLeftover(pan)
-        && !(m_freeing && m_freeing->panId == pan.panId() && m_freeing->channel == pan.daxiqChannel());
+    const int channel = pan.daxiqChannel();
+    const DaxIqModel& iq = m_radio.daxIqModel();
+    // Given back a moment ago, and nobody receives it.
+    const bool givenBack = m_freeing && m_freeing->panId == pan.panId() && m_freeing->back == channel
+        && !iq.stream(channel).exists && !iq.createPending(channel) && !m_radio.panHasIqStream(pan.panId(), channel);
+    return channel != 0 && !otherLease(pan.panId()) && !isLeftover(pan) && !givenBack
+        && !(m_freeing && m_freeing->panId == pan.panId() && m_freeing->channel == channel);
+}
+
+// What the panadapter is to be set to after use.
+int TxLinearityModel::operatorsChannel(const PanadapterModel& pan) const
+{
+    const int now = pan.daxiqChannel();
+    const bool freeing = m_freeing && m_freeing->panId == pan.panId();
+    if (now != 0 && now != TxLinearitySettings::load().daxChannel && !(freeing && now == m_freeing->channel)) {
+        return now;
+    }
+    if (m_cleared && m_cleared->panId == pan.panId()) { return m_cleared->channel; }
+    return freeing ? m_freeing->back : 0;
 }
 
 void TxLinearityModel::awaitFreed(PanadapterModel* pan, int channel)
@@ -890,7 +908,6 @@ bool TxLinearityModel::isLeftover(const PanadapterModel& pan) const
 void TxLinearityModel::clearLeftover(PanadapterModel* pan)
 {
     qCInfo(lcTransmit) << "TX linearity: clearing IQ channel" << pan->daxiqChannel() << "left on pan" << pan->panId();
-    m_cleared.reset();
     if (pan->daxiqChannel() != TxLinearitySettings::load().daxChannel) {  // else it was this check
         m_cleared = Freeing{pan->panId(), pan->daxiqChannel()};
     }
@@ -1441,6 +1458,7 @@ bool TxLinearityModel::acquireFeedback()
             && radio.panadapter(id) == pan
             && radio.requestPanIqBinding(pan, channel) != ReceiveDispatch::Unsupported;
     };
+    const int operators = operatorsChannel(*m_feedbackPan);
     const auto take = [&] {
         m_target->previousRate = iq.requestedSampleRate(m_target->channel);
         if (m_iqRateDebt && m_iqRateDebt->channel == m_target->channel) {
@@ -1450,8 +1468,7 @@ bool TxLinearityModel::acquireFeedback()
         iq.setSampleRate(m_target->channel, iq.sampleRateForPreference(kIqRate));
         m_lease->rates = {m_target->previousRate, iq.sampleRateForPreference(kIqRate)};
         if (m_lease->acquire(m_target->panId, bind)) {
-            m_lease->panChannel = m_cleared && m_cleared->panId == m_target->panId ? m_cleared->channel : 0;
-            m_cleared.reset();
+            m_lease->panChannel = operators;
             return true;
         }
         iq.setSampleRate(m_target->channel, m_target->previousRate);
@@ -1462,6 +1479,9 @@ bool TxLinearityModel::acquireFeedback()
         discardLease();
         m_lease = other;
         m_target->channel = other->channel();
+        if (m_cleared && m_cleared->panId == m_target->panId && m_lease->panChannel == 0) {
+            m_lease->panChannel = m_cleared->channel;
+        }
         listenToLease();
     } else if (!m_lease || !take()) {
         // The lease of the last time waits for its own stream's removal. Any other
@@ -1500,6 +1520,7 @@ bool TxLinearityModel::acquireFeedback()
         kIqFullScale, QStringLiteral("%1 on %2").arg(m_radio.model(), m_target->antenna).toStdString());
     m_controller.setCaptureSource(m_capture.get());
     m_freeing.reset();
+    m_cleared.reset();
     m_freeingDeadline->stop();
     setFeedback(FeedbackState::Connecting, tr("Waiting for feedback"));
     if (m_noiseLeftSec > 0.0) { m_noiseDeadline->start(); }   // also if nothing ever arrives
@@ -1564,7 +1585,9 @@ void TxLinearityModel::releaseFeedback()
         m_feedbackPan = nullptr;
         return;
     }
-    const bool held = m_lease->isHeld();
+    // Unless the operator has put the panadapter on another one meanwhile.
+    const int now = m_feedbackPan ? m_feedbackPan->daxiqChannel() : 0;
+    const bool held = m_lease->isHeld() && (now == 0 || now == m_target->channel);
     if (m_lease->rates.before > 0) {
         m_iqRateDebt = IqRateDebt{m_target->channel, m_lease->rates.before, m_lease->rates.set};
         restoreIqRate();

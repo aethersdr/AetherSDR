@@ -148,7 +148,7 @@ With the second antenna alone, ESC goes off, the main slice is muted and the lin
 - **Show ANT2** puts the second antenna's spectrum and waterfall in the panadapter. Its name then stands at the top right. What you hear doesn't change. The automatic squelch and the adaptive RX filter wait meanwhile
 - **On each band** it starts with what worked there last time with the same two antennas, before it measures again. With one rotator in the [GHE applet](./green-heron-everyware.md), it remembers this for each direction, and uses it again once the beam has turned there. A station controller can send the heading over MQTT instead: switch on **Beam heading** in **Settings → MQTT...** (see [MQTT Station Automation](./mqtt-station-automation.md#built-in-topics)).
 - **While you transmit**, or a profile loads, nothing changes
-- **[TX Linearity](./tx-linearity-check.md)** can run at the same time. While it uses your receiver to listen to its sampler input, Auto ESC pauses. It goes on with the same setting when your antenna is back, without measuring again
+- **[TX Linearity](./tx-linearity-check.md)** can run at the same time. While it uses your receiver to listen to its sampler input, Auto ESC pauses. It goes on with the same setting when your antenna is back. It measures again only if the antenna or its RF gain has changed, or when TX Linearity closes and the sample rate goes down
 - **When you save a global profile here**, Auto ESC turns itself off first, or the profile would keep its second panadapter
 - **Compare** plays the better antenna alone, so you can hear what Auto ESC gains. Click it again to go back. Retuning or transmitting also ends it
 

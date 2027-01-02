@@ -179,6 +179,10 @@ private:
     void giveBackLeftovers();
     // Turned off while a profile loads, when the radio is told nothing.
     void giveBackOwed();
+    void givePanBack(PanadapterModel* given, int channel, int back);
+    bool isShared() const;  // with TX Linearity
+    int wantedRate() const;
+    void followSharing();
     // The main slice plays again, with ESC.
     void playMain(SliceModel* main, SliceModel* second);
     // Each antenna in its own ear, when ESC is to stay off.
@@ -240,6 +244,8 @@ private:
     bool m_comparing{false};
     bool m_writing{false};
     bool m_settingEsc{false};
+    std::optional<qint64> m_sharedMs;  // last shared with TX Linearity
+    QPointer<QObject> m_panLate;    // see givePanBack()
     QPointer<QObject> m_soundLate;  // see correctOnce()
     QPointer<QObject> m_soundOnce;  // soundAfterEsc() waits
     QPointer<SliceModel> m_levelMain;

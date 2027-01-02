@@ -327,6 +327,7 @@ private:
     void onFreeing();
     [[nodiscard]] bool isLeftover(const PanadapterModel& pan) const;
     void clearLeftover(PanadapterModel* pan);
+    int operatorsChannel(const PanadapterModel& pan) const;
     [[nodiscard]] bool isTaken(const PanadapterModel& pan) const;
     bool connectAwaited();
     void watchSlice(SliceModel* slice);
