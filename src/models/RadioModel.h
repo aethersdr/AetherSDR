@@ -217,6 +217,8 @@ public:
     // stays the unadorned token that rigctl and the bridge serve.
     QString versionLabel() const { return m_versionLabel; }
     bool isConnected() const;
+    // While a new diversity slice gets the first one's volume: not the operator's.
+    bool isMatchingDiversityChild() const { return m_matchingDiversityChild; }
     // The backend's last radioSpeakerAudioReported() this session; unknown until then.
     std::optional<bool> reportedRadioSpeaker() const { return m_reportedRadioSpeaker; }
     TuneOutputControlState tuneOutputControl(int bandId) const;
@@ -2655,6 +2657,7 @@ private:
     };
     QHash<int, DiversityStart> m_diversityStarts;
     void matchNewDiversityChild(SliceModel* child);
+    bool m_matchingDiversityChild{false};
     void centerPanOnceReportsSettle(int sliceId);
     PanadapterModel* resolveBackendPan(const QString& backendPanId);
     // Remaining selection bindings and initial global lock observation.

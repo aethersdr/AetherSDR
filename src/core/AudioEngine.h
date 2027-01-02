@@ -7,6 +7,7 @@
 #include <QObject>
 #include "RxChainRunner.h"
 #include "dsp/AetherAgcStage.h"
+#include "dsp/StereoLevelMatch.h"
 #include "dsp/NrTap.h"
 #include "TxChainLayout.h"
 
@@ -400,6 +401,12 @@ public:
     // The received audio before and after the noise reduction, for a picture
     // of it. Kept only while watched.
     NrTap& nrTap() { return m_nrTap; }
+
+    // Both ears equally loud, on the main receive audio only. DiversityModel
+    // says when one antenna plays in each.
+    void setStereoLevelMatch(bool on);
+    void restartStereoLevelMatch();
+    float stereoLevelMatchLeftDb() const { return m_levelMatch.leftDb(); }
 
     // AetherAGC, on the main receive audio only (#5704). AetherAgcController
     // decides when it runs, together with the radio's own AGC.
@@ -1681,6 +1688,7 @@ private:
     std::atomic<bool>  m_nrGainActive{false};
     NrTap              m_nrTap;
     AetherAgcStage     m_aetherAgc;  // under m_dspMutex
+    StereoLevelMatch   m_levelMatch;  // the same
     std::atomic<int>   m_rxPictureWatchers{0};
     // Last values actually emitted, so a block that reports the same reading
     // costs nothing. Audio thread only.
