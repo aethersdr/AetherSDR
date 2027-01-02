@@ -6,6 +6,7 @@
 #include <QVector>
 
 #include <functional>
+#include <memory>
 
 namespace AetherSDR {
 
@@ -28,6 +29,16 @@ public:
 
     DaxIqChannelLease(RadioModel& radio, int channel, QObject* parent = nullptr);
     ~DaxIqChannelLease() override;
+    // For two listeners on one panadapter, which the radio sends on one channel
+    // only: TX Linearity and Auto ESC. Whoever lets go last releases it, and gives
+    // the channel its rate back. Safe to drop inside its own signal.
+    static std::shared_ptr<DaxIqChannelLease> shared(RadioModel& radio, int channel);
+    struct Rates {
+        int before{0};  // the operator's
+        int set{0};     // while it is held
+    };
+    Rates rates;
+    int panChannel{0};  // what the operator had set on the panadapter
 
     // False (and nothing held) when the channel is already in use or the
     // stream request could not be made. If the channel is still busy with this
@@ -36,6 +47,7 @@ public:
     // Removes the stream, unless a newer owner has replaced it.
     void release();
     bool isHeld() const { return m_held; }
+    int channel() const { return m_channel; }
     // Move the channel to another pan without recreating the stream.
     void rebindPan(const QString& panId, PanBinder binder);
 

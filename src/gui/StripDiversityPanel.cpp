@@ -339,7 +339,8 @@ void StripDiversityPanel::refresh()
         break;
     case Activity::Held:
         title = tr("Paused");
-        detail = m_model->isProfileLoading() ? tr("Goes on when the profile is loaded.")
+        detail = m_model->isReceiverLent() ? tr("TX Linearity is listening to its input.")
+            : m_model->isProfileLoading() ? tr("Goes on when the profile is loaded.")
                                              : tr("Goes on when you stop transmitting.");
         break;
     case Activity::TooFar:
