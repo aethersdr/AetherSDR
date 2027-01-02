@@ -52,6 +52,10 @@ int main()
     {
         Bench b(path, 0);
         check(b.state() == State::Unknown);
+        check(!b.confirmCold(1, true, true));
+        check(!b.confirmRecoveryStop(2, false));
+        check(b.confirmRecoveryStop(3, true));
+        check(!b.confirmCold(30002, true, true));
         check(!b.begin(100000, kLimits, proof(100000), true));
         check(b.confirmCold(100000, true, true));
         qint64 t = 100000;

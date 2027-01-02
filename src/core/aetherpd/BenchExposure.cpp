@@ -15,6 +15,7 @@ BenchExposure::BenchExposure(const QString& path, qint64 now)
         return;
     }
     QFile file(path);
+    m_unresolved = file.exists();
     if (!file.open(QIODevice::ReadOnly)) {
         return;
     }
@@ -24,7 +25,9 @@ BenchExposure::BenchExposure(const QString& path, qint64 now)
     }
     const QJsonObject last = m_events.last().toObject();
     m_used = last.value("usedMs").toInteger(-1);
-    if (last.value("event") == "ceased" && m_used > 0 && m_used <= 60000) {
+    if (last.value("event") == "ceased" && m_used > 0 && m_used <= 60000
+        && last.value("durationMs").toInteger() > 0 && last.value("durationMs").toInteger() <= m_used) {
+        m_unresolved = false;
         // A fresh process cannot spend time credited on a previous clock.
         m_state = State::Cooling;
     }
@@ -36,15 +39,30 @@ bool BenchExposure::persist()
     const QByteArray data = QJsonDocument(m_events).toJson(QJsonDocument::Compact);
     if (!m_lock.isLocked() || !file.open(QIODevice::WriteOnly)
         || file.write(data) != data.size() || !file.commit()) {
+        m_unresolved = true;
         m_state = State::Unknown;
         return false;
     }
     return true;
 }
 
+bool BenchExposure::confirmRecoveryStop(qint64 now, bool rfAbsent)
+{
+    if (m_state != State::Unknown || !m_unresolved || !rfAbsent || now < m_clock || now < 0) {
+        return false;
+    }
+    // Without a confirmed end, no interval on the previous clock earns cooling.
+    m_end = m_clock = now;
+    m_used = 60000;
+    m_state = State::Cooling;
+    m_unresolved = false;
+    m_events.append(QJsonObject{{"event", "recoveredStop"}, {"atMs", now}});
+    return persist();
+}
+
 bool BenchExposure::confirmCold(qint64 now, bool operatorConfirmed, bool rfAbsent)
 {
-    if (!operatorConfirmed || !rfAbsent || now < m_clock || now < 0
+    if (m_unresolved || !operatorConfirmed || !rfAbsent || now < m_clock || now < 0
         || m_state == State::Monitoring || m_state == State::StopRequested
         || (m_state == State::Cooling && now - m_end < 30000)) {
         return false;
@@ -107,6 +125,7 @@ BenchExposure::State BenchExposure::poll(qint64 now, const Observation& proof, b
     }
     if (abort || !valid(now, proof) || !remainingMs(now) || proof.stampMs < m_last.stampMs
         || now - m_clock > m_limits.maxAgeMs) {
+        m_clock = std::max(m_clock, now);
         m_state = State::StopRequested;
         return m_state;
     }
@@ -130,6 +149,7 @@ bool BenchExposure::ceased(qint64 now, bool confirmed)
         {"durationMs", duration}, {"usedMs", m_used}, {"peakW", m_peak},
         {"lastForwardW", m_last.forwardW}, {"lastReflectedW", m_last.reflectedW},
         {"lastSwr", m_last.swr}, {"observedJ", m_energy}});
+    m_unresolved = !within;
     m_state = within ? State::Cooling : State::Unknown;
     return persist() && within;
 }

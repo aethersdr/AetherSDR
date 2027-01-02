@@ -22,6 +22,7 @@ public:
         bool exclusive{}, bypass{}, feedbackSafe{}, thermalSafe{}, control{}, watchdog{};
     };
     explicit BenchExposure(const QString& path, qint64 now);
+    bool confirmRecoveryStop(qint64 now, bool rfAbsent);
     bool confirmCold(qint64 now, bool operatorConfirmed, bool rfAbsent);
     bool begin(qint64 now, const Limits& limits, const Observation& proof, bool operatorIntent);
     State poll(qint64 now, const Observation& proof, bool abort);
@@ -36,6 +37,7 @@ private:
     QString m_path;
     QLockFile m_lock;
     QJsonArray m_events;
+    bool m_unresolved{};
     State m_state{State::Unknown};
     Limits m_limits{};
     Observation m_last{};
