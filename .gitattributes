@@ -26,3 +26,7 @@ third_party/data2g/** linguist-vendored -text whitespace=-trailing-space,-space-
 
 # cmd.exe needs CRLF in batch files.
 tools/flex-tailnet-shim/*.bat text eol=crlf
+
+# nec2++ and Eigen as upstream ships them.
+third_party/necpp/** linguist-vendored -text whitespace=-trailing-space,-space-before-tab,-blank-at-eof
+third_party/necpp/AETHERSDR-PATCHES.md text
