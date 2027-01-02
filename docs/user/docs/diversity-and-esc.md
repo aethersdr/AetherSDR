@@ -68,13 +68,14 @@ Stronger isn't always clearer: the S-meter counts noise as well. Trust your ears
 
 #### Auto Level
 
-One antenna is often louder than the other, which pulls the sound to one side. **Auto Level**, at the bottom left of the page, makes both ears equally loud. It is there while ESC is off.
+One antenna is often louder than the other, which pulls the sound to one side. **Auto Level**, at the bottom left of the page, makes both ears equally loud. It works while ESC is off.
 
 It measures what you hear in each ear, after the noise reduction. It turns the louder one down and the quieter one up by the same amount, at most 6 dB each, and the page shows by how much. It takes a few seconds to follow, so quick fading stays audible.
 
-- **Only the PC audio changes.** The radio's own speaker and headphones, DAX and the slices' volumes stay as they are. The S-meter picture also shows the antennas as they are
+- **The matching changes only the PC audio.** The radio's own speaker and headphones, DAX and the slices' volumes stay as they are. The S-meter picture also shows the antennas as they are
 - **When you change the volume or L/R** of one of the two slices in AetherSDR, Auto Level lets go. You then hear both slices at the volumes you set, without its correction
 - **It waits**, and the page says why, while a slice is muted, another slice plays too, PC Audio is off, or **L/R** isn't fully left for one antenna and fully right for the other. With ESC on it waits as well, and goes on when you turn ESC off. Click it to end it
+- **When you choose another slice** that is muted, it stays with the two antennas you hear
 - **While you transmit** what you hear, such as the monitor, passes untouched. Then it goes on where it was. While one antenna is silent it keeps what it had
 
 Once ESC was turned off on a band, a FLEX can bring that band back with the first antenna in the middle and the second on the right. Auto Level then sets **L/R** of the first slice fully left, the only setting in the radio it changes. Any other position stays as you set it.

@@ -286,19 +286,20 @@ void DiversityModel::followPair(SliceModel* main, SliceModel* second)
 
 void DiversityModel::watchSound(SliceModel* slice)
 {
-    m_earDue = true;  // a new pair
     // Only what is asked for here, not what the radio reports, as after a change of band.
     connect(slice, &SliceModel::receiveAudioRequested, this, [this, slice](const SliceAudioRequest& request) {
         using Field = SliceAudioRequest::Field;
         if (!m_autoLevel || m_matching || m_writing || m_radio.isMatchingDiversityChild()
+            || (m_match.appSetsSound && m_match.appSetsSound())
             || (request.field != Field::Gain && request.field != Field::Pan)) {
             return;
         }
-        if (request.field == Field::Pan) { m_earDue = false; }
+        if (request.field == Field::Pan) {
+            keepEars(slice->isDiversityChild() ? slice : slice->isDiversityParent() ? partner(*slice) : nullptr);
+        }
         // With ESC on it is the volume of both together.
-        SliceModel* main = this->slice();
-        const SliceModel* second = linkedSlice();
-        if (!second || (slice != main && slice != second) || m_on || main->escEnabled()
+        const SliceModel* main = heardPair();
+        if (!main || (slice != main && slice != partner(*main)) || m_on || main->escEnabled()
             || slice->externalReceiveReplacementActive()) {
             return;
         }
@@ -310,12 +311,28 @@ void DiversityModel::watchSound(SliceModel* slice)
     });
 }
 
+// The pair of the chosen slice. While Auto Level is on and another slice is
+// chosen, it stays with the pair that plays.
+SliceModel* DiversityModel::heardPair() const
+{
+    SliceModel* main = slice();
+    if (main && main->isDiversityParent() && partner(*main)) { return main; }
+    if (!m_autoLevel) { return nullptr; }
+    SliceModel* found = nullptr;
+    for (SliceModel* other : m_radio.slices()) {
+        if (!other || !other->isDiversityParent() || !partner(*other)) { continue; }
+        if (!other->audioMute()) { return other; }
+        if (!found) { found = other; }
+    }
+    return found;
+}
+
 void DiversityModel::setAutoLevelOn(bool on)
 {
     m_levelNote.clear();
     if (on == m_autoLevel || (on && !reasonAgainstAutoLevel().isEmpty())) { return; }
     m_autoLevel = on;
-    m_earDue = on;
+    m_earsKept.clear();
     m_middleSinceMs = -1;
     on ? m_levelTick.start() : m_levelTick.stop();
     followAutoLevel();
@@ -335,8 +352,9 @@ void DiversityModel::followAutoLevel()
 QString DiversityModel::reasonAgainstAutoLevel() const
 {
     if (const QString why = reasonAgainstTwoEars(); !why.isEmpty()) { return why; }
-    const int first = slice()->audioPan();
-    const int second = linkedSlice()->audioPan();
+    const SliceModel* main = heardPair();
+    const int first = main->audioPan();
+    const int second = partner(*main)->audioPan();
     if (std::min(first, second) == 0 && std::max(first, second) == 100) { return {}; }
     // Turned on, it puts this right itself.
     if (!m_autoLevel && firstInTheMiddle()) { return {}; }
@@ -345,15 +363,15 @@ QString DiversityModel::reasonAgainstAutoLevel() const
 
 bool DiversityModel::firstInTheMiddle() const
 {
-    const SliceModel* second = linkedSlice();
-    return second && slice()->audioPan() == 50 && second->audioPan() == 100;
+    const SliceModel* main = heardPair();
+    return main && main->audioPan() == 50 && partner(*main)->audioPan() == 100;
 }
 
 // A FLEX keeps a band this way once ESC was turned off on it. Once per pair, and
 // not before it has settled: on its way to ESC a new pair looks the same.
 void DiversityModel::putFirstInItsEar()
 {
-    if (!m_autoLevel || !m_earDue || !firstInTheMiddle() || !reasonAgainstTwoEars().isEmpty()
+    if (!m_autoLevel || !firstInTheMiddle() || m_earsKept.contains(partner(*heardPair())) || !reasonAgainstTwoEars().isEmpty()
         || m_radio.profileLoadRadioStateWritesHeld()) {
         m_middleSinceMs = -1;
         return;
@@ -361,18 +379,26 @@ void DiversityModel::putFirstInItsEar()
     const qint64 now = m_clock.elapsed();
     if (m_middleSinceMs < 0) { m_middleSinceMs = now; }
     if (now - m_middleSinceMs < kLevelSettleMs) { return; }
-    m_earDue = false;
+    SliceModel* main = heardPair();
+    keepEars(partner(*main));
     m_matching = true;
     const auto written = qScopeGuard([this] { m_matching = false; });
-    slice()->setAudioPan(0);
+    main->setAudioPan(0);
+}
+
+// Each pair gets its own second slice, also after a change of band.
+void DiversityModel::keepEars(SliceModel* second)
+{
+    m_earsKept.removeAll(nullptr);
+    if (second && !m_earsKept.contains(second)) { m_earsKept.append(second); }
 }
 
 QString DiversityModel::reasonAgainstTwoEars() const
 {
     if (const QString why = reasonAgainstPairing(); !why.isEmpty()) { return why; }
-    const SliceModel* main = slice();
-    const SliceModel* second = linkedSlice();
-    if (!second) { return tr("Turn on DIV first."); }
+    const SliceModel* main = heardPair();
+    if (!main) { return tr("Turn on DIV first."); }
+    const SliceModel* second = partner(*main);
     if (m_on || main->escEnabled()) { return tr("Turn off ESC first."); }
     const auto replaced = [](const SliceModel* one) {
         return one->externalReceiveReplacementActive() || one->decodedAudioReplacementActive();
@@ -395,7 +421,8 @@ QString DiversityModel::reasonAgainstTwoEars() const
 
 std::optional<double> DiversityModel::autoLevelDb(bool second) const
 {
-    const SliceModel* one = second ? linkedSlice() : slice();
+    const SliceModel* main = heardPair();
+    const SliceModel* one = main && second ? partner(*main) : main;
     if (!m_leveling || !one || !m_match.leftDb) { return std::nullopt; }
     return one->audioPan() < 50 ? m_match.leftDb() : -m_match.leftDb();
 }
