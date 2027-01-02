@@ -42,9 +42,9 @@ public:
         return true;
     }
 
-    bool feedback(std::uint64_t key, Bytes data, qint64 arrival, qint64 age, DesktopPd::SampleBlock& raw)
+    template<class Consumer>
+    bool feedback(std::uint64_t key, Bytes data, qint64 arrival, qint64 age, Consumer consume)
     {
-        raw = {};
         if (!m_open || m_retired || key != m_iq.generation) {
             return false;
         }
@@ -52,18 +52,29 @@ public:
         const bool first = !m_iq.seen;
         const auto result = pd_guard_check(&m_iq, key, data.data(), data.size(), age, &frame);
         if (result != (first ? PD_GUARD_START : PD_GUARD_ACCEPT)
-            || frame.complex_samples != raw.iq.size() || arrival < 0) {
-            m_retired = true;
-            if (!m_engine || !m_engine->lostFeedback(key)) {
-                close();
-            }
-            return false;
+            || arrival < 0 || (m_used && (arrival < m_partial.arrivalNs
+                || arrival - m_partial.arrivalNs > 25000000 - m_firstAge))) {
+            return retire(key);
         }
-        raw = {key, m_iq.accepted - 1, arrival};
-        for (size_t i = 0; i < raw.iq.size(); ++i) {
+        // The radio packet and the 128-pair processing block have independent
+        // boundaries. Preserve the oldest arrival time across packet splits.
+        for (size_t i = 0; i < frame.complex_samples; ++i) {
+            if (!m_used) {
+                m_partial.session = key;
+                m_partial.index = m_blocks;
+                m_partial.arrivalNs = arrival;
+                m_firstAge = age;
+            }
             const unsigned char* p = frame.payload + i * 8;
-            raw.iq[i] = {std::bit_cast<float>(qFromLittleEndian<quint32>(p)),
-                         std::bit_cast<float>(qFromLittleEndian<quint32>(p + 4))};
+            m_partial.iq[m_used++] = {std::bit_cast<float>(qFromLittleEndian<quint32>(p)),
+                                      std::bit_cast<float>(qFromLittleEndian<quint32>(p + 4))};
+            if (m_used == m_partial.iq.size()) {
+                if (!consume(m_partial)) {
+                    return retire(key);
+                }
+                ++m_blocks;
+                m_used = 0;
+            }
         }
         return true;
     }
@@ -103,6 +114,15 @@ public:
     }
 
 private:
+    bool retire(std::uint64_t key)
+    {
+        m_retired = true;
+        m_used = 0;
+        if (!m_engine || !m_engine->lostFeedback(key)) {
+            close();
+        }
+        return false;
+    }
     bool fault()
     {
         close();
@@ -110,7 +130,10 @@ private:
     }
     DesktopPd* m_engine{};
     bool m_open{}, m_pending{}, m_retired{};
-    std::uint64_t m_returns{};
+    std::uint64_t m_returns{}, m_blocks{};
+    DesktopPd::SampleBlock m_partial{};
+    size_t m_used{};
+    qint64 m_firstAge{};
     pd_tx_guard m_tx{};
     pd_stream_guard m_iq{};
 };

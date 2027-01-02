@@ -4,6 +4,8 @@
 #include "core/txlinearity/ImdAnalyzer.h"
 #include "dsp/PdFeedback.h"
 #include "core/txlinearity/LiveAnalyzer.h"
+#include <QByteArrayView>
+#include <QtEndian>
 #include <QCryptographicHash>
 #include <QFile>
 #include <QUdpSocket>
@@ -191,15 +193,103 @@ void ownership()
     check(!engine.start(1, false, 0, false));
 }
 
+// Each file record starts with a big-endian monotonic nanosecond timestamp
+// and a 32-bit byte count. Never feed uncalibrated receive samples to a PA.
+void replayIq(const QString& path)
+{
+    QFile file(path);
+    check(file.open(QIODevice::ReadOnly));
+    std::optional<FlexPdPackets> wire;
+    QCryptographicHash digest(QCryptographicHash::Sha256);
+    qint64 last = -1;
+    quint64 packets = 0, blocks = 0, pairs = 0;
+    double peak = 0;
+    while (!file.atEnd()) {
+        const QByteArray metadata = file.read(12);
+        check(metadata.size() == 12 && ++packets <= 1000000);
+        const qint64 arrival = qFromBigEndian<qint64>(metadata.constData());
+        const quint32 length = qFromBigEndian<quint32>(metadata.constData() + 8);
+        check(arrival >= 0 && arrival >= last && length >= 36 && length <= 4096);
+        last = arrival;
+        const QByteArray data = file.read(length);
+        check(data.size() == length);
+        const auto* bytes = reinterpret_cast<const unsigned char*>(data.constData());
+        if (!wire) {
+            const quint32 stream = qFromBigEndian<quint32>(bytes + 4);
+            check(stream != 0);
+            wire.emplace(1, kTx, stream);
+        }
+        check(wire->feedback(1, {bytes, length}, arrival, 0, [&](const DesktopPd::SampleBlock& block) {
+            check(block.index == blocks && block.session == 1);
+            ++blocks;
+            std::array<char, 128 * 8> output{};
+            for (size_t i = 0; i < block.iq.size(); ++i) {
+                const auto value = block.iq[i];
+                peak = std::max(peak, std::abs(Complex(value)));
+                qToLittleEndian(std::bit_cast<quint32>(value.real()), output.data() + i * 8);
+                qToLittleEndian(std::bit_cast<quint32>(value.imag()), output.data() + i * 8 + 4);
+            }
+            digest.addData(QByteArrayView(output.data(), output.size()));
+            return true;
+        }));
+        pairs += (length - 28 - ((bytes[0] & 4) ? 4 : 0)) / 8;
+    }
+    check(packets >= 2 && blocks > 0 && pairs / 128 == blocks && peak > 0);
+    std::cout << "RX packets " << packets << " pairs " << pairs << " blocks " << blocks
+              << " tail " << pairs % 128 << " raw peak " << peak << " complete block SHA256 "
+              << digest.result().toHex().constData() << '\n';
+}
+
+void feedbackBoundaries()
+{
+    constexpr int kPairs = 176;
+    const auto makeFrame = [](int index) {
+        std::array<unsigned char, 32 + 8 * kPairs> data{};
+        const Packet source = packet(index, true);
+        std::copy_n(source.begin(), 28, data.begin());
+        qToBigEndian<quint32>(0x1c600000u | ((index & 15) << 16) | (data.size() / 4), data.data());
+        qToBigEndian<quint64>(quint64(index) * kPairs * 1000000000000ULL / 48000, data.data() + 20);
+        for (int i = 0; i < kPairs; ++i) {
+            const float sample = float(index * kPairs + i) / 4096;
+            qToLittleEndian(std::bit_cast<quint32>(sample), data.data() + 28 + i * 8);
+            qToLittleEndian(std::bit_cast<quint32>(-sample), data.data() + 32 + i * 8);
+        }
+        return data;
+    };
+    FlexPdPackets wire(1, kTx, kIq);
+    size_t n = 0;
+    const auto consume = [&](const DesktopPd::SampleBlock& block) {
+        check(block.session == 1 && block.index == n / 128);
+        check(block.arrivalNs == qint64(n / kPairs) * 3666667);
+        for (const auto& value : block.iq) {
+            const float sample = float(n++) / 4096;
+            check(value.real() == sample && value.imag() == -sample);
+        }
+        return true;
+    };
+    for (int i = 0; i < 17; ++i) {
+        check(wire.feedback(1, makeFrame(i), i * 3666667LL, 0, consume));
+    }
+    check(n == 23 * 128);
+    check(!wire.feedback(1, makeFrame(18), 66000000, 0, consume));
+    check(!wire.feedback(1, makeFrame(17), 67000000, 0, consume));
+    n = 0;
+    FlexPdPackets stale(1, kTx, kIq);
+    check(stale.feedback(1, makeFrame(0), 0, 22000000, consume));
+    check(!stale.feedback(1, makeFrame(1), 3666667, 0, consume));
+    check(n == 128);
+}
+
 void faults()
 {
     DesktopPd::Audio audio{};
     DesktopPd::SampleBlock block{};
     Packet result{};
+    const auto accept = [](const DesktopPd::SampleBlock&) { return true; };
     for (int index : {0, 2, 3}) {
         FlexPdPackets wire(1, kTx, kIq);
-        check(wire.feedback(1, packet(0, true), 1, 0, block));
-        check(!wire.feedback(1, packet(index, true), 2, 0, block));
+        check(wire.feedback(1, packet(0, true), 1, 0, accept));
+        check(!wire.feedback(1, packet(index, true), 2, 0, accept));
         check(!wire.clockPacket(1, packet(0, false), 3, 0));
     }
     FlexPdPackets paused(1, kTx, kIq);
@@ -234,9 +324,9 @@ void faults()
     other.stop();
     check(other.start(4, false, 0, true, DesktopPd::LossPolicy::AudioBypass));
     FlexPdPackets ordinary(4, kTx, kIq, &other);
-    check(!ordinary.feedback(4, packet(0, true), 1, 25000001, block));
+    check(!ordinary.feedback(4, packet(0, true), 1, 25000001, accept));
     check(other.status().state == DesktopPd::State::Degraded);
-    check(!ordinary.feedback(4, packet(0, true), 2, 0, block));
+    check(!ordinary.feedback(4, packet(0, true), 2, 0, accept));
     check(ordinary.clockPacket(4, packet(0, false), 3, 0));
     check(other.process(4, 3, audio, block));
     check(ordinary.rawReturn(block, 10, 0, result, 4));
@@ -444,10 +534,10 @@ LinearityResult simulate(bool lower, bool learn, int toneStart, const QByteArray
             if (link) {
                 link->transfer(feedback, false);
             }
-            DesktopPd::SampleBlock raw;
-            check(wire.feedback(42, feedback, now, 2000, raw));
-            tail[raw.index % 10] = raw;
-            check(engine.feedback(raw));
+            check(wire.feedback(42, feedback, now, 2000, [&](const DesktopPd::SampleBlock& raw) {
+                tail[raw.index % 10] = raw;
+                return engine.feedback(raw);
+            }));
         }
         cycle.record(index, cycleStart);
         if (!intervals.empty()) {
@@ -535,6 +625,10 @@ LinearityResult simulate(bool lower, bool learn, int toneStart, const QByteArray
 
 int main(int argc, char** argv)
 {
+    if (argc == 3 && std::string_view(argv[1]) == "iq") {
+        replayIq(QString::fromLocal8Bit(argv[2]));
+        return EXIT_SUCCESS;
+    }
     const std::string_view mode = argc == 2 ? argv[1] : "";
     const bool brief = mode == "short" || mode == "late";
     const int toneStart = brief ? (mode == "late" ? 725 : 650) : 950;
@@ -566,6 +660,7 @@ int main(int argc, char** argv)
         voice = wav.mid(46);
     }
     ownership();
+    feedbackBoundaries();
     faults();
     bool qualified = true;
     for (bool lower : {false, true}) {

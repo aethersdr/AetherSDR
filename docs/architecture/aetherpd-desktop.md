@@ -153,7 +153,7 @@ recovery unless specifically recorded. M variants need their own measurements.
 | 6600, 6600M | Verify independent receiver availability | pending / pending / pending |
 | 6700 | RAD2 precedent only | pending / pending / pending |
 | 8400, 8400M | No AetherPD hardware data | pending / pending / pending |
-| 8600 | Historical native 4.3.16.42034 and receive-only LAN 4.3.19.42208 | partial, no DAX IQ / pending / pending |
+| 8600 | Historical native 4.3.16.42034 and receive-only LAN 4.3.19.42208 | RAW and DAX IQ observed / pending / pending |
 | 8600M | No AetherPD hardware data | pending / pending / pending |
 
 Do not use model names to grant capabilities. Simulation of single and dual SCU
@@ -371,3 +371,60 @@ All four legs had zero misses on the first host run. Both learned legs gave
 and LSB 24.46/19.27 dB. Only arrival timing came from the radio. The signal,
 return, PA and sampler remain simulated. Actual DAX IQ delivery and fresh
 alignment across two network paths are prerequisites to a desktop RF proof.
+
+## January 1 follow-up • FLEX-8600 receive transport
+
+The operator authorized station preparation. With zero TX owner and the radio
+in RECEIVE, the radio accepted a PGXL standby request. A fresh subscription
+confirmed STANDBY. The separate DAX client saw READY with AMP:TG and could
+not confirm a settled interlock. No tuning or tuner control was requested.
+Native APD was disabled by an explicit operator-authorized setup command
+outside the bench. No bench code changes APD. The same single-client
+48 kHz receive test delivered zero IQ packets with APD on and off.
+
+The desktop Ethernet receive volume in three-second windows rose from
+0.26 MB at baseline to 1.48, 2.68 and 5.13 MB at 48, 96 and 192 kHz,
+then 1.51 MB at 48 kHz and 0.26 MB after removal. These are interface totals.
+Local UFW logs showed blocked 1,468-byte IP datagrams from the radio on
+UDP source port 50001. An operator-authenticated temporary inbound rule
+limited to one interface, source and destination addresses and port pair
+allowed DAX IQ to arrive. The script removed the rule. No application
+firewall changes or datagrams to radio port 50001 are needed for this test.
+Treat the ports as observed on this system only.
+
+The first working 48 kHz capture contained 3,274 packets in 12.001 seconds
+between first and last arrivals, with no sequence or timestamp discontinuity.
+The VITA header was 0x1c600168 excluding the count nibble, class 0x534c02e4.
+Each 1,440-byte datagram contained 176 little-endian float pairs and a trailer.
+The median, p99 and maximum host intervals were 3.665, 4.338 and 5.699 ms.
+Peak magnitude was 639.4 in uncalibrated units. Do not feed that directly
+to the normalized simulation, infer ADC headroom or use it as a power bound.
+
+Replay only a local file with one unsigned big-endian 64-bit host monotonic
+nanosecond timestamp, one unsigned big-endian 32-bit byte length, then the
+complete UDP payload per record. Use the following command from the root.
+
+```sh
+"$B/main/aetherpd_bench" iq "$CAPTURE"
+```
+
+Validate the original datagram before dividing it into 128-pair DSP blocks.
+A block spanning packets retains the first arrival for the age check. Never
+pad the final incomplete block or carry it into another session. The first
+capture produced 576,224 pairs, 4,501 complete blocks and 96 residual pairs.
+An independent extraction of the complete pairs matched the decoded output
+SHA-256 43965bd603742ae58c09b94c82ec51e1b7af2693742a2ecee4682a1bb31de283.
+Deleting a packet, repeating one, truncating a record or delaying completion
+of a partial block beyond 25 ms each failed replay.
+
+A separate receive-only registration with underlying_mode=RAW returned six
+stream IDs. Matching the owned slice to its panadapter allowed a temporary
+USB → PDRX → USB transition. The client observed 938 rx_stream_in_id packets,
+all on UDP source port 4993, class 0x534c03e3, type 1 and 1,052 bytes.
+The host median, p99 and maximum intervals were 5.325, 6.099 and 7.260 ms.
+There were no count gaps. Radio timestamps varied by more than half a
+24 kHz sample on 530 of 937 intervals. The DAX IQ half-sample rule cannot
+be used as a waveform arrival test. The client restored USB, removed its
+panadapter and registration and confirmed the initial receive resource counts.
+This proves only RX ingress. It does not establish TX timing, complex return
+acceptance, TX filter bandwidth or RF safety.
