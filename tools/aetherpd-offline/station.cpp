@@ -344,7 +344,7 @@ public:
         QJsonObject owed{{"radio", m_plan["radio"]}, {"antennaSwitch", m_plan["antennaSwitch"]},
             {"auto", port.value("auto")}, {"source", port.value("source")}, {"band", port.value("band")},
             {"rxant", port.value("rxant")}, {"txant", port.value("txant")},
-            {"timeout", m_objects["interlock"].value("timeout")},
+            {"mhz", QString::number(m_mhz, 'f', 6)}, {"timeout", m_objects["interlock"].value("timeout")},
             {"rfpower", m_objects["transmit"].value("rfpower")},
             {"tunepower", m_objects["transmit"].value("tunepower")},
             {"max_power_level", m_objects["transmit"].value("max_power_level")},
@@ -397,7 +397,6 @@ public:
         if (lock.value("timeout").toInt() != m_timeoutMs) { return "the radio's time limit is not set"; }
         if (tx.value("max_power_level").toInt() != kCeilingW) { return "the radio's power limit is not set"; }
         if (tx.value("rfpower").toInt() > kCeilingW) { return "power setting"; }
-        if (m_objects["radio"].value("full_duplex_enabled") != "1") { return "no full duplex"; }
         if (m_objects["apd"].value("enable") != "0") { return "the radio's own predistortion is on"; }
         if (sliceField("txant") != "ANT1" || sliceField("tx") != "1" || sliceField("mode") != "PD"
             || std::abs(sliceField("RF_frequency").toDouble() - m_mhz) > 1e-6) {
@@ -468,6 +467,22 @@ public:
         }
     }
 
+    // The radio tells everybody but the one who set it.
+    static QString duplexSeen(const QString& radio)
+    {
+        QString seen;
+        Link other;
+        other.onStatus = [&](const QString& line) {
+            if (const Fields f = fieldsOf(line); line.startsWith("radio ") && f.contains("full_duplex_enabled")) {
+                seen = f.value("full_duplex_enabled");
+            }
+        };
+        other.open(radio, 4992);
+        other.must("sub radio all");
+        for (const qint64 end = nowMs() + 1500; nowMs() < end && seen.isEmpty();) { other.pump(20); }
+        return seen;
+    }
+
     void askSwitch()
     {
         const Fields one = switchPort(1);
@@ -510,7 +525,9 @@ public:
         }
         m_audio = {k["audio"].toString("tones"), k["learnSec"].toDouble(), {}, 0, unsigned(7 + number), 0, .5};
         if (m_audio.kind == "speech") { m_audio.wav = readWav(k["wav"].toString()); }
-        if (number > 1) { waitMs(30000 - (nowMs() - m_lastEnd) + 200); }
+        // A new process gets no credit for the time before it.
+        if (number > 1 || m_plan["coldEvidence"].toString().isEmpty()) { waitMs(30000 - (nowMs() - m_lastEnd) + 200); }
+        need(duplexSeen(m_plan["radio"].toString()) == "1", "no full duplex");
         need(m_objects["interlock"].value("state") == "READY", "the interlock is not ready");
         reset();
         freshTelemetry();
@@ -518,6 +535,10 @@ public:
         const auto proof = observe();
         need(m_wrong.isEmpty(), m_wrong);
         need(m_watts < .1, "there is RF already");
+        // Last of all: a journal without a key after it cannot be taken up again.
+        if (const QString evidence = m_plan["coldEvidence"].toString(); number == 1 && !evidence.isEmpty()) {
+            need(exposure.confirmCold(nowMs(), evidence, true), "the exposure journal does not start");
+        }
         const BenchExposure::Limits limits{.durationMs = std::min(m_timeoutMs + 1500, 10000), .reserveMs = kReserveMs,
             .timeoutMs = m_timeoutMs, .maxAgeMs = kReserveMs, .frequencyHz = m_mhz * 1e6, .forwardW = kCeilingW,
             .reflectedW = 1, .swr = 1.5};
@@ -626,13 +647,11 @@ public:
         need(QDateTime::fromString(m_plan["notAfter"].toString(), Qt::ISODate) > QDateTime::currentDateTimeUtc(),
              "the plan has run out");
         BenchExposure exposure(m_plan["journal"].toString(), nowMs());
+        m_lastEnd = nowMs();
         prepareStation();
         registerWaveform();
         setMode("PD");
         freshTelemetry();
-        if (const QString evidence = m_plan["coldEvidence"].toString(); !evidence.isEmpty()) {
-            need(exposure.confirmCold(nowMs(), evidence, m_watts < .1), "the exposure journal does not start");
-        }
         note("plan", {{"keys", keys}, {"usedMs", exposure.exposureMs()}});
         for (int i = 0; i < keys.size(); ++i) { key(i + 1, keys[i].toObject(), exposure); }
     }
@@ -683,25 +702,49 @@ public:
             const QString state = m_objects["interlock"].value("state");
             need(state == "RECEIVE" || state == "READY", "the radio is transmitting");
         }
-        radio->must("interlock timeout=" + owed["timeout"].toString());
-        radio->must("transmit set rfpower=" + owed["rfpower"].toString());
-        radio->must("transmit set tunepower=" + owed["tunepower"].toString());
-        radio->must("transmit set max_power_level=" + owed["max_power_level"].toString());
-        radio->must("radio set full_duplex_enabled=" + owed["full_duplex"].toString());
+        if (radio == &own) {
+            // The power settings belong to a band, and take a slice on it to set.
+            radio->must("client start_persistence off");
+            radio->must("client gui");
+            radio->must("sub slice all");
+            const QString pan = radio->must("display panafall create x=100 y=100").split(',').first();
+            radio->settle(700);
+            m_slice = sliceOn(pan.startsWith("0x") ? pan : "0x" + pan);
+            radio->must(QStringLiteral("slice tune %1 %2").arg(m_slice).arg(owed["mhz"].toString()));
+            radio->must(QStringLiteral("slice set %1 tx=1").arg(m_slice));
+            radio->settle(500);
+        }
+        QStringList failed;
+        const auto put = [&](Link& link, const QString& command) {
+            try {
+                const auto [code, body] = link.ask(command);
+                if (code.toInt(nullptr, 16) != 0) { failed += command + ' ' + code; }
+            } catch (const Stop& stop) { failed += stop.why; }
+        };
+        put(*radio, "interlock timeout=" + owed["timeout"].toString());
+        // The limit before the powers under it.
+        put(*radio, "transmit set max_power_level=" + owed["max_power_level"].toString());
+        put(*radio, "transmit set rfpower=" + owed["rfpower"].toString());
+        put(*radio, "transmit set tunepower=" + owed["tunepower"].toString());
+        put(*radio, "radio set full_duplex_enabled=" + owed["full_duplex"].toString());
         Link ag;
         ag.open(owed["antennaSwitch"].toString(), 9007);
         ag.settle(300);
-        ag.ask(owed["auto"].toString() == "1"
-            ? QStringLiteral("port set 1 auto=1 source=AUTO")
-            : QStringLiteral("port set 1 auto=0 source=%1 band=%2 rxant=%3 txant=%4").arg(owed["source"].toString(),
-                  owed["band"].toString(), owed["rxant"].toString(), owed["txant"].toString()));
+        // The antennas first: taking up a source does not change them back.
+        put(ag, QStringLiteral("port set 1 auto=0 source=MANUAL band=%1 rxant=%2 txant=%3").arg(
+            owed["band"].toString(), owed["rxant"].toString(), owed["txant"].toString()));
+        put(ag, owed["auto"].toString() == "1" ? QStringLiteral("port set 1 auto=1 source=AUTO")
+                                               : "port set 1 auto=0 source=" + owed["source"].toString());
         ag.settle(300);
         radio->settle(400);
+        const QString duplex = duplexSeen(owed["radio"].toString());
+        if (duplex != owed["full_duplex"].toString()) { failed += "full duplex is " + duplex; }
         const QString port = ag.ask("port get 1", 60).second;
         note("restored", {{"port", port}, {"timeout", m_objects["interlock"].value("timeout")},
             {"rfpower", m_objects["transmit"].value("rfpower")},
             {"max_power_level", m_objects["transmit"].value("max_power_level")},
-            {"full_duplex", m_objects["radio"].value("full_duplex_enabled")}});
+            {"full_duplex", duplex}, {"failed", failed.join("; ")}});
+        need(failed.isEmpty(), "not all of it was restored");
     }
 
 private:
