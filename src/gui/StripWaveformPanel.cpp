@@ -280,7 +280,9 @@ void StripWaveformPanel::addZoom()
 
     const auto apply = [this, value](int percent) {
         m_waveform->setAmplitudeZoom(percent / 100.0f);
-        value->setText(QStringLiteral("%1x").arg(percent / 100.0, 0, 'f', 1));
+        const QString text = QStringLiteral("%1x").arg(percent / 100.0, 0, 'f', 1);
+        value->setText(text);
+        m_zoomSlider->setAccessibleDescription(text);  // the slider itself says 170
     };
     m_zoomSlider->setValue(rxSettings().value(QStringLiteral("zoomPercent")).toInt(170));
     apply(m_zoomSlider->value());
