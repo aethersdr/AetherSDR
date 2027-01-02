@@ -55,6 +55,7 @@ struct Radio : PanControlFixture {
         });
         FlexSetupStatusTestPeer::deliver(radio, QStringLiteral("license feature"),
             {{"name", "div_esc"}, {"enabled", licensed ? "1" : "0"}});
+        status(QStringLiteral("radio"), {{"model", "FLEX-8600"}});
         publish(kPan, QStringLiteral("0x42000000"));
         status(QStringLiteral("display pan %1").arg(kPan), {{"center", "7.2"}, {"rxant", "ANT1"}});
         slice(0, true);
@@ -172,6 +173,8 @@ private slots:
         QVERIFY(r.model.reasonAgainst().contains(QStringLiteral("ANT1")));
         r.status(QStringLiteral("slice 3"), {{"rxant", "ANT2"}});
         r.status(QStringLiteral("display pan %1").arg(kPan), {{"daxiq_channel", "2"}});
+        QCOMPARE(r.model.reasonAgainst(), QString());  // set, but nobody receives it
+        r.stream(2, 0x20000009, kPan);
         QVERIFY(r.model.reasonAgainst().contains(QStringLiteral("DAX IQ 2")));
     }
 

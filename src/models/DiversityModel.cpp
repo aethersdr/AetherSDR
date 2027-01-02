@@ -384,7 +384,7 @@ QList<int> DiversityModel::freeChannels() const
     // From the top: C-QUAM and WFM use channel 1.
     QList<int> free;
     const DaxIqModel& iq = m_radio.daxIqModel();
-    for (int channel = DaxIqModel::NUM_CHANNELS; channel >= 1; --channel) {
+    for (int channel = m_radio.capabilities().maxDaxIqChannels; channel >= 1; --channel) {
         if (!iq.stream(channel).exists && !iq.createPending(channel)) { free.append(channel); }
     }
     return free;
@@ -466,8 +466,11 @@ QString DiversityModel::reasonFor(const SliceModel* slice) const
     if (!pan) { return tr("The slice has no panadapter."); }
     if (externalReceiverOn(slice->panId())) { return tr("A KiwiSDR plays on this panadapter."); }
     if (pan->rxAntenna() == second->rxAntenna()) { return tr("Both receivers are on %1.").arg(pan->rxAntenna()); }
-    if (pan->daxiqChannel() != 0) {
-        return tr("DAX IQ %1 is in use on this panadapter.").arg(pan->daxiqChannel());
+    // The radio sends a panadapter's IQ on one channel only. One that is set but
+    // that nobody receives is free.
+    if (const int channel = pan->daxiqChannel(); channel != 0
+        && (!freeChannels().contains(channel) || m_radio.panHasIqStream(pan->panId(), channel))) {
+        return tr("This panadapter's IQ is already received on DAX IQ %1.").arg(channel);
     }
     if (freeChannels().size() < 2) { return tr("Two free DAX IQ channels are needed."); }
     if (m_radio.panadapters().size() >= m_radio.maxPanadapters()
@@ -541,7 +544,9 @@ void DiversityModel::start(SliceModel* slice)
     const int run = m_run;
     QMetaObject::invokeMethod(m_worker, [worker = m_worker, run] { worker->start(run); });
 
-    const QList<int> free = freeChannels();
+    QList<int> free = freeChannels();
+    // The one set already, or the second antenna's could get the same.
+    if (const auto set = free.indexOf(m_pan->daxiqChannel()); set > 0) { free.move(set, 0); }
     DaxIqModel& iq = m_radio.daxIqModel();
     for (int i = 0; i < 2; ++i) {
         m_channels[i] = free[i];
