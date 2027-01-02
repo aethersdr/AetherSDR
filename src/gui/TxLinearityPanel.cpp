@@ -265,9 +265,12 @@ QWidget* TxLinearityPanel::buildHead()
 QWidget* TxLinearityPanel::buildPredistortion()
 {
     m_pdRow = new QWidget(this);
-    auto* row = new QHBoxLayout(m_pdRow);
-    row->setContentsMargins(0, 0, 0, 0);
+    auto* col = new QVBoxLayout(m_pdRow);
+    col->setContentsMargins(0, 0, 0, 0);
+    col->setSpacing(3);
+    auto* row = new QHBoxLayout;
     row->setSpacing(4);
+    col->addLayout(row);
     const auto button = [&](const QString& text, const char* name) {
         auto* b = new QPushButton(text, m_pdRow);
         b->setObjectName(QLatin1String(name));
@@ -287,7 +290,8 @@ QWidget* TxLinearityPanel::buildPredistortion()
     m_pdCopy->setAccessibleName(tr("Copy the AetherPD details"));
     m_pdText = label(m_pdRow, tr("AetherPD status"));
     m_pdText->setObjectName(QStringLiteral("aetherPdStatus"));
-    row->addWidget(m_pdText, 1);
+    row->addStretch(1);
+    col->addWidget(m_pdText);
     connect(m_pdOn, &QPushButton::clicked, this, [this](bool on) {
         if (m_pd) { m_pd->setOn(on); }
         updatePredistortion();   // also after a refusal

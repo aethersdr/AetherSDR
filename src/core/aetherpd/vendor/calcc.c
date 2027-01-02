@@ -1944,13 +1944,18 @@ void pscc (int channel, int size, double* tx, double* rx)
 				a->c_y_pin_valid = 0; a->c_y_pin_ema = 1.0; a->c_pin_cycle = 0;
 				a->s_y_pin_valid = 0; a->s_y_pin_ema = 0.0; a->s_pin_cycle = 0;
 				a->scheck_valid = 0;
+				/* AetherPD: three rejected fits say nothing against the curve in use.
+				 * Start the averages over and keep it, once per good fit. */
+				if (a->ctrl.reset || a->ctrl.bs_count != 3)
+				{
+					if (!a->ctrl.turnon)
+						if (InterlockedBitTestAndReset(&a->ctrl.running, 0))
+							ReleaseSemaphore(a->SemsPSCorr[0], 1, 0);
+					a->info[14] = 0;
+					a->ctrl.bs_count = 0;
+				}
 				a->ctrl.reset = 0;
-				if (!a->ctrl.turnon)
-					if (InterlockedBitTestAndReset(&a->ctrl.running, 0))
-						ReleaseSemaphore(a->SemsPSCorr[0], 1, 0);
-				a->info[14] = 0;
 				a->ctrl.env_maxtx = 0.0;
-				a->ctrl.bs_count = 0;
 				if (a->ctrl.turnon)
 					a->ctrl.state = LTURNON;
 				else if (a->ctrl.automode || a->ctrl.mancal)
@@ -2018,6 +2023,7 @@ void pscc (int channel, int size, double* tx, double* rx)
 				{
 					a->ctrl.state = LRESET;
 					a->info[6] |= 2;
+					a->ctrl.bs_count = 0;
 				}
 				else if (a->ctrl.count >= 5 * a->rate)
 				{
@@ -2066,6 +2072,7 @@ void pscc (int channel, int size, double* tx, double* rx)
 						{
 							a->ctrl.state = LRESET;
 							a->info[6] |= 2;
+							a->ctrl.bs_count = 0;
 						}
 						else
 						{
@@ -2073,7 +2080,7 @@ void pscc (int channel, int size, double* tx, double* rx)
 							a->ctrl.state = LDELAY;
 						}
 					}
-					else if (++(a->ctrl.bs_count) >= 3)
+					else if (++(a->ctrl.bs_count) == 3 || a->ctrl.bs_count >= 6)
 						a->ctrl.state = LRESET;
 					else if (InterlockedAnd (&a->mox, 1))
 						a->ctrl.state = LSETUP;

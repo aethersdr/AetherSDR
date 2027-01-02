@@ -37,6 +37,11 @@ values explicitly. No raw capture or credentials are needed in a public issue.
 - [ ] Obtain station-specific authorization for each configuration change. First
       verify RX resource ownership, reversible borrowing on a single SCU, another
       client's changes, cancel, disconnect and recovery without keying.
+- [ ] After that approval, run the app's models without transmitting:
+      `AETHER_SETTINGS_DIR=<empty dir> aetherpd_product <radio> <MHz> <sampler input>`.
+      It changes the slice's mode, filter and antenna, full duplex and the microphone
+      choice, and puts them back. It contains no call that transmits. Return its
+      output with the addresses removed. "WRONG" lines are the useful ones.
 - [ ] Establish from the exact hardware and firmware whether XVTR is a protected,
       independent receive path during TX. Document its limits and permitted sampler
       connection. Unknown protection or routing stops the test.

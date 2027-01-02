@@ -1,5 +1,127 @@
 # Desktop AetherPD • RFC [8438](https://github.com/aethersdr/AetherSDR/issues/8438)
 
+## Status, January 2, 2027
+
+Desktop AetherPD is in the app, for a FlexRadio on the local network and for
+Linux builds. It was measured on one FLEX-8600 at a 5 W setting into a dummy
+load, without an amplifier. **The product's own controls have not been on the
+air**: the RF runs used the bench program `aetherpd_station` with the same worker
+and corrector. The sections after this one are the record of how it got here.
+
+### How it works
+
+| Part | File | Does |
+| --- | --- | --- |
+| Corrector | `src/core/aetherpd/DesktopPd` over December's C core | SSB modulator with the operator's transmit filter, speech limiter, delay search, equalizer, curve fits, fade to uncorrected |
+| Worker | `src/core/backends/flex/FlexPdWorker` | One thread with the socket: answers the radio every 5.3 ms, and demodulates the receive side |
+| Session | `src/core/backends/flex/FlexDesktopPd` | Registers the RAW waveform (mode `AEPD`), hides that mode from the app, follows the interlock status on the connection's own thread |
+| Seam | `core/backends/Predistortion.h`, `capabilities().desktopPredistortion` | Typed requests and one status signal. No wire text above it |
+| Rules | `src/models/AetherPDModel` | When it may run, what ends it, what it forgets. Nothing is stored: it is off after every start and every connection |
+| Feedback | `TxLinearityModel::holdForPredistortion` | The sampler receiver of the TX Linearity check, shared with it. Closing the window leaves it running |
+
+It never keys. It answers between the radio's `TRANSMITTING` and
+`UNKEY_REQUESTED` of this client's own transmissions, and not for a tune carrier.
+
+It refuses to start, and goes off, while the radio's APD is on, a `RAD2` or
+native `PD` slice is open, the microphone is not the PC's, or the mode is not USB
+or LSB. It never changes the APD setting. A change of frequency, power, antenna,
+amplifier or tuner state drops what was learned. Lost, late or overloaded
+feedback fades to uncorrected audio in 5 ms and starts over. Turned off during a
+transmission, it finishes that one uncorrected first.
+
+### Measured on a FLEX-8600 (firmware 4.3.19.42208)
+
+7.15 MHz, 5 W setting, dummy load, sampler on RX_A, 192 kHz I/Q, amplifier in
+standby. 710 and 1900 Hz tones, dBc per tone, lower / upper. The wattmeter showed
+2.8 to 3.1 W and an SWR up to 1.07; whether it shows average or peak is not
+established.
+
+| Case | IMD3 | IMD5 | IMD7 | IMD9 |
+|---|---|---|---|---|
+| USB uncorrected | −29.0 / −28.1 | −42.9 / −43.3 | −56 / −58 | −73 / −72 |
+| USB, learned in that key | −50.4 / −48.9 | −60.6 / −50.4 | −65 / −66 | **−56 / −58.5** |
+| USB, next key of 3 s | −47.9 / −48.2 | −64.4 / −51.6 | −62 / −65 | **−57 / −60** |
+| LSB uncorrected | −28.4 / −28.9 | −43.8 / −43.4 | | −73 / −71 |
+| LSB, learned in that key | −49.5 / −48.8 | −50.7 / −60.5 | | **−60 / −57.5** |
+| LSB, next key of 3 s | −49.2 / −46.5 | −51.6 / −64.1 | | |
+
+- IMD3 is 17.6 to 21.4 dB better. December's on-radio version gained 16 to 27 dB at the same setting.
+- **IMD9 got 12 to 17 dB worse.** The bench drove the speech peaks up to the drive
+  ceiling, so the corrected peaks were clipped. The limiter that now stops 0.8 dB
+  lower ended this in the simulation. It has not been measured on the radio.
+- The corrected tones were 0.3 to 0.4 dB stronger, which adds to the change.
+- The delay was 98.6, 100.5 and 99.1 ms in three sessions. The worst answer took
+  0.13 ms, and the longest gap between two requests was 8.5 ms.
+- The radio ended a transmission by its own 3 s limit at 3.004 s. After an unkey
+  the interlock was READY in about 40 ms.
+- The RAW path passes the drive within about 3 dB out to 6 kHz on both sides.
+  The radio's transmit filter is not in it. That answers the RFC's upper edge.
+- **Speech is inconclusive.** The sampler's noise, about −40 dBc in 3 kHz, hid the
+  spill, and there was only one fit in 8.5 s.
+- That the curve of the key before was in use is shown by the figures of the 3 s
+  keys only; the status was read after the key had ended.
+
+Receive only, through the app's own models (`aetherpd_product`): turning it on,
+bypass, a new filter, USB to LSB, a new frequency, AM ending it, off, and a
+disconnect while it is on. Each time the radio went back to its own mode, antenna
+and full duplex. In RAW the radio ignores `filt`, so the worker applies the
+slice's filter: the level is within 0.6 dB of the radio's own USB.
+
+### Simulated after the limiter
+
+`aetherpd_bench live`, strongest product of any order: −34.0 dBc uncorrected,
+−48 to −52 dBc corrected over cold, next key, a gap and an unnoticed slip, and
+unchanged after the path changed.
+
+Seven of eight runs on January 2 first failed: the next key started uncorrected.
+The December code drops the curve in use after three rejected fits in a row, and
+steady tones give it little to fit the phase with. A rejected fit says nothing
+against the curve in use. It now starts the averages over and keeps the curve
+once; three more rejections without a good fit, or the collapse guard, still drop
+it. Eight of eight runs passed after that. This is the one change in `calcc.c`
+that alters its behavior. The December replay is identical with it (relative
+difference of the curves 0.0). The RF runs above are older than this change.
+
+### Qualification matrix
+
+| | Simulated | Replay of radio I/Q | Receive only | Exciter RF | Amplifier RF |
+|---|---|---|---|---|---|
+| FLEX-8600, USB and LSB | yes | yes | yes | bench program, 5 W | no |
+| FLEX-8600, speech | yes | no | | inconclusive | no |
+| Product controls, FLEX-8600 | session scenario | | yes | no | no |
+| FLEX-6300 | no | no | kit only | no | no |
+| Other models | no | no | no | no | no |
+
+Only the 8600 is marked `measured` in the capability. On any other model the app
+says that it was not measured.
+
+### What is missing
+
+1. RF through the product's controls: keyed by the operator, with a real
+   microphone, the borrowed receiver and its antenna switch at each key.
+2. IMD9 on the radio with the new limiter, and speech with a quieter sampler.
+3. An amplifier. Its output has to be measured independently first.
+4. ANT2 with RX_B, other bands, other models, 10 W and above.
+5. A new delay on a later key of the same session was not provoked on the air.
+6. macOS and Windows. The fitting thread uses POSIX calls; the capability says
+   that those builds do not contain it.
+7. The radio's own voice recordings (DVK) do not pass through the computer.
+   Playing one is refused while AetherPD is on.
+
+### Running the checks
+
+```sh
+cmake --build "$B" --target desktop_pd_test pd_bench_exposure_test aetherpd_product aetherpd_station
+"$B/aetherpd_bench" live       # keys one after another, gaps, slips, a changed path
+"$B/aetherpd_bench" worker     # the thread and its socket on this computer
+"$B/aetherpd_bench" session    # status lines in, commands and answers out
+AETHER_SETTINGS_DIR=<empty dir> "$B/aetherpd_product" <radio> <MHz> <sampler>   # receive only, real radio
+```
+
+`aetherpd_station` reads a plan and listens. It transmits only with `--transmit`,
+at the plan's station and until the plan's expiry, and journals its exposure. It
+is written for one station's antenna switch and wattmeter and is no general tool.
+
 ## January 1, 2027 continuation of the AetherPD session primer
 
 The [maintainer decision](https://github.com/aethersdr/AetherSDR/issues/8438#issuecomment-8300750997)
@@ -140,7 +262,7 @@ These tests exercise proposed state transitions. TxLinearityModel remains the
 sole live owner. Before integration, arbitrate its lease and crash recovery with
 this session and fence pan, slice and client generations including same-ID reuse.
 
-Every desktop RF cell is unqualified. Unknown includes firmware, waveform mic and
+As of January 1; the matrix at the top is newer. Every desktop RF cell is unqualified. Unknown includes firmware, waveform mic and
 RAW support, simultaneous TX sampling, available receivers, rate, FDX, input and
 recovery unless specifically recorded. M variants need their own measurements.
 
@@ -192,7 +314,7 @@ is possible. Record any missing evidence and continue independent work.
 
 ### Outstanding integration
 
-There is no live TX producer or radio registration in this milestone. RAW uses
+(January 1. The status at the top replaces this list.) There is no live TX producer or radio registration in this milestone. RAW uses
 the candidate type-1 offline fixture, not a demonstrated network profile. A
 20.652852 ms simulated stall initially returned stale output. The regression
 now closes the stream at one missed 128/24000 s slot. Validate real arrival,
@@ -237,8 +359,8 @@ claim. These synthetic tests use no radio and never emit a datagram.
 
 ## Standalone bench and provenance
 
-Only tests/tests.cmake registers the bench. AetherSDR, aetherd and aethercore
-neither compile nor link this experiment. The fixture drives the existing
+Only tests/tests.cmake registers the bench. Since January 2 aethercore contains
+the corrector, the worker and the session on Linux. The fixture drives the existing
 TxVoiceProcessor once per PC capture block, using 24 kHz duplicated mono
 float input, its 48 kHz processing island and 24 kHz stereo int16 output.
 Unity mic gain and no optional processors are selected for the reference.
