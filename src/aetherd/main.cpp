@@ -384,10 +384,10 @@ int main(int argc, char* argv[])
         return 1;
     }
 #ifdef HAVE_WEBSOCKETS
-    const auto displays = AetherSDR::control::modelDisplayProvider(&radioSession.radioModel());
+    const auto remoteDisplays = AetherSDR::control::modelDisplayProvider(&radioSession.radioModel());
     for (RemoteControlServer* remote : {secureServer.get(), tailnetServer.get()}) {
         if (!remote) { continue; }
-        remote->setDisplayProvider(displays);
+        remote->setDisplayProvider(remoteDisplays);
         if (!remote->startServing()) {
             QTextStream(stderr) << "aetherd: cannot start the remote client service\n";
             return 1;
