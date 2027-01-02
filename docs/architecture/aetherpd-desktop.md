@@ -46,9 +46,11 @@ established.
 | LSB, next key of 3 s | −49.2 / −46.5 | −51.6 / −64.1 | | |
 
 - IMD3 is 17.6 to 21.4 dB better. December's on-radio version gained 16 to 27 dB at the same setting.
-- **IMD9 got 12 to 17 dB worse.** The bench drove the speech peaks up to the drive
-  ceiling, so the corrected peaks were clipped. The limiter that now stops 0.8 dB
-  lower ended this in the simulation. It has not been measured on the radio.
+- **IMD9 got 12 to 17 dB worse.** A likely cause, not a shown one: the bench drove
+  the peaks up to the drive ceiling, so the corrected peaks were clipped. A limiter
+  now stops 0.8 dB lower. The simulation does not measure IMD9, and its IMD7 still
+  ends up to 14 dB above the uncorrected −75 dBc. Nothing newer was measured on
+  the radio.
 - The corrected tones were 0.3 to 0.4 dB stronger, which adds to the change.
 - The delay was 98.6, 100.5 and 99.1 ms in three sessions. The worst answer took
   0.13 ms, and the longest gap between two requests was 8.5 ms.
@@ -67,10 +69,19 @@ disconnect while it is on. Each time the radio went back to its own mode, antenn
 and full duplex. In RAW the radio ignores `filt`, so the worker applies the
 slice's filter: the level is within 0.6 dB of the radio's own USB.
 
+### What ends it, injected offline
+
+Status lines were fed to the app's models while AetherPD was on, idle and during a
+transmission, 18 cases. The radio's APD switched on elsewhere and a change to the
+radio's own microphone release it at once. A new `RAD2` or `PD` slice and another
+mode release it at the next status, 0.1 s later. Another power, antenna or frequency
+drops what was learned, and another transmit filter moves it. An amplifier or tuner
+change was not injected. The radio's APD was not switched for this.
+
 ### Simulated after the limiter
 
 `aetherpd_bench live`, strongest product of any order: −34.0 dBc uncorrected,
-−48 to −52 dBc corrected over cold, next key, a gap and an unnoticed slip, and
+−48 to −53 dBc corrected over cold, next key, a gap and an unnoticed slip, and
 unchanged after the path changed.
 
 Seven of eight runs on January 2 first failed: the next key started uncorrected.
@@ -79,8 +90,8 @@ steady tones give it little to fit the phase with. A rejected fit says nothing
 against the curve in use. It now starts the averages over and keeps the curve
 once; three more rejections without a good fit, or the collapse guard, still drop
 it. Eight of eight runs passed after that. This is the one change in `calcc.c`
-that alters its behavior. The December replay is identical with it (relative
-difference of the curves 0.0). The RF runs above are older than this change.
+that alters its behavior. The December replay still gives identical curves,
+but it has no such streak and so does not test the change. The RF runs above are older than this change.
 
 ### Qualification matrix
 

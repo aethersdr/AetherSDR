@@ -42,6 +42,7 @@ values explicitly. No raw capture or credentials are needed in a public issue.
       It changes the slice's mode, filter and antenna, full duplex and the microphone
       choice, and puts them back. It contains no call that transmits. Return its
       output with the addresses removed. "WRONG" lines are the useful ones.
+      If the computer's firewall blocks the DAX IQ stream, most lines say WRONG: check that first.
 - [ ] Establish from the exact hardware and firmware whether XVTR is a protected,
       independent receive path during TX. Document its limits and permitted sampler
       connection. Unknown protection or routing stops the test.

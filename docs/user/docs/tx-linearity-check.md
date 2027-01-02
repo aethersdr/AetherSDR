@@ -244,7 +244,7 @@ Good to know:
 
 - You can close the TX Linearity window. AetherPD goes on.
 - AetherPD makes the signal itself, with your transmit filter. Your audio still goes through AetherTX. The radio's own speech processor and equalizer are not in the path.
-- It sends at the power you set, and leaves 0.8 dB free at the peaks for the correction.
+- Your average power can be a little different with AetherPD on. Look at your wattmeter, and don't raise the power to make up for it.
 - The two-tone test and the radio's recorded messages (DVK) are not available while it is on, because the radio makes those after AetherPD.
 - Changing to a mode other than USB or LSB turns it off.
 
