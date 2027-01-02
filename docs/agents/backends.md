@@ -73,7 +73,9 @@ tool's `--check` on every PR and fails naming the signal you missed.
   and that remains correct. The remote-engine backend
   ([`docs/aetherd-remote-backend.md`](../aetherd-remote-backend.md), family
   `aetherd`) is not that adapter: it is a radio family whose "radio" is a
-  remote aetherd, feeding the same models as every other family.
+  remote aetherd, feeding the same models as every other family. It maps
+  supported receive meters to typed definitions and leased, converted
+  `receiveMetersReady` samples. Overload observations confer no gain authority.
 - The Flex PTT hardware evidence covers FLEX-6700 firmware 4.2.18.41174; do
   not claim other models were tested
   ([`docs/aetherd-flex-ptt-stop-evidence.md`](../aetherd-flex-ptt-stop-evidence.md)).

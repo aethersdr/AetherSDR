@@ -9,6 +9,8 @@
 #include "gui/VfoWidget.h"
 
 #include <QApplication>
+#include <QLabel>
+#include <algorithm>
 #include <QSignalSpy>
 #include <QPainter>
 #include <QFontMetricsF>
@@ -37,6 +39,24 @@ private slots:
         MeterViewController::instance().setSmartMtr(true);
         MeterViewController::instance().setShowExtremes(false);
         MeterViewController::instance().setShowValues(DisplaySettings::MeterValues::None);
+    }
+
+    void withdrawnLevel()
+    {
+        PaintCountingVfo vfo;
+        vfo.setSignalLevel(-82);
+        const auto labels = vfo.findChildren<QLabel*>();
+        const auto found = std::find_if(labels.begin(), labels.end(), [](const QLabel* label) {
+            return label->text() == "-82 dBm";
+        });
+        QVERIFY(found != labels.end());
+        vfo.clearSignalLevel();
+        QCOMPARE((*found)->text(), QStringLiteral("—"));
+        QVERIFY((*found)->accessibleName().contains("unavailable"));
+        QVERIFY((*found)->accessibleDescription().contains("No recent"));
+        vfo.setSignalLevel(-99);
+        QVERIFY((*found)->accessibleDescription().isEmpty());
+        QCOMPARE((*found)->text(), QStringLiteral("-99 dBm"));
     }
 
     void barWithoutValueLabelsDoesNotInvalidateOverlay_data()

@@ -1,6 +1,8 @@
 #pragma once
 
 #include "core/backends/RadioCapabilities.h"
+#include "core/backends/FrontEndOverload.h"
+#include "core/backends/MeterDef.h"
 #include "core/backends/SliceDelta.h"
 
 #include <QJsonObject>
@@ -16,6 +18,17 @@ namespace AetherSDR::aetherd {
 
 // "7" -> 7; nullopt for anything that is not a canonical non-negative integer.
 [[nodiscard]] std::optional<int> canonicalSliceId(const QString& id);
+
+struct RemoteMeter {
+    MeterDef definition;
+    std::optional<float> value;
+    int ageMs;
+    qint64 observation; // -1 for peers without sample identity
+};
+
+[[nodiscard]] std::optional<int> canonicalMeterId(const QString& id);
+[[nodiscard]] std::optional<RemoteMeter> remoteMeterFrom(int index, const QJsonObject& resource);
+[[nodiscard]] std::optional<FrontEndOverload> overloadFrom(const QJsonObject& value);
 
 // The full slice state the model needs, including the fields its receive gates
 // read (panId, audio gain and mute, AGC). txSlice is always false: a remote

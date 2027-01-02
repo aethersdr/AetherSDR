@@ -367,6 +367,13 @@ until clear/reconnect. This is a latest-value diagnostic projection, not lossles
   otherwise null. SWR additionally uses MeterModel's existing sample/power
   validity gate; stale/inapplicable SWR is never a healthy-looking ratio.
 
+- Optional `sample.observation` identifies an accepted source sample. It is
+  absent before the first sample. This positive integer runs from 1 through
+  2^53 − 1 and wraps to 1. It is local to the adapter and shared across its
+  meters, including reused IDs. Gaps are normal. Age-only publications keep
+  the same number. Two observations can have identical age and value. Older
+  readers can ignore this field and older senders can omit it.
+
 The adapter retains one latest sample per admitted meter, publishes at most
 every 100 ms, and refreshes liveness on unchanged samples. Metadata changes
 invalidate old samples (including units); identical definitions do not. Clear,

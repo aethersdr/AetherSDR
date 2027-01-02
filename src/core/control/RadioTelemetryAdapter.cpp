@@ -208,6 +208,11 @@ void RadioTelemetryAdapter::sample(int index, float value)
     const qint64 receiptAge = m_radio->meterModel().valueAgeMs(index);
     if (receiptAge < 0) { return; }
     it->sample = value;
+    // Distinguish equal observations from re-publication of cached data.
+    // Keep the counter exact for JSON readers across definition and radio reuse.
+    constexpr qint64 kMaxObservation = (qint64{1} << 53) - 1;
+    m_observation = m_observation == kMaxObservation ? 1 : m_observation + 1;
+    it->observation = m_observation;
     // Queueing in the engine must not restart freshness in the daemon view.
     it->sampledAt = now() - std::min(receiptAge, qint64(kStaleAfterMs + 1));
 }
@@ -230,6 +235,8 @@ void RadioTelemetryAdapter::flush()
             {QStringLiteral("sample"), QJsonObject{{QStringLiteral("known"), meter.sample.has_value()},
                 {QStringLiteral("fresh"), fresh}, {QStringLiteral("valid"), valid},
                 {QStringLiteral("ageMs"), age},
+                {QStringLiteral("observation"), meter.sample ? QJsonValue(meter.observation)
+                                                             : QJsonValue(QJsonValue::Undefined)},
                 {QStringLiteral("value"), valid ? QJsonValue(*meter.sample) : QJsonValue(QJsonValue::Null)}}}};
         m_store->upsert({QStringLiteral("meter"), m_sessionId, QString::number(it.key())}, value);
     }

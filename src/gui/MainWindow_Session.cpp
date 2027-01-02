@@ -1469,6 +1469,10 @@ void MainWindow::wireRadioModel()
 {
     // ── Wire up radio model ────────────────────────────────────────────────
     connect(&m_radioModel, &RadioModel::connectionStateChanged, this, [this](bool connected) {
+        if (connected && m_connPanel
+            && !m_connPanel->expectsPanadapterFrames(m_radioModel.lastRadioInfo().serial)) {
+            finishPanadapterConnectionAnimation();
+        }
         if (!connected) {
             m_pendingDisplayWrites.flush();
             // No automatic reconnect follows, so nothing depends on the account.

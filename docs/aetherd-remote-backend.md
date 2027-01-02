@@ -109,8 +109,10 @@ define, and the far engine's `capabilities` decide what is offered.
 two paths. On `wss://` it checks the presented certificate's SHA-256 against
 the stored fingerprint (any mismatch fails closed, with the reason shown, and
 nothing is sent); on `ws://` it applies the WireGuard check above. It then sends
-`hello` with the token, and subscribes to `radioSession`, `slice` and
-`panadapter`.
+`hello` with the token, and subscribes to `radioSession`, `slice`, `panadapter`,
+`meter` and `frontEndOverload` in one snapshot. If an earlier engine rejects a
+telemetry selector or the complete baseline is too large, retry without
+overload, then without meters. Other errors end the connection.
 
 **The token on the connect path.** `RadioModel::populateFamilyParams()` is
 synchronous, because the auto-reconnect timer calls it, while a keychain read
@@ -166,7 +168,11 @@ a test, see *Tests*):
      intent per resource. Tuning stays smooth at 50 updates a second, and the
      session is never closed for rate.
 4. **Resync.** `resource.resyncRequired` triggers a fresh snapshot, charged
-   to the client bucket. A skipped sequence number is not a gap: the engine
+   to the client bucket. The desktop discards pending replies, retries and
+   unsent tuning intents. A receiver ID can be reused while events are
+   missing, so replaying a queued write could retune a different receiver.
+   The new snapshot restores the engine's tuning. A skipped sequence number
+   is not a gap: the engine
    coalesces a resource's queued events to its newest complete value
    (`ControlSession::enqueueCoalesced`), so sequences rise but skip. An event
    whose sequence does not rise is stale and ignored. A `resource.changed` event for a new
@@ -182,6 +188,30 @@ a test, see *Tests*):
   `displayObserved`. `DisplayObservation` is the Flex-shaped report, and
   RadioModel applies it only inside an observation session open for its status
   epoch (`docs/agents/backends.md`, *Display status observations*).
+
+- **meter** supplies at most 64 observations. Project SLC LEVEL by slice
+  (dBm or relative dBFS), RAD +13.8A in Volts and RAD or TX- PATEMP in degC.
+  An ambiguous route has no reading. A limited catalogue can omit instruments.
+  Publish `meterDefined` before the first leased `receiveMetersReady` batch.
+  Revoke the lease and emit `meterRemoved` on expiry, replacement or withdrawal.
+  Instrument support is separate from sample freshness. A resync can repeat
+  an unsupported definition at the same revision. A resource explicitly
+  removed by the engine must have a newer revision to return.
+- **frontEndOverload** carries the converter level and automatic gain status
+  through `frontEndOverloadChanged`. This offers no gain controls or transmit
+  authority. The desktop's automatic gain indicator requires gain control.
+
+The desktop subtracts the reported age from local receipt time. Signal
+strength expires at 1,500 ms. The engine considers a sample fresh through
+2,000 ms. Some radios report temperature and voltage only every 2–2.4 s.
+The desktop holds the last valid reading for those two instruments for at
+most 3,000 ms, without refreshing its timestamp. Qualified model reads
+still use 1,500 ms. A withdrawn instrument clears immediately.
+The optional `sample.observation` distinguishes steady input from cached
+data. Without it an unchanged reading can expire until a different value
+arrives. A repeated observation never extends the deadline. No polling is
+needed. One-way network delay and a radio replacement that produces no
+observable identity or lifecycle change cannot be inferred from v1 events.
 
 Seam verbs become protocol methods:
 
@@ -205,6 +235,8 @@ capability is absent (#5554: no capability without a verb behind it).
 
 **No spectrum, no audio** in this slice. The panadapter carries the engine's
 center, bandwidth and RF gain, but no frames, and there is no receive audio.
+For a paired LAN or Tailnet entry the connection animation ends on the
+connected signal. Direct radios still wait for the first display frame.
 Both wait for the binary data plane: step 4 of RFC #3849, numbered step 5 in
 [`aetherd-headless-engine-design.md`](aetherd-headless-engine-design.md) §10.
 The radio list labels the entry so the operator knows.

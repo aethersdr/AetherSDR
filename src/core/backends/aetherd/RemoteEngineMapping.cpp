@@ -3,7 +3,9 @@
 #include <QJsonArray>
 #include <QSet>
 
+#include <bit>
 #include <cmath>
+#include <limits>
 #include <optional>
 
 namespace AetherSDR::aetherd {
@@ -50,6 +52,93 @@ std::optional<int> canonicalSliceId(const QString& id)
     const int value = id.toInt(&ok);
     if (!ok || value < 0 || QString::number(value) != id) { return std::nullopt; }
     return value;
+}
+
+std::optional<int> canonicalMeterId(const QString& id)
+{
+    const auto index = canonicalSliceId(id);
+    if (!index || *index > 65535) { return std::nullopt; }
+    return index;
+}
+
+std::optional<RemoteMeter> remoteMeterFrom(int index, const QJsonObject& resource)
+{
+    if (index < 0 || index > 65535 || resource.value("id").toString() != QString::number(index)) {
+        return std::nullopt;
+    }
+    const QJsonObject d = resource.value("definition").toObject();
+    const auto validText = [&d](const QString& key, qsizetype limit) {
+        const QJsonValue value = d.value(key);
+        const QString text = value.toString();
+        if (!value.isString() || text.size() > limit || !text.isValidUtf16()) { return false; }
+        for (const char32_t c : text.toUcs4()) {
+            if (QChar::category(c) == QChar::Other_Control
+                || QChar::category(c) == QChar::Other_Format) { return false; }
+        }
+        return true;
+    };
+    const qint64 sourceIndex = d.value("sourceIndex").toInteger(-1);
+    if (sourceIndex < 0 || sourceIndex > std::numeric_limits<quint32>::max()
+        || !validText("source", 32) || !validText("name", 32)
+        || !validText("unit", 16) || !validText("description", 128)
+        || !d.value("minimum").isDouble() || !d.value("maximum").isDouble()) {
+        return std::nullopt;
+    }
+    MeterDef def{index, d.value("source").toString(), std::bit_cast<int>(quint32(sourceIndex)),
+                 d.value("name").toString(), d.value("unit").toString(),
+                 d.value("minimum").toDouble(), d.value("maximum").toDouble(),
+                 d.value("description").toString(), {}};
+    if (!std::isfinite(def.low) || !std::isfinite(def.high) || def.low > def.high) {
+        return std::nullopt;
+    }
+    const bool level = def.source == "SLC" && def.name == "LEVEL" && def.sourceIndex >= 0
+        && (def.unit == "dBm" || def.unit == "dBFS");
+    const bool supply = def.source == "RAD" && def.name == "+13.8A" && def.unit == "Volts";
+    const bool temperature = (def.source == "RAD" || def.source == "TX-")
+        && def.name == "PATEMP" && def.unit == "degC";
+    if (!level && !supply && !temperature) { return std::nullopt; }
+
+    // Match MeterModel's signed 16-bit physical ranges before narrowing.
+    const double scale = level ? 128.0 : supply ? 256.0 : 64.0;
+    const QJsonObject sample = resource.value("sample").toObject();
+    const bool known = sample.value("known").toBool();
+    const bool fresh = sample.value("fresh").toBool();
+    const bool valid = sample.value("valid").toBool();
+    const int age = sample.value("ageMs").toInt(-2);
+    const QJsonValue value = sample.value("value");
+    const qint64 observation = sample.value("observation").toInteger(-1);
+    if (!sample.value("known").isBool() || !sample.value("fresh").isBool()
+        || !sample.value("valid").isBool() || age < -1 || age > 2001
+        || known != (age >= 0) || fresh != (known && age <= 2000) || valid != fresh
+        || (sample.contains("observation")
+            && (!known || observation <= 0 || observation > 9'007'199'254'740'991LL))
+        || (valid ? (!value.isDouble() || !std::isfinite(value.toDouble())
+                     || value.toDouble() < -32768.0 / scale || value.toDouble() > 32767.0 / scale)
+                  : !value.isNull())) {
+        return std::nullopt;
+    }
+    return RemoteMeter{def, valid ? std::optional<float>(float(value.toDouble())) : std::nullopt,
+                       age, observation};
+}
+
+std::optional<FrontEndOverload> overloadFrom(const QJsonObject& value)
+{
+    const QString name = value.value("level").toString();
+    const QJsonObject gain = value.value("autoGain").toObject();
+    const int offset = gain.value("offsetDb").toInt(-1);
+    // The supported automatic gain range spans -12 through +48 dB.
+    constexpr int kMaxOffsetDb = 60;
+    if (offset < 0 || offset > kMaxOffsetDb || !gain.value("armed").isBool()) {
+        return std::nullopt;
+    }
+    FrontEndLevel level;
+    if (name == "unobserved") { level = FrontEndLevel::Unobserved; }
+    else if (name == "clean") { level = FrontEndLevel::Clean; }
+    else if (name == "marginal") { level = FrontEndLevel::Marginal; }
+    else if (name == "hot") { level = FrontEndLevel::Hot; }
+    else if (name == "atFloor") { level = FrontEndLevel::AtFloor; }
+    else { return std::nullopt; }
+    return FrontEndOverload{level, gain.value("armed").toBool(), offset, {}};
 }
 
 QString resourceKey(const QString& type, const QString& radioSession, const QString& id)

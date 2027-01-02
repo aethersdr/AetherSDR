@@ -44,7 +44,7 @@ public:
     QSize minimumSizeHint() const override { return m_geometry.sizing.minimum; }
 
     // Calibrated reading only; a relative RF reading has no dBm equivalent.
-    float levelDbm() const { return m_relativeLevel ? std::numeric_limits<float>::quiet_NaN() : m_levelDbm; }
+    float levelDbm() const { return m_relativeLevel || m_levelWithdrawn ? std::numeric_limits<float>::quiet_NaN() : m_levelDbm; }
 
     // Reading as S-units string (e.g. "S7", "S9+20").
     QString sUnitsText() const;
@@ -91,6 +91,7 @@ public:
 public slots:
     // Update the displayed RX level (S-meter dBm).
     void setLevel(float dbm);
+    void clearLevel();
     void setRelativeLevel(std::optional<float> dbfs, int receiverId, const QString& unavailableReason = {});
     bool relativeLevel() const { return m_relativeLevel; }
     void setReceiveMeterReading(
@@ -200,6 +201,7 @@ private:
     bool m_backgroundCacheValid{false};
     QTimer m_accessibilityTimer;
     QString m_lastAccessibleValue;
+    bool m_levelWithdrawn = false;
     bool m_relativeLevel = false;
     bool m_relativeValid = false;
     QString m_relativeUnavailableReason;

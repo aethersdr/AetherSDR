@@ -1892,6 +1892,14 @@ void MainWindow::wireVfoTelemetry(VfoWidget* vfo, SliceModel* s)
     // Feed S-meter per-slice — only this VFO's slice level
     const int sid = s->sliceId();
     const QPointer<VfoWidget> vfoPtr(vfo);
+    const auto clearMissingLevel = [this, vfo, sid] {
+        if (!m_radioModel.meterModel().sLevelForSlice(sid)
+            && (!m_kiwiSdrManager || m_kiwiSdrManager->assignedProfileForSlice(sid).isEmpty())) {
+            vfo->clearSignalLevel();
+        }
+    };
+    connect(&m_radioModel.meterModel(), &MeterModel::meterRemoved, vfo, clearMissingLevel);
+    connect(&m_radioModel.meterModel(), &MeterModel::metersCleared, vfo, clearMissingLevel);
     connect(&m_radioModel.meterModel(), &MeterModel::sLevelChanged,
             vfo, [this, vfoPtr, sid](int sliceIndex, float dbm) {
         if (sliceIndex == sid
@@ -1900,14 +1908,16 @@ void MainWindow::wireVfoTelemetry(VfoWidget* vfo, SliceModel* s)
             deferReceivePresentation(
                 ReceivePresentationSource::Flex,
                 ReceivePresentationSurface::Meter,
-                [this, vfoPtr, sid, dbm]() {
+                [this, vfoPtr, sid, dbm, revision = m_radioModel.meterModel().liveSignalRevision(sid)]() {
                     if (!vfoPtr
                         || (m_kiwiSdrManager
                             && !m_kiwiSdrManager
                                     ->assignedProfileForSlice(sid).isEmpty())) {
                         return;
                     }
-                    vfoPtr->setSignalLevel(dbm);
+                    if (revision && m_radioModel.meterModel().liveSignalRevision(sid) == revision) {
+                        vfoPtr->setSignalLevel(dbm);
+                    }
                 },
                 QString::number(sid));
         }
@@ -3112,6 +3122,7 @@ void MainWindow::onSliceRemoved(int id)
                 RadioSliceSelectionSource::TopologyFallback);
         } else {
             m_activeSliceId = -1;
+            refreshActiveSignalLevel();
             if (m_ax25HfPacketDecodeDialog)
                 m_ax25HfPacketDecodeDialog->setAttachedSlice(nullptr);
             refreshMiniPanFollow();   // no active slice → blank the mini-pan readout/passband
@@ -7257,10 +7268,68 @@ void MainWindow::openPowerGeniusSetup()
     PowerGeniusSetupDialog::open(&m_pgxlConn, radios, transmitting, this);
 }
 
+void MainWindow::presentActiveSignalLevel(std::optional<float> dbm)
+{
+    if (m_appletPanel) {
+        auto* meter = m_appletPanel->sMeterWidget();
+        if (dbm) {
+            meter->setLevel(*dbm);
+        } else {
+            meter->clearLevel();
+        }
+    }
+#ifdef HAVE_HIDAPI
+    m_tmate2SmeterDbm = dbm.value_or(-140.0f);
+    updateTMate2Display();
+    updateTMate2Indicators();
+#endif
+}
+
+void MainWindow::refreshActiveSignalLevel()
+{
+    // A receiver change also resets the old peak and any Kiwi or dBFS state.
+    presentActiveSignalLevel(std::nullopt);
+    if (m_activeSliceId < 0 || !m_appletPanel) { return; }
+    auto* meter = m_appletPanel->sMeterWidget();
+    if (m_kiwiSdrManager && !m_kiwiSdrManager->assignedProfileForSlice(m_activeSliceId).isEmpty()) {
+        meter->setReceiveMeterReading(KiwiSdrProtocol::meterUnavailable(
+            KiwiSdrProtocol::MeterSource::Unknown, tr("Waiting for KiwiSDR meter data")));
+        return;
+    }
+    const auto& meters = m_radioModel.meterModel();
+    const MeterDef* def = meters.meterDef(meters.findMeter("SLC", "LEVEL", m_activeSliceId));
+    if (def && def->unit == "dBFS") {
+        meter->setRelativeLevel(meters.relativeLevelForSlice(m_activeSliceId), m_activeSliceId,
+                                def->unavailableReason);
+    } else if (const auto level = meters.sLevelForSlice(m_activeSliceId)) {
+        presentActiveSignalLevel(level);
+    }
+}
+
 void MainWindow::wireMeters()
 {
     auto* relativeTimer = new QTimer(this);
     relativeTimer->setInterval(100);
+    // Withdrawal emits no replacement sample. Clear each surface independently.
+    const auto clearMissingReadings = [this] {
+        const auto& meters = m_radioModel.meterModel();
+        if (!meters.hasPaTemp() && m_hasPaTempTelemetry) {
+            m_hasPaTempTelemetry = false;
+            updatePaTempLabel();
+        }
+        if (!meters.hasSupplyVoltage() && m_supplyVoltLabel) {
+            m_supplyVoltLabel->setText(QStringLiteral("—"));
+        }
+        if (m_appletPanel && !meters.sLevelForSlice(m_activeSliceId)
+            && (!m_kiwiSdrManager || m_kiwiSdrManager->assignedProfileForSlice(m_activeSliceId).isEmpty())) {
+            const MeterDef* def = meters.meterDef(meters.findMeter("SLC", "LEVEL", m_activeSliceId));
+            if (!def || def->unit != "dBFS") {
+                presentActiveSignalLevel(std::nullopt);
+            }
+        }
+    };
+    connect(&m_radioModel.meterModel(), &MeterModel::meterRemoved, this, clearMissingReadings);
+    connect(&m_radioModel.meterModel(), &MeterModel::metersCleared, this, clearMissingReadings);
     const auto updateKpa500Drive = [this] {
         if (m_appletPanel && m_appletPanel->kpa500Applet()) {
             m_appletPanel->kpa500Applet()->updateRadioDrive(
@@ -7272,7 +7341,10 @@ void MainWindow::wireMeters()
     connect(&m_radioModel, &RadioModel::connectionStateChanged, this, updateKpa500Drive);
     updateKpa500Drive();
     connect(relativeTimer, &QTimer::timeout, this, [this] {
-        if (!m_appletPanel) { return; }
+        if (!m_appletPanel || m_activeSliceId < 0
+            || (m_kiwiSdrManager && !m_kiwiSdrManager->assignedProfileForSlice(m_activeSliceId).isEmpty())) {
+            return;
+        }
         auto* meter = m_appletPanel->sMeterWidget();
         const auto& meters = m_radioModel.meterModel();
         const MeterDef* def = meters.meterDef(meters.findMeter("SLC", "LEVEL", m_activeSliceId));
@@ -7292,7 +7364,8 @@ void MainWindow::wireMeters()
             deferReceivePresentation(
                 ReceivePresentationSource::Flex,
                 ReceivePresentationSurface::Meter,
-                [this, sliceIndex, dbm]() {
+                [this, sliceIndex, dbm,
+                 revision = m_radioModel.meterModel().liveSignalRevision(sliceIndex)]() {
                     if (!m_appletPanel
                         || sliceIndex != m_activeSliceId
                         || (m_kiwiSdrManager
@@ -7301,12 +7374,9 @@ void MainWindow::wireMeters()
                                     .isEmpty())) {
                         return;
                     }
-                    m_appletPanel->sMeterWidget()->setLevel(dbm);
-#ifdef HAVE_HIDAPI
-                    m_tmate2SmeterDbm = dbm;
-                    updateTMate2Display();
-                    updateTMate2Indicators();
-#endif
+                    if (revision && m_radioModel.meterModel().liveSignalRevision(sliceIndex) == revision) {
+                        presentActiveSignalLevel(dbm);
+                    }
                 },
                 QString::number(sliceIndex));
         }

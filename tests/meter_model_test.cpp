@@ -2439,6 +2439,17 @@ int main(int argc, char** argv)
         report("unit change cannot reinterpret an old relative sample", !model.sLevelForSlice(7));
         model.updateValueByName("SLC", "LEVEL", -73, 7);
         report("calibrated meter still publishes dBm", model.sLevelForSlice(7) == -73 && absoluteReadings == 1);
+        const quint64 delayed = model.liveSignalRevision(7);
+        model.defineMeter(relative);
+        model.updateValueByName("SLC", "LEVEL", -85, 7);
+        report("a newer sample or repeated definition preserves delayed presentation",
+               delayed && model.liveSignalRevision(7) == delayed && model.sLevelForSlice(7) == -85);
+        model.removeMeter(relative.index);
+        report("withdrawal cancels delayed presentation", !model.liveSignalRevision(7));
+        model.defineMeter(relative);
+        model.updateValueByName("SLC", "LEVEL", -73, 7);
+        report("reusing an ID and value cannot revive a withdrawn sample",
+               model.liveSignalRevision(7) && model.liveSignalRevision(7) != delayed);
         model.clear();
         report("disconnect clears relative RF", !model.relativeLevelForSlice(7));
     }

@@ -245,8 +245,29 @@ void SMeterWidget::setFaceTheme(AnalogMeterFaceTheme theme)
     update();
 }
 
+void SMeterWidget::clearLevel()
+{
+    if (m_levelWithdrawn) { return; }
+    m_receiveMeterReadingActive = false;
+    m_relativeLevel = false;
+    m_levelWithdrawn = true;
+    updateDescription();
+    m_levelDbm = m_peakDbm = m_peakHoldDbm = m_peakHoldDecayStartDbm =
+        static_cast<float>(m_geometry.rxScale.minimumDbm);
+    m_peakHoldTimerRunning = false;
+    m_peakDecay.stop();
+    m_peakReset.stop();
+    if (!m_transmitting) {
+        m_needleAnimation.stop();
+        m_needleFraction = m_targetNeedleFraction = 0;
+        update();
+        scheduleAccessibleValue();
+    }
+}
+
 void SMeterWidget::setLevel(float dbm) // a11y-check: skip -- settled update is timer-throttled
 {
+    m_levelWithdrawn = false;
     m_relativeLevel = false;
     updateDescription();
     if (!m_peakReset.isActive()) { m_peakReset.start(); }
@@ -292,6 +313,7 @@ void SMeterWidget::setRelativeLevel(std::optional<float> dbfs, int receiverId, c
     const bool reset = !m_relativeLevel || receiverId != m_relativeReceiver || !valid;
     const float value = valid ? *dbfs : -120.0f;
     if (reset) { m_peakDbm = value; m_peakHoldDbm = value; m_peakHoldTimerRunning = false; }
+    m_levelWithdrawn = false;
     m_relativeLevel = true; m_relativeValid = valid; m_relativeReceiver = receiverId;
     updateDescription();
     m_receiveMeterReadingActive = false;
@@ -310,6 +332,7 @@ void SMeterWidget::setReceiveMeterReading(
     const KiwiSdrProtocol::MeterReading& reading)
 {
     m_relativeLevel = false;
+    m_levelWithdrawn = false;
     updateDescription();
     if (!m_peakReset.isActive()) { m_peakReset.start(); }
     m_receiveMeterReading = reading;
@@ -488,6 +511,7 @@ void SMeterWidget::mirrorReadings(const SMeterWidget& live, bool transmitting)
 
     const bool sourceChanged = m_relativeLevel != live.m_relativeLevel
         || m_relativeReceiver != live.m_relativeReceiver;
+    m_levelWithdrawn = live.m_levelWithdrawn;
     m_relativeLevel = live.m_relativeLevel;
     m_relativeValid = live.m_relativeValid;
     m_relativeReceiver = live.m_relativeReceiver;
@@ -664,6 +688,7 @@ void SMeterWidget::animateNeedle()
 
 bool SMeterWidget::usesUnavailableRxMeter() const
 {
+    if (m_levelWithdrawn) { return true; }
     if (m_relativeLevel) { return !m_relativeValid; }
     return m_receiveMeterReadingActive
         && !(m_receiveMeterReading.valid
@@ -1726,6 +1751,7 @@ void SMeterWidget::updateDescription()
              "not at the antenna.")
         : QString();
     const QString description = !detail.isEmpty() ? detail
+        : m_levelWithdrawn ? tr("No recent signal sample for this receiver")
         : !m_relativeLevel ? tr("Signal strength meter, shows S-units or TX power")
         : m_relativeUnavailableReason.isEmpty()
             ? tr("Relative RF peak FFT bin in dBFS; uncalibrated, not dBm or audio level")

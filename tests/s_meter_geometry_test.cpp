@@ -1,5 +1,6 @@
 ﻿#include "TestSettingsProfile.h"
 #include "core/AppSettings.h"
+#include "core/KiwiSdrProtocol.h"
 #include "core/ThemeManager.h"
 #include "gui/AnalogMeterFaceTheme.h"
 #include "models/RadioSwrValidityFilter.h"
@@ -1066,6 +1067,32 @@ int main(int argc, char** argv)
     expect(accessible
                && accessible->text(QAccessible::Value).contains(QStringLiteral("S0")),
            "accessible S-meter value describes the calibrated reading");
+    {
+        AetherSDR::SMeterWidget signal;
+        signal.setLevel(-60);
+        signal.clearLevel();
+        expect(signal.accessibleValueText().contains("unavailable") && std::isnan(signal.levelDbm()),
+               "withdrawal clears the calibrated value and accessible reading");
+        expect(signal.accessibleDescription().contains("No recent"), "withdrawal explains the blank meter");
+        signal.setRelativeLevel(-45, 2, {});
+        signal.clearLevel();
+        expect(!signal.relativeLevel() && std::isnan(signal.levelDbm()),
+               "an empty receiver cannot inherit a relative reading");
+        AetherSDR::KiwiSdrProtocol::MeterReading kiwi;
+        kiwi.capability = AetherSDR::KiwiSdrProtocol::MeterCapability::CalibratedSndMeter;
+        kiwi.valid = true;
+        kiwi.hasDbm = true;
+        kiwi.dbm = -77;
+        signal.setReceiveMeterReading(kiwi);
+        expect(signal.levelDbm() == -77, "the Kiwi receiver has a calibrated reading");
+        signal.clearLevel();
+        expect(signal.accessibleDescription().contains("No recent") && std::isnan(signal.levelDbm()),
+               "an empty receiver cannot inherit Kiwi meter state");
+        signal.setLevel(-92);
+        expect(!signal.accessibleDescription().contains("No recent"), "new data clears the withdrawal reason");
+        expect(signal.levelDbm() == -92 && signal.accessibleValueText().contains("-92"),
+               "a fresh calibrated reading replaces the unavailable state");
+    }
     testAccessibilityAnnouncements();
     testRadioSwrValidityFilter();
     testRadioSwrValidityFilterAdaptsToSustainedLowerPower();
