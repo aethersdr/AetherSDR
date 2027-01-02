@@ -1247,6 +1247,9 @@ MainWindow::MainWindow(QWidget* parent)
     m_aetherAgc->setSliceSource([this] { return activeSlice(); });
     m_diversity = new DiversityModel(m_radioModel, this);
     m_diversity->setSliceSource([this] { return activeSlice(); });
+    m_diversity->setLevelMatch({[this](bool on) { m_audio->setStereoLevelMatch(on); },
+                                [this] { m_audio->restartStereoLevelMatch(); },
+                                [this] { return double(m_audio->stereoLevelMatchLeftDb()); }});
     connect(m_diversity, &DiversityModel::changed, this, [this] {
         const QString shown = m_diversity->isSecondShown() ? m_diversity->panId() : QString();
         for (PanadapterModel* pan : m_radioModel.panadapters()) {

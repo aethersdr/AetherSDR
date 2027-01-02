@@ -12,6 +12,7 @@
 #include "models/SliceModel.h"
 
 #include <QJsonObject>
+#include <QScopeGuard>
 
 #include <algorithm>
 #include <atomic>
@@ -31,6 +32,9 @@ constexpr qint64 kEscEchoMs = 1000;     // a report from before our ESC on or of
 constexpr qint64 kBehindMs = 5000;      // then the computer is too slow for it
 constexpr double kSecondWidthMhz = 0.2;
 constexpr int kTickMs = 100;
+constexpr int kLevelNoteMs = 15000;
+// A new pair, or one without ESC again, still gets its volume and L/R from us.
+constexpr int kLevelSettleMs = 1000;
 constexpr qint64 kPairMs = 500;         // two S-meter readings of one moment, at most this far apart
 constexpr qint64 kLevelEveryMs = 50;
 constexpr double kSameSpotMhz = 0.01;   // further away it is another station
@@ -195,7 +199,16 @@ DiversityModel::DiversityModel(RadioModel& radio, QObject* parent)
     connect(&m_radio, &RadioModel::aboutToDisconnect, this, [this] { setOn(false); });
     connect(&m_radio.meterModel(), &MeterModel::sLevelChanged, this, &DiversityModel::noteLevel);
     connect(&m_radio, &RadioModel::sliceAdded, this, &DiversityModel::watchEsc);
-    for (SliceModel* slice : m_radio.slices()) { watchEsc(slice); }
+    connect(&m_radio, &RadioModel::sliceAdded, this, &DiversityModel::watchSound);
+    for (SliceModel* slice : m_radio.slices()) { watchEsc(slice); watchSound(slice); }
+    m_levelTick.setInterval(kTickMs);
+    connect(&m_levelTick, &QTimer::timeout, this, &DiversityModel::followAutoLevel);
+    m_levelNoteTimer.setSingleShot(true);
+    m_levelNoteTimer.setInterval(kLevelNoteMs);
+    connect(&m_levelNoteTimer, &QTimer::timeout, this, [this] {
+        m_levelNote.clear();
+        emit changed();
+    });
     // It would keep the second antenna's panadapter.
     connect(&m_radio, &RadioModel::globalProfileAboutToBeStored, this, [this] { letGo(tr("A profile was saved.")); });
     connect(&m_radio, &RadioModel::panBandAboutToDispatch, this, [this](const QString& panId) {
@@ -267,7 +280,84 @@ void DiversityModel::followPair(SliceModel* main, SliceModel* second)
     m_levelMhz = mhz;
     m_firstLevel.reset();
     m_levels.clear();
+    if (m_leveling && m_match.restart) { m_match.restart(); }
     emit leveled();
+}
+
+void DiversityModel::watchSound(SliceModel* slice)
+{
+    // Only what is asked for here, not what the radio reports, as after a change of band.
+    connect(slice, &SliceModel::receiveAudioRequested, this, [this, slice](const SliceAudioRequest& request) {
+        using Field = SliceAudioRequest::Field;
+        if (!m_leveling || m_matching || m_writing || (request.field != Field::Gain && request.field != Field::Pan)
+            || m_clock.elapsed() - m_levelingSinceMs < kLevelSettleMs) {
+            return;
+        }
+        // Since the last look ESC may have come on, or the pair may be gone.
+        const SliceModel* second = linkedSlice();
+        if (!second || m_on || this->slice()->escEnabled() || (slice != second && slice != this->slice())) { return; }
+        setAutoLevelOn(false);
+        m_levelNote = request.field == Field::Gain ? tr("You changed the volume, so Auto Level let go.")
+                                                   : tr("You changed L/R, so Auto Level let go.");
+        m_levelNoteTimer.start();
+        emit changed();
+    });
+}
+
+void DiversityModel::setAutoLevelOn(bool on)
+{
+    m_levelNote.clear();
+    if (on == m_autoLevel || (on && !reasonAgainstAutoLevel().isEmpty())) { return; }
+    m_autoLevel = on;
+    on ? m_levelTick.start() : m_levelTick.stop();
+    followAutoLevel();
+    emit changed();
+}
+
+void DiversityModel::followAutoLevel()
+{
+    const bool works = m_autoLevel && reasonAgainstAutoLevel().isEmpty();
+    if (works == m_leveling) { return; }
+    m_leveling = works;
+    m_levelingSinceMs = m_clock.elapsed();
+    if (m_match.run) { m_match.run(works); }
+    emit changed();
+}
+
+QString DiversityModel::reasonAgainstAutoLevel() const
+{
+    if (const QString why = reasonAgainstPairing(); !why.isEmpty()) { return why; }
+    const SliceModel* main = slice();
+    const SliceModel* second = linkedSlice();
+    if (!second) { return tr("Turn on DIV first."); }
+    if (m_on || main->escEnabled()) { return tr("Turn off ESC first."); }
+    const auto replaced = [](const SliceModel* one) {
+        return one->externalReceiveReplacementActive() || one->decodedAudioReplacementActive();
+    };
+    if (replaced(main) || replaced(second)) { return tr("Another receiver or decoder plays in place of an antenna."); }
+    if (AppSettings::instance().value(QStringLiteral("PcAudioEnabled"), QStringLiteral("True")).toString()
+        != QLatin1String("True")) {
+        return tr("Turn on PC Audio first.");
+    }
+    const auto heard = [](const SliceModel* one) { return !one->audioMute() && one->audioGain() > 0.0f; };
+    if (!heard(main) || !heard(second)) { return tr("Unmute both antennas first."); }
+    if (std::min(main->audioPan(), second->audioPan()) != 0 || std::max(main->audioPan(), second->audioPan()) != 100) {
+        return tr("Put one antenna fully left and the other fully right first.");
+    }
+    const QList<SliceModel*> slices = m_radio.slices();
+    if (std::any_of(slices.cbegin(), slices.cend(), [&](const SliceModel* other) {
+            return other && other != main && other != second && heard(other);
+        })) {
+        return tr("Mute the other slices first.");
+    }
+    return {};
+}
+
+std::optional<double> DiversityModel::autoLevelDb(bool second) const
+{
+    const SliceModel* one = second ? linkedSlice() : slice();
+    if (!m_leveling || !one || !m_match.leftDb) { return std::nullopt; }
+    return one->audioPan() < 50 ? m_match.leftDb() : -m_match.leftDb();
 }
 
 void DiversityModel::watchEsc(SliceModel* slice)
@@ -326,6 +416,8 @@ void DiversityModel::soundAfterEsc(SliceModel* mainSlice)
             || m_radio.profileLoadRadioStateWritesHeld()) {
             return;
         }
+        m_matching = true;
+        const auto done = qScopeGuard([this] { m_matching = false; });
         second->setAudioGain(main->audioGain());
         if (main && second) { second->setAudioMute(main->audioMute()); }
         // One antenna in each ear, as when DIV is turned on.
@@ -937,7 +1029,11 @@ void DiversityModel::correctOnce(SliceModel* main)
         });
     }
     connect(main, &SliceModel::audioPanChanged, late, [this, slice, done = false](int now) mutable {
-        if (slice && !done && now != m_soundPan) { done = true; slice->setAudioPan(m_soundPan); }
+        if (!slice || done || now == m_soundPan) { return; }
+        done = true;
+        m_matching = true;
+        const auto written = qScopeGuard([this] { m_matching = false; });
+        slice->setAudioPan(m_soundPan);
     });
 }
 

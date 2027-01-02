@@ -58,13 +58,26 @@ AetherRX's **Diversity** page shows how both antennas do. It is there only with 
 - **ESC**: both combined, with the **Phase** and **Gain** you set
 - **Auto ESC**: both combined, with AetherSDR [finding the setting](#auto-esc)
 
-<img src="/img/aetherrx/diversity-levels.png" width="600" alt="AetherRX window on the Diversity page with only DIV lit. At the top left stands ANT1, left ear, S7, at the top right ANT2, right ear, S6, and between them 7 dB, ANT1 stronger. Below, a solid blue line for ANT1 and a dashed gold line for ANT2 show the last 30 seconds, with the gap between them filled in the color of the stronger one. Under the picture it says that ANT1 was the stronger one 73 % of the last 30 seconds." />
+<img src="/img/aetherrx/diversity-levels.png" width="600" alt="AetherRX window on the Diversity page with only DIV lit. At the top left stands ANT1, left ear, S7, at the top right ANT2, right ear, S6, and between them 7 dB, ANT1 stronger. Below, a solid blue line for ANT1 and a dashed gold line for ANT2 show the last 30 seconds, with the gap between them filled in the color of the stronger one. Under the picture are the Auto Level button, which is off, and a line that says ANT1 was the stronger one 73 % of the last 30 seconds." />
 
 *Diversity without ESC: a 20 m conversation on two antennas.*
 
 Without ESC, the page shows the S-meters of both antennas for the last 30 seconds. The gap between the two lines has the color of the stronger one, so you can see them fade at different times. The line of the second antenna is dashed. When you tune further than 10 kHz away, the picture starts over. This needs no DAX IQ channel, and it works with the slices muted. There is a gap in the lines while you transmit.
 
 Stronger isn't always clearer: the S-meter counts noise as well. Trust your ears, or let **Auto ESC** judge how far the signal stands out.
+
+#### Auto Level
+
+One antenna is often louder than the other, which pulls the sound to one side. **Auto Level**, at the bottom left of the page, makes both ears equally loud. It is there while ESC is off.
+
+It measures what you hear in each ear, after the noise reduction. It turns the louder one down and the quieter one up by the same amount, at most 6 dB each, and the page shows by how much. It takes a few seconds to follow, so quick fading stays audible.
+
+- **Only the PC audio changes.** The radio's own speaker and headphones, DAX and the slices' volumes stay as they are. The S-meter picture also shows the antennas as they are
+- **When you change the volume or L/R** of one of the two slices in AetherSDR, Auto Level lets go and your setting stays
+- **It waits**, and the page says why, while a slice is muted, another slice plays too, PC Audio is off, or **L/R** isn't fully left for one antenna and fully right for the other. With ESC on it waits as well, and goes on when you turn ESC off
+- **While you transmit** it steps aside, so the monitor sounds as usual, and then goes on where it was. While one antenna is silent it keeps what it had
+
+Auto Level is off each time you start AetherSDR.
 
 ### ESC controls
 

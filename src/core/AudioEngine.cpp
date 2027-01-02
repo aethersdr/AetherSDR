@@ -6108,11 +6108,22 @@ void AudioEngine::processMixedRxAudioData(const QByteArray& pcm,
                                    static_cast<int>(leveled.size() / kFrameBytes),
                                    m_rxProducerRate.load(), bypassRxChainForTx);
     };
+    // Auto Level on the same source, last: both ears as they are heard.
+    QByteArray matched;
+    const auto match = [&](const QByteArray& data) {
+        if (!aetherAgcSource || !m_levelMatch.isNeeded()) { return false; }
+        matched = data;
+        constexpr qsizetype kFrameBytes = 2 * sizeof(float);
+        return m_levelMatch.process(reinterpret_cast<float*>(matched.data()),
+                                    static_cast<int>(matched.size() / kFrameBytes),
+                                    m_rxProducerRate.load(), bypassRxChainForTx);
+    };
     QByteArray leveledAfterNr;
     const auto writeAudioAndLevel = [this, applyKiwiOutputPan, txPresentationGated, &level,
-                                     &leveledAfterNr, &writeAudio](const QByteArray& processed) {
-        const QByteArray& data = level(AetherAgcStage::Place::AfterNr, processed, leveledAfterNr)
+                                     &leveledAfterNr, &match, &matched, &writeAudio](const QByteArray& processed) {
+        const QByteArray& agcDone = level(AetherAgcStage::Place::AfterNr, processed, leveledAfterNr)
             ? leveledAfterNr : processed;
+        const QByteArray& data = match(agcDone) ? matched : agcDone;
         writeAudio(data, applyKiwiOutputPan);
         if (!txPresentationGated) {
             emit levelChanged(computeRMS(data));
@@ -6304,6 +6315,18 @@ NrMethod AudioEngine::activeNrMethod() const
     if (m_mnrEnabled) return NrMethod::Mnr;
 #endif
     return NrMethod::None;
+}
+
+void AudioEngine::setStereoLevelMatch(bool on)
+{
+    std::lock_guard<std::recursive_mutex> lock(m_dspMutex);
+    m_levelMatch.setEnabled(on);
+}
+
+void AudioEngine::restartStereoLevelMatch()
+{
+    std::lock_guard<std::recursive_mutex> lock(m_dspMutex);
+    m_levelMatch.restart();
 }
 
 void AudioEngine::setAetherAgcEnabled(bool on)
