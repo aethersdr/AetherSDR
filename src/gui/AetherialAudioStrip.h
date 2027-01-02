@@ -117,6 +117,7 @@ signals:
     void monitorPlayClicked();
     void monitorOnAirClicked(bool on);
     void monitorSendClicked();
+    void monitorSendRequested(const TxCoordinator::Request& origin);   // by automation
     void stripHidden();
 
 

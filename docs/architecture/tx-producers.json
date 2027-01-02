@@ -298,6 +298,16 @@
       "activities": []
     },
     {
+      "path": "src/gui/AetherialAudioStrip.cpp",
+      "creates": [
+        "captureProgram"
+      ],
+      "calls": [],
+      "activities": [
+        "Mox"
+      ]
+    },
+    {
       "path": "src/gui/AtuPreTuneDialog.cpp",
       "creates": [
         "captureProgram",

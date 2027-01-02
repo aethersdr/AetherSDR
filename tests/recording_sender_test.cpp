@@ -209,6 +209,15 @@ int main(int argc, char** argv)
         b.sender->toggle();
         check(!b.sender->sending() && !b.sender->notice().isEmpty(), "a filter past the band edge is refused, as for MOX", b.state());
     }
+    // Automation's SEND ends when its permission does.
+    {
+        Bench b;
+        auto bridge = std::make_shared<TxController>(&b.radio);
+        b.sender->toggleFrom(bridge->captureProgram(TxController::Activity::Mox).request());
+        const bool on = QTest::qWaitFor([&] { return b.keyed(); }, 5000);
+        bridge->invalidate();
+        check(on && b.over(), "automation losing its permission unkeys", b.state());
+    }
     // The radio's own keyer, bound but disabled: not in the way.
     {
         Bench b;

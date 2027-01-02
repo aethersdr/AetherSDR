@@ -81,7 +81,16 @@ void RecordingSender::toggle()
     }
 }
 
-void RecordingSender::start()
+void RecordingSender::toggleFrom(const TxCoordinator::Request& origin)
+{
+    if (m_sending) {
+        stop();
+    } else {
+        start(&origin);
+    }
+}
+
+void RecordingSender::start(const TxCoordinator::Request* origin)
 {
     if (!canSend()) {
         return;
@@ -98,7 +107,8 @@ void RecordingSender::start()
         // The route's own key-down skips the band-edge check, which MOX makes.
         const QString routeRefusal = m_keyer.route().startRefusal();
         error = routeRefusal.isEmpty() ? m_radio.voiceTransmitRefusal() : routeRefusal;
-        started = error.isEmpty() && m_keyer.transmitter().start(pcm, error);
+        GeneratedAudioTransmitter& tx = m_keyer.transmitter();
+        started = error.isEmpty() && (origin ? tx.start(pcm, error, *origin) : tx.start(pcm, error));
     }
     if (!started) {
         onFinished(true, error);

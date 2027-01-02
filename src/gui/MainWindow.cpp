@@ -10707,6 +10707,8 @@ void MainWindow::toggleAetherialStrip()
                 m_onAirMonitor.get(), &OnAirMonitor::cancelWaiting);
         connect(m_aetherialStrip, &AetherialAudioStrip::monitorSendClicked,
                 m_recordingSender.get(), &RecordingSender::toggle);
+        connect(m_aetherialStrip, &AetherialAudioStrip::monitorSendRequested,
+                m_recordingSender.get(), &RecordingSender::toggleFrom);
         // Nor does a recording stay on the air without its stop button.
         connect(m_aetherialStrip, &AetherialAudioStrip::stripHidden,
                 m_recordingSender.get(), [this] { m_recordingSender->stop(); });

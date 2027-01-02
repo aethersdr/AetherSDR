@@ -5,6 +5,8 @@
 #include <QObject>
 #include <QString>
 
+#include "core/TxCoordinator.h"
+
 namespace AetherSDR {
 
 class ClientPuduMonitor;
@@ -36,13 +38,16 @@ public:
 
     // The operator's click: starts, or stops.
     void toggle();
+    // The same from automation: admitted under its request, so that losing its
+    // permission or reaching its time limit unkeys.
+    void toggleFrom(const TxCoordinator::Request& origin);
     void stop(const QString& notice = {});
 
 signals:
     void changed();
 
 private:
-    void start();
+    void start(const TxCoordinator::Request* origin = nullptr);
     void watchSlice();
     void onOperatorKeyed();
     void onFinished(bool failed, const QString& reason);

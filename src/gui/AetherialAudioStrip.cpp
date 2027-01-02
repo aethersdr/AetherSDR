@@ -309,7 +309,19 @@ AetherialAudioStrip::AetherialAudioStrip(AudioEngine* engine, QWidget* parent)
     m_monSendBtn = m_tabs->addFooterToggleRow({
         {tr("SEND"), QStringLiteral("aetherTxMonitorSend"), QString(), StageTabBar::Accent::Red},
     }).constFirst();
-    markTxKeying(m_monSendBtn);   // transmits the recording
+    // Transmits the recording. Stopping it needs no transmit permission.
+    registerTxKeyingAction(m_monSendBtn,
+        [this](const std::shared_ptr<TxController>& controller, const QString& action,
+               const QString&) -> TxKeyingAction::Prepared {
+            if (action != QLatin1String("click") && action != QLatin1String("toggle")) { return {}; }
+            const TxCoordinator::Request request = controller
+                ? controller->captureProgram(TxController::Activity::Mox).request()
+                : TxCoordinator::Request{};
+            return [this, request, stop = m_monSendBtn->isChecked()] {
+                if (m_monSendBtn->isChecked() == stop) { emit monitorSendRequested(request); }
+            };
+        },
+        [this](const QString&, const QString&) { return !m_monSendBtn->isChecked(); });
     m_monOnAirBtn = m_tabs->addFooterToggle(tr("ON AIR"), QStringLiteral("aetherTxMonitorOnAir"), QString());
     // The short labels fit the row; the spoken names stay whole words
     // (#4896).
