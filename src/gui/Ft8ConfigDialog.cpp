@@ -126,6 +126,13 @@ QComboBox* makeCombo(const QStringList& options, int current = 0)
     return c;
 }
 
+// Qt draws an empty tick box in a table too dark to see on a dark theme. A light one keeps Qt's own.
+QString ft8TableCheckRules()
+{
+    return detail::canonColour(nullptr, "nested").lightness() < 128
+        ? canonItemCheckRules(QStringLiteral("QTableWidget")) : QString();
+}
+
 // A page: groups stacked in a scroll area.
 QWidget* scrollPage(const QList<QWidget*>& parts)
 {
@@ -157,8 +164,6 @@ public:
         setGeometryKey(QStringLiteral("Ft8CountryNamesDialogGeometry"));
         setAttribute(Qt::WA_DeleteOnClose);
         FramelessResizer::install(this);
-        setMinimumSize(520, 460);
-        resize(600, 640);
         applyCanonSheet(bodyWidget(), [] {
             return ModemChrome::styleSheet(ModemChrome::Scale::Dialog, ModemChrome::Look::Canon)
                    + ft8ConfigRules() + canonScrollBarRules() + canonSpinArrowRules() + canonIndicatorRules();
@@ -255,6 +260,9 @@ public:
         QObject::connect(m_table, &QTableWidget::itemSelectionChanged, this, [this] {
             for (QPushButton* b : m_use) b->setEnabled(m_table->currentRow() >= 0 && !m_table->selectedItems().isEmpty());
         });
+        ensurePolished();
+        setMinimumSize(std::max(520, minimumSizeHint().width()), 460);   // room for the buttons' text
+        resize(std::max(600, minimumWidth()), 640);
         QObject::connect(search, &QLineEdit::textChanged, this, [this](const QString& text) {
             const QString needle = text.trimmed();
             for (int r = 0; r < m_table->rowCount(); ++r) {
@@ -306,7 +314,8 @@ Ft8ConfigDialog::Ft8ConfigDialog(const Ft8ToolConfig& current, const QString& ra
     resize(920, 660);
     applyCanonSheet(bodyWidget(), [] {
         return ModemChrome::styleSheet(ModemChrome::Scale::Dialog, ModemChrome::Look::Canon)
-               + ft8ConfigRules() + canonScrollBarRules() + canonSpinArrowRules() + canonIndicatorRules();
+               + ft8ConfigRules() + canonScrollBarRules() + canonSpinArrowRules() + canonIndicatorRules()
+               + ft8TableCheckRules();
     });
 
     auto* layout = new QVBoxLayout(bodyWidget());
