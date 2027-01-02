@@ -8,6 +8,8 @@
 #include "core/AudioEngine.h"
 
 #include <QHBoxLayout>
+#include <QJsonDocument>
+#include <QJsonObject>
 #include <QLabel>
 #include <QPushButton>
 #include <QSignalBlocker>
@@ -21,6 +23,15 @@ namespace {
 constexpr const char* kWindowStyle =
     "QWidget { background: {{color.background.0}}; color: {{color.text.primary}}; }"
     "QLabel  { background: transparent; color: {{color.text.secondary}}; font-size: 11px; }";
+
+// One object for AetherRX's waveform: {"zoomPercent": 170}.
+constexpr auto kRxSettingsKey = "AetherRxWaveform";
+
+QJsonObject rxSettings()
+{
+    return QJsonDocument::fromJson(
+        AppSettings::instance().value(kRxSettingsKey).toString().toUtf8()).object();
+}
 }
 
 StripWaveformPanel::StripWaveformPanel(AudioEngine* engine, QWidget* parent, StageLook look)
@@ -97,6 +108,7 @@ StripWaveformPanel::StripWaveformPanel(AudioEngine* engine, QWidget* parent, Sta
     }
 
     auto* titleRow = new QHBoxLayout;
+    m_titleRow = titleRow;
     titleRow->setContentsMargins(0, 0, 0, 0);
     titleRow->setSpacing(4);
     titleRow->addWidget(titleBar, 1);
@@ -208,6 +220,7 @@ void StripWaveformPanel::showForRx()
         column->setStretch(0, 0);
         m_waveform->setSizePolicy(QSizePolicy::Preferred, QSizePolicy::Expanding);
         column->setStretch(column->indexOf(m_waveform), 1);
+        addZoom();
     }
     // Restore the RX-side saved zoom window (independent of TX).
     const int savedSec = std::clamp(
@@ -221,6 +234,63 @@ void StripWaveformPanel::showForRx()
     show();
     raise();
     activateWindow();
+}
+
+void StripWaveformPanel::addZoom()
+{
+    if (m_zoomSlider) { return; }
+    m_titleBar->hide();
+
+    const auto label = [this](const QString& text) {
+        auto* l = new QLabel(text, this);
+        ThemeManager::instance().applyStyleSheet(l, QStringLiteral(
+            "QLabel { background: transparent; color: {{color.text.secondary}}; font-size: 10px; }"));
+        return l;
+    };
+    // Range and steps as in the Waveform applet.
+    m_zoomSlider = new QSlider(Qt::Horizontal, this);
+    m_zoomSlider->setObjectName(QStringLiteral("stripWaveformZoomSlider"));
+    m_zoomSlider->setAccessibleName(tr("Waveform zoom"));
+    m_zoomSlider->setToolTip(tr("How tall the waveform is drawn. The sound doesn't change."));
+    m_zoomSlider->setRange(100, 600);
+    m_zoomSlider->setSingleStep(10);
+    m_zoomSlider->setPageStep(50);
+    m_zoomSlider->setFixedHeight(14);
+    stagelight::styleSlider(m_zoomSlider);
+    auto* value = new QLabel(this);
+    value->setFixedWidth(32);
+    value->setAlignment(Qt::AlignRight | Qt::AlignVCenter);
+    ThemeManager::instance().applyStyleSheet(value, QStringLiteral(
+        "QLabel { background: transparent; color: {{color.text.secondary}};"
+        " font-size: 10px; font-weight: bold; }"));
+
+    for (QSlider* slider : {m_zoomSlider, m_windowSlider}) {
+        slider->setMinimumWidth(60);
+        slider->setMaximumWidth(QWIDGETSIZE_MAX);
+        slider->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
+    }
+    int at = m_titleRow->indexOf(m_windowSlider);
+    m_titleRow->insertWidget(at++, label(tr("Zoom")));
+    m_titleRow->insertWidget(at++, m_zoomSlider, 1);
+    m_titleRow->insertWidget(at++, value);
+    m_titleRow->insertSpacing(at++, 10);
+    m_titleRow->insertWidget(at++, label(tr("Window")));
+    m_titleRow->setStretch(at, 1);
+    setTabOrder(m_zoomSlider, m_windowSlider);
+
+    const auto apply = [this, value](int percent) {
+        m_waveform->setAmplitudeZoom(percent / 100.0f);
+        value->setText(QStringLiteral("%1x").arg(percent / 100.0, 0, 'f', 1));
+    };
+    m_zoomSlider->setValue(rxSettings().value(QStringLiteral("zoomPercent")).toInt(170));
+    apply(m_zoomSlider->value());
+    connect(m_zoomSlider, &QSlider::valueChanged, this, [apply](int percent) {
+        apply(percent);
+        QJsonObject settings = rxSettings();
+        settings.insert(QStringLiteral("zoomPercent"), percent);
+        AppSettings::instance().setValue(
+            kRxSettingsKey, QString::fromUtf8(QJsonDocument(settings).toJson(QJsonDocument::Compact)));
+    });
 }
 
 void StripWaveformPanel::syncControlsFromEngine()
