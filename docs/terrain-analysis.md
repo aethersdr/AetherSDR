@@ -77,8 +77,9 @@ do not all pass. The feature stays experimental.
 
 - One direction at a time, along a two-dimensional slice. No trees, buildings or
   ground to the sides.
-- Stacked antennas do not affect each other, which overstates the gain of close
-  spacings.
+- Stacked antennas do not affect each other. Against NEC-2 at a quarter
+  wavelength apart, pairs of dipoles or 3-element Yagis read 1.6 to 2.2 dB too
+  high in phase, and 3.2 to 3.8 dB too low out of phase.
 - Only the forward direction is traced, which matters for a dipole.
 - An antenna's own gain is fixed, and does not follow how a low antenna changes
   near the ground.

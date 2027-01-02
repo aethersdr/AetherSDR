@@ -95,7 +95,7 @@ The map squares stay on your computer, so the same area works again without a do
 - The results don't match every published HFTA example, so the tool is experimental.
 - The terrain is a slice in one direction. Trees, buildings and ground to the sides are left out.
 - Only the forward direction is traced, which matters for a dipole.
-- Stacked antennas are treated as not affecting each other, which overstates the gain of close spacings.
+- Stacked antennas are treated as not affecting each other, so the gain of a close stack can be several dB too high or too low.
 - An antenna's own gain is fixed, and doesn't follow how a low antenna changes near the ground.
 - Angles below 1 degree are not shown.
 - From a high mountain the curve can look jagged, because the real peaks and nulls lie closer together than the 0.25 degree steps.

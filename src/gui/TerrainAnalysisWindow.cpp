@@ -286,8 +286,8 @@ TerrainAnalysisWindow::TerrainAnalysisWindow(RadioModel* radio, QWidget* parent)
         "Experimental: results do not match every published HFTA example. The terrain is a slice "
         "in one direction, with no trees, buildings or ground to the sides. Only the forward "
         "direction is traced, which matters for a dipole. Stacked antennas are treated as not "
-        "affecting each other, which overstates the gain of close spacings. An antenna's own gain "
-        "is fixed, also when it is low. Angles below 1° are not shown."), "note"));
+        "affecting each other, so the gain of a close stack can be several dB too high or too low. "
+        "An antenna's own gain is fixed, also when it is low. Angles below 1° are not shown."), "note"));
 
     // Most results are ready at once: only a wait is worth saying.
     m_wait.setSingleShot(true);
