@@ -115,6 +115,18 @@ StripDiversityPanel::StripDiversityPanel(QWidget* parent)
     connect(m_gain, &ClientCompKnob::valueChanged, this, [this](float v) { setEsc(false, v); });
     foot->addWidget(m_phase);
     foot->addWidget(m_gain);
+    m_level = new QPushButton(tr("Auto Level"));
+    m_level->setObjectName(QStringLiteral("aetherDiversityAutoLevel"));
+    m_level->setAccessibleName(tr("Auto Level"));
+    m_level->setCheckable(true);
+    stagelight::styleToggle(m_level);
+    connect(m_level, &QPushButton::clicked, this, [this](bool on) {
+        if (m_model) {
+            m_model->setAutoLevelOn(on);
+        }
+        refresh();
+    });
+    foot->addWidget(m_level);
     auto* words = new QVBoxLayout;
     words->setSpacing(2);
     m_title = new QLabel;
@@ -227,6 +239,7 @@ void StripDiversityPanel::refresh()
     const bool on = m_model && m_model->isOn();
     // Auto ESC turns the radio's ESC off to play the second antenna alone.
     const bool combining = esc || on;
+    const bool leveling = m_model && m_model->isAutoLevelOn();
     const QString against = m_model ? m_model->reasonAgainst() : tr("Connect a radio first.");
     {
         const QSignalBlocker div(m_div);
@@ -234,6 +247,7 @@ void StripDiversityPanel::refresh()
         const QSignalBlocker automatic(m_auto);
         const QSignalBlocker compare(m_compare);
         const QSignalBlocker show(m_show);
+        const QSignalBlocker level(m_level);
         const QSignalBlocker phase(m_phase);
         const QSignalBlocker gain(m_gain);
         m_div->setChecked(pair);
@@ -241,6 +255,7 @@ void StripDiversityPanel::refresh()
         m_auto->setChecked(on);
         m_show->setChecked(on && m_model->isSecondShown());
         m_compare->setChecked(on && m_model->isComparing());
+        m_level->setChecked(leveling);
         if (slice) {
             m_phase->setValue(slice->escPhaseShift() * kDegrees);
             m_gain->setValue(slice->escGain());
@@ -271,6 +286,11 @@ void StripDiversityPanel::refresh()
         knob->setLit(esc);
         knob->setVisible(combining);
     }
+    const QString againstLevel = m_model ? m_model->reasonAgainstAutoLevel() : tr("Connect a radio first.");
+    // While it waits it can still be turned off.
+    offer(m_level, leveling ? QString() : againstLevel,
+          leveling && !againstLevel.isEmpty() ? tr("Auto Level waits. %1").arg(againstLevel)
+              : tr("Makes both ears equally loud in the PC audio. The slices' volumes stay as they are."));
     m_view->setVisible(combining);
     m_levels->setVisible(!combining);
     const QString first = m_model ? m_model->antenna(false) : QString();
@@ -344,6 +364,19 @@ void StripDiversityPanel::refresh()
         if (!m_levels->balance()) { showLevels(); }
         std::tie(title, detail) = levelWords();
         m_levels->setMessage(detail);
+        const std::optional<double> up[2]{m_model->autoLevelDb(false), m_model->autoLevelDb(true)};
+        if (up[0] && up[1]) {
+            const auto signedDb = [](double db) {
+                const long tenths = std::lround(10.0 * db);
+                return (tenths < 0 ? QString(QChar(0x2212)) : tenths > 0 ? QStringLiteral("+") : QString())
+                    + QString::number(0.1 * std::abs(tenths), 'f', 1);
+            };
+            detail = tr("Auto Level: %1 %2 dB, %3 %4 dB.").arg(first, signedDb(*up[0]), second, signedDb(*up[1]));
+        } else if (leveling) {
+            detail = tr("Auto Level waits. %1").arg(againstLevel);
+        } else if (!m_model->autoLevelNote().isEmpty()) {
+            detail = m_model->autoLevelNote();
+        }
     } else if (!combining) {
         m_levels->setLevels({}, DiversityModel::kLevelsMs);
         m_levels->setMessage(againstPair.isEmpty() ? tr("Turn on DIV to hear both antennas.") : againstPair);

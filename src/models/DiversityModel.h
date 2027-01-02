@@ -81,6 +81,23 @@ public:
     // ESC by hand, or off again. Off ends Auto ESC too, and both antennas play.
     void setEscOn(bool on);
 
+    // Auto Level: without ESC, both ears equally loud in the PC audio. In the
+    // radio it changes only L/R, see putFirstInItsEar(). It waits while the two ears aren't the two antennas,
+    // and lets go when the operator moves the volume or L/R of one of them.
+    struct LevelMatch {
+        std::function<void(bool on)> run;
+        std::function<void()> restart;
+        std::function<double()> leftDb;  // now; the right side gets the opposite
+        std::function<bool()> appSetsSound;  // as SPLIT does: not the operator
+    };
+    void setLevelMatch(LevelMatch match) { m_match = std::move(match); }
+    [[nodiscard]] bool isAutoLevelOn() const { return m_autoLevel; }
+    void setAutoLevelOn(bool on);
+    [[nodiscard]] QString reasonAgainstAutoLevel() const;  // or why it waits
+    // What an antenna is turned up by, while it works.
+    [[nodiscard]] std::optional<double> autoLevelDb(bool second) const;
+    [[nodiscard]] QString autoLevelNote() const { return m_levelNote; }  // why it let go just now
+
     // What the radio's S-meters say of both antennas while ESC is off.
     struct Level {
         qint64 atMs{0};  // steady_clock
@@ -173,6 +190,13 @@ private:
     // The radio leaves the second slice muted at level 50 when ESC goes off.
     void soundAfterEsc(SliceModel* main);
     void watchEsc(SliceModel* slice);
+    void watchSound(SliceModel* slice);
+    void followAutoLevel();
+    QString reasonAgainstTwoEars() const;
+    bool firstInTheMiddle() const;
+    SliceModel* heardPair() const;  // its first slice
+    void putFirstInItsEar();
+    void keepEars(SliceModel* second);
     [[nodiscard]] bool escByOthers() const;
     void sendEsc(double phaseRad, double gain);
     void escChangedByHand();
@@ -208,6 +232,15 @@ private:
     double m_levelMhz{0.0};
     std::optional<std::pair<qint64, float>> m_firstLevel;
     std::deque<Level> m_levels;
+    LevelMatch m_match;
+    QTimer m_levelTick;
+    bool m_autoLevel{false};
+    bool m_leveling{false};   // and it works
+    QList<QPointer<SliceModel>> m_earsKept;  // second slices of the pairs whose L/R stays as it is
+    qint64 m_middleSinceMs{-1};
+    bool m_matching{false};   // soundAfterEsc() or correctOnce() is writing
+    QString m_levelNote;
+    QTimer m_levelNoteTimer;
     bool m_secondAlone{false};
     bool m_secondShown{false};
     bool m_wasShown{false};  // in this run: then its width is no longer ours

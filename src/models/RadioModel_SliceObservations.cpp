@@ -110,6 +110,9 @@ void RadioModel::matchNewDiversityChild(SliceModel* child)
         || parent->decodedAudioReplacementActive()) {
         return;
     }
+    const QPointer<RadioModel> alive(this);
+    m_matchingDiversityChild = true;
+    const auto matched = qScopeGuard([alive] { if (alive) { alive->m_matchingDiversityChild = false; } });
     set([](const SliceModel& from, SliceModel& s) { s.setAudioGain(from.audioGain()); });
     set([](const SliceModel& from, SliceModel& s) { s.setAudioMute(from.audioMute()); });
 }
