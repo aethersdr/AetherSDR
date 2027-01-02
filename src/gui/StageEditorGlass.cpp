@@ -26,7 +26,10 @@ void StageEditorGlass::apply()
 {
     ThemeManager::instance().applyStyleSheet(m_editor, GlassGround::bodyRules(m_editor) + QStringLiteral(
         "QWidget { background: {{color.tile.clear|%1}}; color: {{color.tile.ink|#d7e7f2}}; }"
-        "QLabel  { background: transparent; color: {{color.tile.inkSoft|#8aa8c0}}; font-size: 11px; }").arg(QLatin1String(kPlainGround)));
+        "QLabel  { background: transparent; color: {{color.tile.inkSoft|#8aa8c0}}; font-size: 11px; }").arg(QLatin1String(kPlainGround))
+        // A drop-down list is a window of its own, with no ground below it.
+        + (GlassGround::active(m_editor) ? QStringLiteral(
+            "QComboBoxPrivateContainer, QComboBox QAbstractItemView { background: {{color.tile.field}}; }") : QString()));
     m_titleBar->setGlass(GlassGround::active(m_editor));
     matchSurface();
 }

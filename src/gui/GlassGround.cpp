@@ -77,7 +77,12 @@ void GlassGround::prepareWindow(QWidget* window, bool frameless)
     // A repeated request for the current frame must leave a live handle alone.
     if (!window->testAttribute(Qt::WA_WState_Created)
         || frameless != window->windowFlags().testFlag(Qt::FramelessWindowHint)) {
-        window->setAttribute(Qt::WA_TranslucentBackground, frameless && active(window));
+        const bool wasClear = window->testAttribute(Qt::WA_TranslucentBackground);
+        const bool clear = frameless && active(window);
+        window->setAttribute(Qt::WA_TranslucentBackground, clear);
+        if (wasClear && !clear) {
+            window->setAttribute(Qt::WA_NoSystemBackground, false);   // turning the one above on set it too
+        }
     }
 }
 
