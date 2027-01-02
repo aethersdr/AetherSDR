@@ -220,6 +220,7 @@ private:
     double m_centerMhz{0.0};
     QString m_mainAntenna;   // the radio repeats them unchanged
     QString m_secondAntenna;
+    int m_secondGain{0};  // its panadapter was set up with
     double m_askedMhz{0.0};  // for the second antenna's IQ
     RadioSettingsScope m_scope;    // a slice or radio may be gone when it is stored
     QJsonObject m_noted;

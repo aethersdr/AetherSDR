@@ -613,7 +613,11 @@ void DiversityModel::start(SliceModel* slice)
     connect(m_second, &SliceModel::rxAntennaChanged, m_links, [this, again](const QString& antenna) {
         if (antenna != m_secondAntenna) { again(); }
     });
-    connect(m_second, &SliceModel::rfGainChanged, m_links, again);
+    // Setting up its panadapter, the radio first reports another gain, then the
+    // one asked for.
+    connect(m_second, &SliceModel::rfGainChanged, m_links, [this, again](float gain) {
+        if (m_secondHeld && std::lround(gain) != m_secondGain) { again(); }
+    });
     for (SliceModel* each : {m_slice.data(), m_second.data()}) {
         connect(each, &SliceModel::audioMuteChanged, m_links, [this] { keepSound(); });
     }
@@ -675,8 +679,9 @@ void DiversityModel::borrowSecond()
 {
     // With the gain it has: the radio keeps one per band and antenna.
     m_askedMhz = m_centerMhz;
+    m_secondGain = static_cast<int>(std::lround(m_second->rfGain()));
     const AntennaIqRequest request{m_askedMhz, kSecondWidthMhz, m_second->rxAntenna(),
-                                   static_cast<int>(std::lround(m_second->rfGain())), m_channels[1]};
+                                   m_secondGain, m_channels[1]};
     const QPointer<DiversityModel> alive(this);
     const auto ready = [alive, run = m_run](const RadioControlReply& reply, const QString& sourceId) {
         if (!alive || run != alive->m_run || !alive->m_on) { return; }
