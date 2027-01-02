@@ -55,6 +55,7 @@ bool VoiceKeyerTxRoute::requestStream()
 
 void VoiceKeyerTxRoute::claimAudioPath()
 {
+    m_handOver = false;   // one asked for before an earlier claim is void
     // Local DAX TX mode keeps the mic off the wire on every family;
     // `transmit dax` only means something to a radio with its own modulator
     // input choice (see Ax25HfPacketDecodeDialog).
@@ -85,7 +86,6 @@ void VoiceKeyerTxRoute::handOverToMicrophone()
 
 bool VoiceKeyerTxRoute::admitOperation()
 {
-    m_handOver = false;
     if (!m_producer.valid())
         m_producer = m_radio.registerTxProducer(this);
     m_request = m_producer.request();

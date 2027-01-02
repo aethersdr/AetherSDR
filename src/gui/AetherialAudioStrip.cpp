@@ -663,6 +663,7 @@ void AetherialAudioStrip::setMonitorSend(bool can, bool sending)
     const QString what = sending
         ? tr("Stop transmitting the recording. Esc does the same.")
         : can ? tr("Transmits: puts the recording on the air once, as AetherTX processed it.")
+              : m_monRecBtn->isChecked() ? tr("Unavailable while recording.")
               : tr("Unavailable until something has been recorded. Use REC first.");
     m_monSendBtn->setToolTip(what);
     m_monSendBtn->setEnabled(can || sending);

@@ -152,6 +152,7 @@ private:
     QVector<QShortcut*> m_shortcuts;
     QShortcut* m_escShortcut{nullptr};
     bool m_sendingRecording{false};
+    bool canStart() const;
 
 
     // Connect the bound keyer's signals, and drop the previous keyer's.

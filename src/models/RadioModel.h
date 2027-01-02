@@ -842,6 +842,8 @@ public:
     void releaseTransmitDaxToMicrophone(DaxTxFlagHolder who);
     // Whether PTT stays held, here or at the radio, without `request`.
     bool pttHeldBesides(const TxCoordinator::Request& request) const;
+    // Why a voice transmission may not start now, as MOX would say it.
+    QString voiceTransmitRefusal() const { return localPttInterlockMessage(TransmitModel::PttSource::Mox); }
     bool transmitDaxHeldBy(DaxTxFlagHolder who) const;
     bool prepareWsprTransmit(const TxCoordinator::Request& input);
     void releaseWsprTransmit(const TxCoordinator::Request& input);

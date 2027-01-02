@@ -86,7 +86,13 @@ One click keys the radio. Use a dummy load, or a clear frequency, and identify.
 
 **SEND** sends what AetherTX made of your voice, with the settings it had when you recorded it. To compare two settings, record and send one, then the other, with the same words.
 
-To stop early, click **STOP** or press **Esc**. If you press your own PTT, the recording stops and your microphone is on the air until you let go. Changing the band, the mode or the transmit slice also stops it.
+To stop early, click **STOP** or press **Esc**. If you press your own PTT in AetherSDR, the recording stops and your microphone is on the air until you let go. Changing the band, the mode or the transmit slice also stops it.
+
+:::warning[PTT at the radio]
+
+Only FlexRadio radios report a microphone or foot switch connected to the radio. On any other radio that PTT does not stop the recording: use **STOP** or **Esc**.
+
+:::
 
 ## Troubleshooting
 
@@ -108,11 +114,11 @@ The sampler input is still being set up. Click **REC** to cancel, check **Sample
 
 ### SEND does not transmit
 
-AetherTX says why at the top of its window. Most often the transmit slice is not in a voice mode, the radio already transmits, or the voice keyer is busy.
+AetherTX says why at the top of its window. Most often the transmit slice is not in a voice mode, the radio already transmits, the voice keyer is busy, or your transmit filter reaches past the band edge.
 
 ### PLAY or SEND is dimmed
 
-Nothing has been recorded yet.
+Nothing has been recorded yet, or a recording is being made or transmitted.
 
 ## See also
 

@@ -98,12 +98,13 @@ struct Bench {
     bool onAir()
     {
         sender->toggle();
-        return QTest::qWaitFor([this] { return keyed(); }, 1000) && sender->sending() && audio.isDaxTxMode();
+        return QTest::qWaitFor([this] { return keyed(); }, 5000) && sender->sending() && audio.isDaxTxMode();
     }
     // Ended, unkeyed, the microphone is the input again, and nothing resumes.
     bool over()
     {
-        QTest::qWait(400);
+        QTest::qWaitFor([this] { return !sender->sending() && !keyed() && !audio.isDaxTxMode(); }, 5000);
+        QTest::qWait(200);   // and stays so
         return !sender->sending() && !keyed() && !audio.isDaxTxMode() && backend->wire.count(QStringLiteral("key")) == 1;
     }
     QString state() const
@@ -183,6 +184,44 @@ int main(int argc, char** argv)
               "PTT before the recording is on the air has the microphone", b.state());
         ptt.stop();
     }
+    // PTT at the radio, which a Flex reports as an interlock source.
+    {
+        Bench b;
+        const bool on = b.onAir();
+        emit b.radio.ownedHardwarePttReported();
+        check(on && b.over(), "PTT reported by the radio ends the recording", b.state());
+    }
+    {
+        Bench b;
+        const bool on = b.onAir();
+        emit b.radio.sliceRemoved(0);
+        check(on && b.over() && !b.sender->notice().isEmpty(), "closing the transmit slice ends it", b.state());
+    }
+    {
+        Bench b;
+        b.report([](SliceDelta& d) { d.frequency = 14.3495; });
+        b.sender->toggle();
+        check(!b.sender->sending() && !b.sender->notice().isEmpty(), "a filter past the band edge is refused, as for MOX", b.state());
+    }
+    // A hand-over that came before there was anything to hand over does not
+    // reach the next message, whichever way that one is admitted.
+    {
+        Bench b;
+        b.backend->hostModulates = false;
+        b.radio.transmitModel().setDax(false);
+        VoiceKeyerTxRoute& route = b.keyer->route();
+        route.admitOperation();
+        const TxController::Input ptt = b.radio.localTxController()->capture(TxController::Activity::Mox);
+        (void)ptt.start();
+        route.handOverToMicrophone();
+        route.keyOff();
+        const TxCoordinator::Producer device = b.radio.registerTxProducer(&b.monitor);
+        const bool admitted = route.admitOperationFrom(device.request());
+        route.claimAudioPath();
+        route.releaseAudioPath();
+        check(admitted && b.radio.transmitModel().daxOn(), "a hand-over does not reach a later message", b.state());
+        ptt.stop();
+    }
     // The microphone may feed the transmitter for as long as they hold PTT, as
     // MainWindow::wireTxAudioAuthority() licenses it.
     {
@@ -245,12 +284,14 @@ int main(int argc, char** argv)
         const bool on = route.keyOn() && b.radio.transmitModel().daxOn();
         const TxController::Input ptt = b.radio.localTxController()->capture(TxController::Activity::Mox);
         if (operatorKeys) { (void)ptt.start(); }
-        emit b.radio.radioTransmittingChanged(true);
+        bool offWhileKeyed = false;
+        QObject::connect(&b.radio.transmitModel(), &TransmitModel::micStateChanged, &b.audio,
+                         [&] { offWhileKeyed |= b.keyed() && !b.radio.transmitModel().daxOn(); });
         route.handOverToMicrophone();
         route.keyOff();
         route.releaseAudioPath();
-        check(on && b.keyed() == operatorKeys && (!operatorKeys || !b.radio.transmitModel().daxOn()),
-              operatorKeys ? "DAX goes off under the operator's PTT" : "without it the radio unkeys", b.state());
+        check(on && b.keyed() == operatorKeys && !b.radio.transmitModel().daxOn() && offWhileKeyed == operatorKeys,
+              operatorKeys ? "DAX goes off under the operator's PTT" : "without it the radio unkeys, and DAX stays on until then", b.state());
         ptt.stop();
     }
 

@@ -86,7 +86,13 @@ void RecordingSender::start()
     m_sending = true;
     watchSlice();
     QString error;
-    const bool started = m_keyer.canSendRecording(error) && m_keyer.transmitter().start(pcm, error);
+    bool started = m_keyer.canSendRecording(error);
+    if (started) {
+        // The route's own key-down skips the band-edge check, which MOX makes.
+        const QString routeRefusal = m_keyer.route().startRefusal();
+        error = routeRefusal.isEmpty() ? m_radio.voiceTransmitRefusal() : routeRefusal;
+        started = error.isEmpty() && m_keyer.transmitter().start(pcm, error);
+    }
     if (!started) {
         onFinished(true, error);
         return;

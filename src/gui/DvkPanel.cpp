@@ -371,7 +371,7 @@ DvkPanel::DvkPanel(VoiceKeyer* keyer, QWidget* parent)
         if (m_selectedSlot < 1) return;
         if (!checked) {
             m_model->recStop(activeOrSelected());
-        } else if (m_model->canStartOperation()) {
+        } else if (canStart()) {
             m_model->recStart(m_selectedSlot);
         } else {
             onStatusChanged(static_cast<int>(m_model->status()), m_model->activeId());
@@ -384,7 +384,7 @@ DvkPanel::DvkPanel(VoiceKeyer* keyer, QWidget* parent)
         if (m_selectedSlot < 1) return;
         if (!checked) {
             m_model->playbackStop(activeOrSelected());
-        } else if (m_model->canStartOperation() && durationForSlot(m_selectedSlot) > 0) {
+        } else if (canStart() && durationForSlot(m_selectedSlot) > 0) {
             m_model->playbackStart(m_selectedSlot);
         } else {
             onStatusChanged(static_cast<int>(m_model->status()), m_model->activeId());
@@ -395,7 +395,7 @@ DvkPanel::DvkPanel(VoiceKeyer* keyer, QWidget* parent)
         if (m_selectedSlot < 1) return;
         if (!checked) {
             m_model->previewStop(activeOrSelected());
-        } else if (m_model->canStartOperation() && durationForSlot(m_selectedSlot) > 0) {
+        } else if (canStart() && durationForSlot(m_selectedSlot) > 0) {
             m_model->previewStart(m_selectedSlot);
         } else {
             onStatusChanged(static_cast<int>(m_model->status()), m_model->activeId());
@@ -549,8 +549,7 @@ void DvkPanel::togglePlayback(int id)
 {
     if (m_model->status() == VoiceKeyer::Playback && m_model->activeId() == id) {
         m_model->playbackStop(id);
-    } else if (m_model->canStartOperation() && m_unavailableReason.isEmpty()
-               && durationForSlot(id) > 0) {
+    } else if (slotStartable(id)) {
         // An empty slot can leave the radio keyed, so only a recorded one plays.
         m_model->playbackStart(id);
     }
@@ -619,11 +618,11 @@ void DvkPanel::refreshTransport()
     // still end an operation already in flight.
     const VoiceKeyer::Status s = m_model->status();
     const bool idle = m_model->canStartOperation();
-    const bool canStart = idle && m_unavailableReason.isEmpty();
-    const bool canPreview = idle && slotsEditable();   // the speakers need no radio
+    const bool startable = canStart() && m_unavailableReason.isEmpty();
+    const bool canPreview = canStart() && slotsEditable();   // the speakers need no radio
     const bool hasAudio = durationForSlot(m_selectedSlot) > 0;
-    m_recBtn->setEnabled(canStart || s == VoiceKeyer::Recording);
-    m_playBtn->setEnabled((canStart && hasAudio) || s == VoiceKeyer::Playback);
+    m_recBtn->setEnabled(startable || s == VoiceKeyer::Recording);
+    m_playBtn->setEnabled((startable && hasAudio) || s == VoiceKeyer::Playback);
     m_prevBtn->setEnabled((canPreview && hasAudio) || s == VoiceKeyer::Preview);
     m_stopBtn->setEnabled(!idle);
 
@@ -637,7 +636,7 @@ void DvkPanel::refreshTransport()
     const bool stopKeys = m_stopKeysAllowed && operationInFlight();
     for (int i = 0; i < m_fkeyBtns.size(); ++i) {
         const bool stopsPlayback = s == VoiceKeyer::Playback && m_model->activeId() == i + 1;
-        m_fkeyBtns[i]->setEnabled(available || stopsPlayback);
+        m_fkeyBtns[i]->setEnabled((available && !m_sendingRecording) || stopsPlayback);
         if (i < m_shortcuts.size()) {
             m_shortcuts[i]->setEnabled(m_shortcutsWanted || (stopKeys && stopsPlayback));
         }
@@ -1176,10 +1175,16 @@ bool DvkPanel::stopSlotIfPlaying(int id)
     return false;
 }
 
+// Not while AetherTX's SEND has the transmitter: the radio's own keyer would
+// start in the same transmission and keep it keyed.
+bool DvkPanel::canStart() const
+{
+    return m_model->canStartOperation() && !m_sendingRecording;
+}
+
 bool DvkPanel::slotStartable(int id) const
 {
-    return m_model->canStartOperation() && m_unavailableReason.isEmpty()
-        && durationForSlot(id) > 0;
+    return canStart() && m_unavailableReason.isEmpty() && durationForSlot(id) > 0;
 }
 
 } // namespace AetherSDR

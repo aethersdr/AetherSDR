@@ -334,6 +334,7 @@ void MainWindow::refreshMonitorButtons()
     if (m_appletPanel && m_appletPanel->clientChainApplet()) {
         show(m_appletPanel->clientChainApplet());
         m_appletPanel->clientChainApplet()->setMonitorWaiting(waiting);
+        m_appletPanel->clientChainApplet()->setMonitorSending(sendingRecording());
     }
     if (m_aetherialStrip) {
         show(m_aetherialStrip);

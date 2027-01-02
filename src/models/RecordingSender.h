@@ -3,14 +3,12 @@
 #include <QList>
 #include <QMetaObject>
 #include <QObject>
-#include <QPointer>
 #include <QString>
 
 namespace AetherSDR {
 
 class ClientPuduMonitor;
 class RadioModel;
-class SliceModel;
 class VoiceKeyerController;
 
 // SEND: puts AetherTX's recording on the air, once. One click keys the radio,

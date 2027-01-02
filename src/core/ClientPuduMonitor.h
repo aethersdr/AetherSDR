@@ -50,7 +50,7 @@ public:
     bool isPlaying()    const noexcept { return m_playing; }
     // The version that PLAY would play.
     bool hasRecording() const noexcept { return m_playOnAir ? !m_onAir.empty() : m_recordedBytes > 0; }
-    // AetherTX's version, whichever of the two PLAY would play: what SEND
+    // AetherTX's version, never the one the radio put out: what SEND
     // transmits. A copy, int16 stereo at kSampleRate.
     bool hasChainRecording() const noexcept { return m_recordedBytes > 0 && !isRecording(); }
     QByteArray chainRecording() const { return m_buffer.first(m_recordedBytes); }
