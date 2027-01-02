@@ -1,11 +1,15 @@
 #include "core/terrain/TerrainAntennaModel.h"
 
+#include "core/terrain/TerrainWireAntennas.h"
+#include "core/terrain/TerrainWireSolver.h"
+
 #include <algorithm>
 #include <array>
 #include <cmath>
 #include <complex>
 #include <cstddef>
 #include <numbers>
+#include <optional>
 #include <span>
 #include <utility>
 
@@ -25,8 +29,6 @@ constexpr double kHalfWaveOhms = 73.08;
 constexpr double kElementLossOhms = 0.35;
 constexpr double kQuarterWave = 0.25;
 constexpr double kLightFtMhz = 983.5712;
-// A quarter-wave vertical over a complete screen of ground radials.
-constexpr double kScreenedVerticalOhms = 36.54;
 // Lower than this the ground integral no longer settles, and neither would a
 // real antenna's tuning.
 constexpr double kLowestHeight = 0.01;
@@ -278,98 +280,137 @@ std::vector<FullWaveSource> horizontalSources(const TerrainRequest& request, dou
     return sources;
 }
 
-// ── Quarter-wave verticals ──────────────────────────────────────────────
+// ── Wires ───────────────────────────────────────────────────────────────
 
-const std::vector<Node>& wireNodes()
+TerrainSources wireSources(const TerrainRequest& request, double wavelengthFt,
+                           const std::atomic<bool>* cancelled)
 {
-    static const std::vector<Node> nodes = gaussNodes(12, 0.0, kQuarterWave);
-    return nodes;
-}
+    constexpr double kMetersPerFoot = 0.3048;
+    // Radials lie 5 mm above the soil, or higher where nec2++ needs it.
+    constexpr double kOnGroundFt = 0.0164;
+    constexpr double kLowestWire = 1e-4;
+    // Coils are at the foot, and no better than most.
+    constexpr double kCoilQ = 200.0;
 
-// Four radials on the two axes carry the vertical's current back to its foot.
-// This is what the pair along one axis radiates along that axis.
-Complex radialPair(double along)
-{
-    double sum = 0.0;
-    for (const Node& node : wireNodes()) {
-        sum += node.weight * std::cos(kK * node.at) * std::sin(kK * along * node.at);
+    std::vector<TerrainAntennaElement> heights = request.elements;
+    if (request.antenna == TerrainAntenna::VerticalOnGround) {
+        heights.front().heightFt = std::max(kOnGroundFt, kLowestWire * wavelengthFt);
     }
-    return {0.0, -0.5 * sum};
-}
+    const bool own = request.antenna == TerrainAntenna::OwnModel;
+    const std::optional<WireSolution> solved
+        = solveWires(own ? *request.options.model : terrainWireModel(request),
+                     request.frequencyMhz, request.ground, heights,
+                     isTurnable(request.antenna) ? request.options.turnedDegrees : 0.0,
+                     cancelled);
+    if (!solved) {
+        return {};
+    }
+    double watts = solved->watts;
+    if (request.antenna == TerrainAntenna::VerticalOnGround
+        || request.antenna == TerrainAntenna::VerticalRaised) {
+        // A short one is tuned with a coil, which takes its share.
+        const double coil = std::max(0.0, -solved->ohms.imag()) / kCoilQ;
+        watts *= (solved->ohms.real() + coil) / solved->ohms.real();
+    }
 
-// Resistance of the vertical and its raised radials: what it radiates in free
-// space, and what the ground under it changes.
-double raisedVerticalOhms(double height, const Complex& soil)
-{
-    const auto integrate = [](const std::vector<Wave>& waves, auto&& term) {
-        Complex total{};
-        for (const Wave& wave : waves) {
-            Complex up{};
-            for (const Node& node : wireNodes()) {
-                up += node.weight * std::cos(kK * node.at)
-                    * std::exp(-kJ * (kK * node.at) * wave.kz);
-            }
-            for (const Node& node : directions()) {
-                const double c = std::cos(node.at);
-                const double s = std::sin(node.at);
-                const Complex x = radialPair(wave.kr * c);
-                const Complex y = radialPair(wave.kr * s);
-                const Complex across = y * c - x * s;
-                const Complex inPlane = wave.kz * (x * c + y * s) + wave.kr * up;
-                total += node.weight * wave.weight * term(wave, across, inPlane);
-            }
-        }
-        return total;
+    // Everything at one height is one source.
+    struct Level {
+        double heightFt{0.0};
+        std::vector<WireCurrent> currents;
     };
-    const std::vector<Wave> waves = groundWaves(2.0 * height, soil);
-    const Complex free = integrate(waves, [](const Wave& wave, const Complex& across,
-                                             const Complex& inPlane) {
-        return wave.kr < 1.0 ? Complex(std::norm(across) + std::norm(inPlane)) : Complex{};
-    });
-    const Complex ground = integrate(waves, [height](const Wave& wave, const Complex& across,
-                                                     const Complex& inPlane) {
-        return (wave.magnetic * inPlane * inPlane - wave.electric * across * across)
-            * std::exp(-kJ * (2.0 * kK * height) * wave.kz);
-    });
-    return 2.0 * kFreeSpaceOhms * (free.real() + ground.real());
-}
-
-std::vector<FullWaveSource> verticalSources(const TerrainRequest& request, double wavelengthFt,
-                                            const Complex& soil)
-{
-    const bool raised = request.antenna == TerrainAntenna::VerticalRaised;
-    const double baseFt = raised ? request.elements.front().heightFt : 0.0;
-    const double height = std::max(kLowestHeight, baseFt / wavelengthFt);
-    const double ohms = kElementLossOhms
-        + (!raised ? kScreenedVerticalOhms
-                   : raisedVerticalOhms(std::min(height, kFarthestImage / 2.0), soil));
-    const double scale = std::sqrt(kPi * kFreeSpaceOhms / ohms);
-
-    std::vector<FullWaveSource> sources;
-    for (const Node& node : wireNodes()) {
-        const double field = scale * node.weight * std::cos(kK * node.at);
-        sources.push_back({baseFt + node.at * wavelengthFt, [field](double elevation) {
-                               return Complex(field * std::cos(elevation));
-                           }});
+    const double wavelength = wavelengthFt * kMetersPerFoot;
+    const double scale = std::sqrt(kPi * kFreeSpaceOhms / (2.0 * watts)) / wavelength;
+    std::vector<Level> levels;
+    std::vector<WireCurrent> currents = solved->currents;
+    std::ranges::sort(currents, {}, [](const WireCurrent& current) { return current.at[2]; });
+    double strongest = 0.0;
+    for (WireCurrent& current : currents) {
+        for (Complex& moment : current.moment) {
+            moment *= scale;
+            strongest = std::max(strongest, std::abs(moment));
+        }
+        const double heightFt = current.at[2] / kMetersPerFoot;
+        if (levels.empty() || heightFt - levels.back().heightFt > 1e-4 * wavelengthFt) {
+            levels.push_back({heightFt, {}});
+        }
+        current.at[0] /= wavelength;
+        levels.back().currents.push_back(current);
     }
-    if (raised) {
-        sources.push_back({baseFt, [scale](double elevation) {
-                               return -scale * std::sin(elevation)
-                                   * radialPair(std::cos(elevation));
-                           }});
+
+    TerrainSources sources;
+    const double least = 1e-9 * strongest;
+    for (const Level& level : levels) {
+        const auto any = [&](auto&& has) { return std::ranges::any_of(level.currents, has); };
+        if (any([least](const WireCurrent& c) { return std::abs(c.moment[1]) > least; })) {
+            sources.horizontal.push_back(
+                {level.heightFt, [currents = level.currents](double elevation) {
+                     Complex field{};
+                     for (const WireCurrent& c : currents) {
+                         field += c.moment[1]
+                             * std::polar(1.0, kK * c.at[0] * std::cos(elevation));
+                     }
+                     return field;
+                 }});
+        }
+        if (any([least](const WireCurrent& c) {
+                return std::abs(c.moment[0]) > least || std::abs(c.moment[2]) > least;
+            })) {
+            sources.vertical.push_back(
+                {level.heightFt, [currents = level.currents](double elevation) {
+                     const double forward = std::cos(elevation);
+                     const double up = std::sin(elevation);
+                     Complex field{};
+                     for (const WireCurrent& c : currents) {
+                         field += (c.moment[2] * forward - c.moment[0] * up)
+                             * std::polar(1.0, kK * c.at[0] * forward);
+                     }
+                     return field;
+                 }});
+        }
     }
     return sources;
 }
 
 } // namespace
 
-std::vector<FullWaveSource> terrainAntennaSources(const TerrainRequest& request)
+TerrainSources terrainAntennaSources(const TerrainRequest& request,
+                                     const std::atomic<bool>* cancelled)
 {
     const double wavelengthFt = kLightFtMhz / request.frequencyMhz;
+    if (usesWires(request.antenna)) {
+        return wireSources(request, wavelengthFt, cancelled);
+    }
     const Complex soil(request.ground.relativePermittivity,
                        -request.ground.conductivitySm * 18000.0 / request.frequencyMhz);
-    return isVerticalAntenna(request.antenna) ? verticalSources(request, wavelengthFt, soil)
-                                              : horizontalSources(request, wavelengthFt, soil);
+    if (request.antenna != TerrainAntenna::OwnGain) {
+        return {horizontalSources(request, wavelengthFt, soil), {}};
+    }
+
+    // The built-in design with the nearest gain, made as strong as the
+    // operator's own.
+    const double wanted = std::pow(10.0, request.options.gainDbi / 20.0);
+    TerrainRequest nearest = request;
+    double ratio = 0.0;
+    for (const TerrainAntenna type :
+         {TerrainAntenna::Dipole, TerrainAntenna::Yagi2, TerrainAntenna::Yagi3, TerrainAntenna::Yagi4,
+          TerrainAntenna::Yagi5, TerrainAntenna::Yagi6, TerrainAntenna::Yagi8}) {
+        TerrainRequest high = request;
+        high.antenna = type;
+        high.elements = {{kFarthestImage * wavelengthFt, false}};
+        const double own = wanted
+            / std::abs(horizontalSources(high, wavelengthFt, soil).front().field(0.0));
+        if (ratio == 0.0 || std::abs(std::log(own)) < std::abs(std::log(ratio))) {
+            ratio = own;
+            nearest.antenna = type;
+        }
+    }
+    std::vector<FullWaveSource> sources = horizontalSources(nearest, wavelengthFt, soil);
+    for (FullWaveSource& source : sources) {
+        source.field = [field = std::move(source.field), ratio](double elevation) {
+            return ratio * field(elevation);
+        };
+    }
+    return {std::move(sources), {}};
 }
 
 } // namespace AetherSDR

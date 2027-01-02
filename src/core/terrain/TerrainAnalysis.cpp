@@ -137,7 +137,7 @@ public:
         m_patternScale = 60.0 / shape.beamwidthDeg;
         m_elementGain = shape.fieldGain / std::sqrt(static_cast<double>(m_elements.size()));
         if (m_lossy) {
-            m_sources = terrainAntennaSources(request);
+            m_sources = terrainAntennaSources(request).horizontal;
         }
         buildProfile(request.profile);
         m_isEdge.assign(m_points.size(), false);
@@ -650,24 +650,59 @@ std::optional<TerrainPattern> fullWavePattern(const TerrainRequest& request,
     wave.frequencyMhz = request.frequencyMhz;
     wave.ground = request.ground;
     wave.earthCurvature = request.earthCurvature;
-    wave.verticalPolarization = isVerticalAntenna(request.antenna);
-    wave.sources = terrainAntennaSources(request);
     for (std::size_t i = kFirst; i < TerrainPattern::kAngles; ++i) {
         wave.anglesDegrees.push_back(TerrainPattern::angleDegrees(i));
     }
-    const std::optional<std::vector<double>> field = fullWaveField(wave, cancelled);
-    if (!field) {
+    TerrainSources sources = terrainAntennaSources(request, cancelled);
+    if (sources.horizontal.empty() && sources.vertical.empty()) {
         return std::nullopt;
+    }
+    // The two polarizations do not mix over this ground, so their power adds.
+    std::vector<double> power(wave.anglesDegrees.size());
+    for (const bool vertical : {false, true}) {
+        wave.verticalPolarization = vertical;
+        wave.sources = std::move(vertical ? sources.vertical : sources.horizontal);
+        if (wave.sources.empty()) {
+            continue;
+        }
+        const std::optional<std::vector<double>> field = fullWaveField(wave, cancelled);
+        if (!field) {
+            return std::nullopt;
+        }
+        for (std::size_t i = 0; i < power.size(); ++i) {
+            power[i] += (*field)[i] * (*field)[i];
+        }
     }
     TerrainPattern result;
     result.gainDbi.fill(kFloorDb);
     for (std::size_t i = kFirst; i < TerrainPattern::kAngles; ++i) {
-        result.gainDbi[i] = 20.0 * std::log10(std::max((*field)[i - kFirst], 1e-4));
+        result.gainDbi[i] = 10.0 * std::log10(std::max(power[i - kFirst], 1e-8));
     }
     return result;
 }
 
 } // namespace
+
+double terrainVerticalLengthFt(TerrainAntenna antenna, const TerrainAntennaOptions& options,
+                               double frequencyMhz)
+{
+    const double wavelength = 983.5712 / frequencyMhz;
+    if (antenna == TerrainAntenna::VerticalDipole) {
+        return 0.475 * wavelength;
+    }
+    if (!isVerticalAntenna(antenna)) {
+        return 0.0;
+    }
+    return options.lengthFt > 0.0
+        ? std::clamp(options.lengthFt, 0.05 * wavelength, 0.625 * wavelength) : 0.2425 * wavelength;
+}
+
+bool terrainAntennaCovers(TerrainAntenna antenna, double frequencyMhz)
+{
+    return antenna != TerrainAntenna::Tribander || (frequencyMhz >= 14.0 && frequencyMhz <= 14.35)
+        || (frequencyMhz >= 21.0 && frequencyMhz <= 21.45)
+        || (frequencyMhz >= 28.0 && frequencyMhz <= 29.7);
+}
 
 bool isValidTerrainRequest(const TerrainRequest& request)
 {
@@ -692,15 +727,25 @@ bool isValidTerrainRequest(const TerrainRequest& request)
     if (highest - lowest > kTerrainMaxReliefFt) {
         return false;
     }
-    if (isVerticalAntenna(request.antenna)
-        && (request.elements.size() != 1 || request.model != TerrainModel::FullWave)) {
+    if ((usesWires(request.antenna) && request.model != TerrainModel::FullWave)
+        || (!isStackable(request.antenna) && request.elements.size() != 1)
+        || !terrainAntennaCovers(request.antenna, request.frequencyMhz)) {
+        return false;
+    }
+    const TerrainAntennaOptions& options = request.options;
+    if (!std::isfinite(options.turnedDegrees) || !(options.lengthFt >= 0.0)
+        || !(options.cutForMhz == 0.0 || (options.cutForMhz >= 1.8 && options.cutForMhz <= 54.0))
+        || options.radials < kTerrainMinRadials || options.radials > kTerrainMaxRadials
+        || !(options.gainDbi >= kTerrainMinGainDbi && options.gainDbi <= kTerrainMaxGainDbi)
+        || (request.antenna == TerrainAntenna::OwnModel && !options.model)) {
         return false;
     }
     const bool onGround = request.antenna == TerrainAntenna::VerticalOnGround;
+    const bool own = request.antenna == TerrainAntenna::OwnModel;
     if (request.elements.empty() || request.elements.size() > kTerrainMaxElements
-        || !std::ranges::all_of(request.elements, [onGround](const TerrainAntennaElement& element) {
-               return std::isfinite(element.heightFt)
-                   && (onGround ? element.heightFt == 0.0 : element.heightFt > 0.0)
+        || !std::ranges::all_of(request.elements, [=](const TerrainAntennaElement& element) {
+               return (onGround ? element.heightFt == 0.0
+                                : element.heightFt > 0.0 || (own && element.heightFt == 0.0))
                    && element.heightFt <= kTerrainMaxElementFt;
            })) {
         return false;
