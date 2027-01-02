@@ -362,7 +362,7 @@ void TerrainSceneView::paintGround(QPainter& p, const Palette& c)
     for (double at = std::ceil(low / step) * step; at <= low + rangeUnits * 1.001; at += step) {
         const double y = yOf(at / perFoot);
         const bool last = at + step > low + rangeUnits * 1.001;
-        const QString number = QString::number(at, 'f', 0);
+        const QString number = QString::number(at, 'f', step < 1.0 ? 1 : 0);
         drawTick(p, c, y, m_place.right + 9.0, 46.0, Qt::AlignLeft,
                  last ? number + QLatin1Char(' ') + (m_metric ? tr("m") : tr("ft")) : number,
                  m_place.right + 2.0, m_place.right + 6.0);

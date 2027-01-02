@@ -525,6 +525,11 @@ void ClientCompKnob::commitValueEdit()
     s_committing = true;
 
     QString raw = m_valueEdit->text().trimmed();
+    // Enter on the number focus put there is not an edit, though it is rounded.
+    if (raw == QString::number(m_physical, 'f', 3)) {
+        s_committing = false;
+        return;
+    }
     // These knobs write a decimal point; a comma typed into one means the same.
     if (locale() == QLocale::c()) {
         raw.replace(QLatin1Char(','), QLatin1Char('.'));
