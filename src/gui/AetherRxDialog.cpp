@@ -357,7 +357,8 @@ AetherRxDialog::AetherRxDialog(AudioEngine* audio, QWidget* parent)
                            static_cast<QWidget*>(m_voice)}) {
         tidyEmbeddedPanel(panel);
     }
-    // The Out page stacks two, and their plates are what say which is which.
+    // The last page stacks two: the output keeps its plate, the waveform below
+    // needs none.
     tidyEmbeddedPanel(m_output, /*keepTitle=*/true);
     tidyEmbeddedPanel(m_waveform, /*keepTitle=*/true);
 
