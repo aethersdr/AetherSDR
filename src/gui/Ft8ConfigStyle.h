@@ -28,6 +28,9 @@ QTreeWidget#ft8CfgNav {
     padding: 6px;
     outline: none;
 }
+/* Left of a selected row, the system's highlight would show. */
+QTreeWidget#ft8CfgNav { selection-background-color: transparent; }
+QTreeWidget#ft8CfgNav::branch { background: transparent; }
 QTreeWidget#ft8CfgNav::item { min-height: 28px; padding: 2px 9px; border-radius: 6px; }
 QTreeWidget#ft8CfgNav::item:selected { color: {{color.canon.ink}}; background: {{color.canon.control}}; }
 QTreeWidget#ft8CfgNav::item:hover:!selected { color: {{color.canon.ink}}; background: {{color.canon.control}}; }
@@ -46,6 +49,8 @@ QTableWidget, QListWidget {
     border: 1px solid {{color.canon.line}};
     border-radius: 6px;
 }
+/* A table row is shorter than a form field. */
+QTableWidget QComboBox { min-height: 0; padding: 0 8px; }
 QTableWidget#ft8CfgRules::item:selected { background: {{color.canon.control}}; color: {{color.canon.ink}}; }
 QHeaderView::section { color: {{color.canon.muted}}; background: {{color.canon.control}}; border: none; padding: 3px 6px; }
 /* Combo drop-down lists in the window's colors, not the platform's white;
