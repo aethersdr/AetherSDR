@@ -427,18 +427,34 @@ qreal PlasmaArtwork::panelTransparency() const
     return transparencyOf(panelImage(QStringLiteral("translucent")), QString());
 }
 
-bool PlasmaArtwork::hasBar() const
+// A theme may draw the taskbar once, or once for each edge of the screen.
+QString PlasmaArtwork::barPrefix(const QString& image, Qt::Edge edge) const
 {
-    return hasElement(QStringLiteral("widgets/panel-background"), QStringLiteral("center"));
+    const QString side = edge == Qt::TopEdge ? QStringLiteral("north") : QStringLiteral("south");
+    return hasElement(image, part(side, "center")) ? side : QString();
+}
+
+QString PlasmaArtwork::barImage(const QString& variant, Qt::Edge edge) const
+{
+    const QString plain = QStringLiteral("widgets/panel-background");
+    for (const QString& image : {variant + QLatin1Char('/') + plain, plain}) {
+        if (hasElement(image, part(barPrefix(image, edge), "center"))) {
+            return image;
+        }
+    }
+    return {};
+}
+
+bool PlasmaArtwork::hasBar(Qt::Edge edge) const
+{
+    return !barImage(QStringLiteral("translucent"), edge).isEmpty();
 }
 
 void PlasmaArtwork::drawBar(QPainter* painter, const QRect& rect, Qt::Edge edge,
                             qreal transparency)
 {
-    const QString plain = QStringLiteral("widgets/panel-background");
-    const QString side = edge == Qt::TopEdge ? QStringLiteral("north") : QStringLiteral("south");
     const auto draw = [&](QPainter* on, const QString& image, const QRect& area) {
-        const QString prefix = hasElement(image, part(side, "center")) ? side : QString();
+        const QString prefix = barPrefix(image, edge);
         // The borders along the window's own edges fall outside the bar.
         QMargins outside = frameMargins(image, prefix).toMargins();
         edge == Qt::TopEdge ? outside.setBottom(0) : outside.setTop(0);
@@ -447,7 +463,7 @@ void PlasmaArtwork::drawBar(QPainter* painter, const QRect& rect, Qt::Edge edge,
         drawFrame(on, image, prefix, area.marginsAdded(outside));
         on->restore();
     };
-    const QString glass = variantOf(plain, QStringLiteral("translucent"));
+    const QString glass = barImage(QStringLiteral("translucent"), edge);
     const qreal own = panelTransparency();
     const qreal before = painter->opacity();
     if (transparency >= own) {
@@ -461,7 +477,7 @@ void PlasmaArtwork::drawBar(QPainter* painter, const QRect& rect, Qt::Edge edge,
         cover.fill(m_theme.colors().color(QStringLiteral("Window"),
                                           QStringLiteral("BackgroundNormal")));
         QPainter over(&cover);
-        draw(&over, variantOf(plain, QStringLiteral("solid")), QRect(QPoint(), rect.size()));
+        draw(&over, barImage(QStringLiteral("solid"), edge), QRect(QPoint(), rect.size()));
         over.end();
         painter->setOpacity(before * (own - transparency) / own);
         painter->drawPixmap(rect, cover);

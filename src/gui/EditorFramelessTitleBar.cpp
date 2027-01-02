@@ -31,6 +31,7 @@ EditorFramelessTitleBar::EditorFramelessTitleBar(QWidget* parent)
     m_minLbl->setAlignment(Qt::AlignCenter);
     m_minLbl->setCursor(Qt::PointingHandCursor);
     m_minLbl->setToolTip("Minimize");
+    m_minLbl->setAccessibleName(tr("Minimize window"));
     m_minLbl->installEventFilter(this);
     row->addWidget(m_minLbl);
 
@@ -39,6 +40,7 @@ EditorFramelessTitleBar::EditorFramelessTitleBar(QWidget* parent)
     m_maxLbl->setAlignment(Qt::AlignCenter);
     m_maxLbl->setCursor(Qt::PointingHandCursor);
     m_maxLbl->setToolTip("Maximize");
+    m_maxLbl->setAccessibleName(tr("Maximize window"));
     m_maxLbl->installEventFilter(this);
     row->addWidget(m_maxLbl);
 
@@ -47,6 +49,7 @@ EditorFramelessTitleBar::EditorFramelessTitleBar(QWidget* parent)
     m_closeLbl->setAlignment(Qt::AlignCenter);
     m_closeLbl->setCursor(Qt::PointingHandCursor);
     m_closeLbl->setToolTip("Close");
+    m_closeLbl->setAccessibleName(tr("Close window"));
     m_closeLbl->installEventFilter(this);
     row->addWidget(m_closeLbl);
     applyStyles();

@@ -32,12 +32,20 @@ constexpr QMargins kNoText(6, 6, 6, 6);   // a panel's border
 constexpr QMargins kBarEdge(0, 2, 0, 2);  // a bar's or a heading's own line
 constexpr int kHeadingKilobytes = 8 * 1024;
 
+// What text on a see-through heading has behind it.
+struct Below {
+    QList<QColor> sampled;
+    QList<QColor> all;      // the darkest and the lightest of every pixel
+};
+constexpr int kPanelsBelow = 64;
+
 struct State {
     QList<QPointer<PlasmaPanel>> panels;
     QString theme;        // what `percent` belongs to
     int percent{-1};
     bool unsaved{false};
     QCache<QString, QPixmap> headings{kHeadingKilobytes};
+    QCache<QString, Below> below{kPanelsBelow};
 };
 
 State& state()
@@ -217,12 +225,32 @@ QPixmap panelArtwork(const QWidget* scope, const QSize& size, qreal scale,
     return ground;
 }
 
-// What lies below a heading: the style's panel over the backdrop.
-QList<QColor> panelColors(const QWidget* scope)
+// The applet or the window whose panel `bar` lies on.
+const QWidget* panelHost(const QWidget* bar)
 {
-    QList<QColor> seen;
-    panelArtwork(scope, QSize(200, 200), 1.0, &seen);
-    return seen;
+    for (const QWidget* w = bar->parentWidget(); w; w = w->parentWidget()) {
+        if (w->isWindow() || w->findChild<PlasmaPanel*>(QString(), Qt::FindDirectChildrenOnly)) {
+            return w;
+        }
+    }
+    return bar->window();
+}
+
+// What lies below a heading: the style's panel over the backdrop.
+Below panelBelow(const QWidget* host, qreal scale)
+{
+    const QString key = QStringLiteral("%1|%2x%3@%4|%5")
+        .arg(ThemeManager::instance().containerPathFor(host)).arg(host->width())
+        .arg(host->height()).arg(scale).arg(PlasmaPanel::transparency());
+    if (const Below* known = state().below.object(key)) {
+        return *known;
+    }
+    Below result;
+    const QPixmap panel = panelArtwork(host, host->size(), scale, &result.sampled);
+    const Backdrop behind = backdrop(host);
+    result.all = seenColors(panel, kNoText, {behind.top, behind.bottom, behind.light});
+    state().below.insert(key, new Below(result));
+    return result;
 }
 
 } // namespace
@@ -343,7 +371,7 @@ void PlasmaPanel::paintGround(QPainter& p, const QWidget* scope, const QSize& si
 bool PlasmaPanel::paintBar(QPainter& p, const QWidget* scope, const QSize& size, Qt::Edge edge)
 {
     PlasmaArtwork* artwork = PlasmaControls::artwork();
-    if (!active() || !artwork->hasBar()) {
+    if (!artwork || !artwork->hasBar(edge)) {
         return false;
     }
     const qreal scale = p.device()->devicePixelRatioF();
@@ -373,9 +401,11 @@ bool PlasmaPanel::paintHeading(QPainter& p, const QWidget* bar, bool onPanel)
     if (pixels.isEmpty()) {
         return true;
     }
-    const QString key = QStringLiteral("%1|%2x%3@%4|%5|%6")
+    const QWidget* host = panelHost(bar);
+    const QString key = QStringLiteral("%1|%2x%3@%4|%5|%6|%7x%8")
         .arg(ThemeManager::instance().containerPathFor(bar)).arg(pixels.width())
-        .arg(pixels.height()).arg(scale).arg(onPanel).arg(transparency());
+        .arg(pixels.height()).arg(scale).arg(onPanel).arg(transparency())
+        .arg(host->width()).arg(host->height());
     QCache<QString, QPixmap>& kept = state().headings;
     if (const QPixmap* known = kept.object(key)) {
         p.drawPixmap(0, 0, *known);
@@ -391,13 +421,14 @@ bool PlasmaPanel::paintHeading(QPainter& p, const QWidget* bar, bool onPanel)
     painter.end();
     // What lies below it can be read on, so a strip that can't be is thinned.
     const QColor window = ThemeManager::instance().color(bar, QStringLiteral("color.background.app"));
-    const QList<QColor> behind = onPanel ? panelColors(bar) : QList<QColor>{window};
+    const Below behind = onPanel ? panelBelow(host, scale)
+                                 : Below{{window}, {window}};
     const QImage drawn = strip.toImage().convertToFormat(QImage::Format_ARGB32);
     // It fades with the panel where the operator wants that clearer.
     const qreal own = artwork->panelTransparency();
     const qreal clear = transparency() / 100.0;
     int percent = clear > own && onPanel ? qRound(100 * (1.0 - clear) / (1.0 - own)) : 100;
-    while (percent > 0 && !isReadable(inksOn(bar), extremes(drawn, behind, percent / 100.0))) {
+    while (percent > 0 && !isReadable(inksOn(bar), extremes(drawn, behind.sampled, percent / 100.0))) {
         percent = qMax(0, percent - 10);
     }
     QPixmap heading(pixels);
@@ -407,6 +438,7 @@ bool PlasmaPanel::paintHeading(QPainter& p, const QWidget* bar, bool onPanel)
     painter.setOpacity(percent / 100.0);
     painter.drawPixmap(0, 0, strip);
     painter.end();
+    keepReadable(&heading, kBarEdge, behind.all, window, inksOn(bar), kTextContrast);
     p.drawPixmap(0, 0, heading);
     kept.insert(key, new QPixmap(heading), qMax(1, pixels.width() * pixels.height() * 4 / 1024));
     return true;
@@ -415,6 +447,7 @@ bool PlasmaPanel::paintHeading(QPainter& p, const QWidget* bar, bool onPanel)
 void PlasmaPanel::forgetHeadings()
 {
     state().headings.clear();
+    state().below.clear();
 }
 
 void PlasmaPanel::refresh()

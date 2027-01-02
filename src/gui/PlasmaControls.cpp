@@ -69,7 +69,8 @@ void followTheme()
     }
     auto artwork = std::make_shared<PlasmaArtwork>(std::move(*theme));
     const QList<QColor> backdrop =
-        artwork->hasPanel() ? PlasmaPanel::backdropColors() : QList<QColor>();
+        artwork->hasPanel() || artwork->hasBar(Qt::TopEdge) || artwork->hasBar(Qt::BottomEdge)
+            ? PlasmaPanel::backdropColors() : QList<QColor>();
     s.style->setArtwork(std::move(artwork), backdrop);
 }
 

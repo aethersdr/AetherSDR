@@ -66,7 +66,7 @@ public:
     // with a border only where it meets the rest of the window. `transparency` is
     // on the panel's scale, so at panelTransparency() the bar looks as the theme
     // made it.
-    bool hasBar() const;
+    bool hasBar(Qt::Edge edge) const;
     void drawBar(QPainter* painter, const QRect& rect, Qt::Edge edge, qreal transparency);
 
     // For the prototype's speed readout.
@@ -76,6 +76,9 @@ public:
 private:
     QString panelImage(const QString& variant) const;
     QString variantOf(const QString& plain, const QString& variant) const;
+    // The bar's image for `variant`, or an empty string, and the prefix to draw it with.
+    QString barImage(const QString& variant, Qt::Edge edge) const;
+    QString barPrefix(const QString& image, Qt::Edge edge) const;
     qreal transparencyOf(const QString& image, const QString& prefix) const;
     QSvgRenderer* renderer(const QString& image) const;
     QByteArray recolored(const QByteArray& svg) const;
