@@ -57,7 +57,7 @@ inline QColor kBorderGrey(const QWidget* w) { return AetherSDR::tileglass::color
 // the TX widget so the visual language carries across.
 inline QColor kBgStatusActive(const QWidget* w) { return AetherSDR::ThemeManager::instance().color(w, "color.accent.success"); }
 inline QColor kBorderStatusActive(const QWidget* w) { return AetherSDR::ThemeManager::instance().color(w, "color.accent.success"); }
-inline QColor kTextStatusActive(const QWidget* w) { return AetherSDR::tileglass::color(w, "okInk", AetherSDR::ThemeManager::instance().color(w, "color.accent.success")); }
+inline QColor kTextStatusActive(const QWidget* w) { return AetherSDR::tileglass::color(w, AetherSDR::tileglass::okName(w, "Ink"), AetherSDR::ThemeManager::instance().color(w, "color.accent.success")); }
 inline QColor kConnector(const QWidget* w) { return AetherSDR::tileglass::color(w, "lineHi", AetherSDR::ThemeManager::instance().color(w, "color.background.1")); }
 inline QColor kTextLabel(const QWidget* w) { return AetherSDR::tileglass::color(w, "ink", AetherSDR::ThemeManager::instance().color(w, "color.text.primary")); }
 inline QColor kTextDim(const QWidget* w) { return AetherSDR::tileglass::color(w, "off", AetherSDR::ThemeManager::instance().color(w, "color.background.3")); }
@@ -574,10 +574,7 @@ void ClientRxChainWidget::paintEvent(QPaintEvent*)
         p.fillRect(rect(), AetherSDR::ThemeManager::instance().color("color.background.0"));
     }
     // A glass key, lit for a stage that works on the audio.
-    // A theme made from 2027 before it had `ok` keeps that green in `good`.
-    const char* const okToken = ThemeManager::instance().value(this, QStringLiteral("color.tile.okEdge")).isEmpty()
-        ? "color.tile.good" : "color.tile.ok";
-    const auto key = [this](const char* token, const QRectF& box) {
+    const auto key = [this](const QByteArray& token, const QRectF& box) {
         return ThemeManager::instance().brush(this, QLatin1String(token), box.toRect());
     };
     const auto stageBrush = [this, glass, key](const QRectF& box, bool on) {
@@ -689,7 +686,7 @@ void ClientRxChainWidget::paintEvent(QPaintEvent*)
 
         if (b.kind == TileKind::StatusRadio || b.kind == TileKind::StatusSpeak) {
             if (active) {
-                bodyBrush = glass ? key(okToken, b.rect) : QBrush(kBgStatusActive(this));
+                bodyBrush = glass ? key("color.tile." + tileglass::okName(this), b.rect) : QBrush(kBgStatusActive(this));
                 borderCol = kBorderStatusActive(this);
                 textCol   = kTextStatusActive(this);
             }
