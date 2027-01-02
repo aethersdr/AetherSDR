@@ -1,11 +1,12 @@
 #pragma once
 #include "core/backends/flex/FlexWaveformStream.h"
-#include "dsp/DesktopPd.h"
+#include "core/aetherpd/DesktopPd.h"
 extern "C" {
 #include "pd_tx_guard.h"
 #include "pd_stream_guard.h"
 }
 #include <QtEndian>
+#include <algorithm>
 #include <array>
 #include <bit>
 #include <cmath>
@@ -16,13 +17,14 @@ namespace AetherSDR {
 // may leave the clock alive only after the DSP confirms audio bypass.
 class FlexPdPackets final {
 public:
+    static constexpr qint64 kSlotNs = 128LL * 1000000000 / FlexWaveformStream::kRxSampleRateHz;
     using Packet = std::array<unsigned char, 28 + 8 * 128>;
     using Bytes = std::span<const unsigned char>;
 
     FlexPdPackets(std::uint64_t key, quint32 tx, quint32 iq, DesktopPd* engine = nullptr)
         : m_engine(engine)
     {
-        m_open = tx != iq && pd_tx_guard_init(&m_tx, tx, key, 25000000)
+        m_open = tx != iq && pd_tx_guard_init(&m_tx, tx, key, kSlotNs - 1)
             && pd_guard_init(&m_iq, iq, key, 48000, 25000000);
     }
     void close() { m_open = false; }
@@ -38,6 +40,7 @@ public:
             return fault();
         }
         // Only the radio cadence is used. Audio belongs to the PC strip.
+        m_clockAge = age;
         m_pending = true;
         return true;
     }
@@ -52,10 +55,11 @@ public:
         const bool first = !m_iq.seen;
         const auto result = pd_guard_check(&m_iq, key, data.data(), data.size(), age, &frame);
         if (result != (first ? PD_GUARD_START : PD_GUARD_ACCEPT)
-            || arrival < 0 || (m_used && (arrival < m_partial.arrivalNs
-                || arrival - m_partial.arrivalNs > 25000000 - m_firstAge))) {
+            || arrival < 0 || (!first && (arrival < m_lastIq || arrival - m_lastIq > 25000000))
+            || (m_used && arrival - m_partial.arrivalNs > 25000000 - std::max(age, m_firstAge))) {
             return retire(key);
         }
+        m_lastIq = arrival;
         // The radio packet and the 128-pair processing block have independent
         // boundaries. Preserve the oldest arrival time across packet splits.
         for (size_t i = 0; i < frame.complex_samples; ++i) {
@@ -83,9 +87,8 @@ public:
     {
         out = {};
         // Never catch up a missed RAW slot by sending old drive into the next one.
-        constexpr qint64 kSlotNs = 128LL * 1000000000 / FlexWaveformStream::kRxSampleRateHz;
         if (!m_open || !m_pending || drive.session != m_tx.generation || drive.index != m_returns
-            || dispatchNs < m_tx.last_arrival_ns || dispatchNs - m_tx.last_arrival_ns >= kSlotNs
+            || dispatchNs < m_tx.last_arrival_ns || dispatchNs - m_tx.last_arrival_ns >= kSlotNs - m_clockAge
             || picos >= 1000000000000ULL || drive.arrivalNs != m_tx.last_arrival_ns) {
             return fault();
         }
@@ -133,7 +136,7 @@ private:
     std::uint64_t m_returns{}, m_blocks{};
     DesktopPd::SampleBlock m_partial{};
     size_t m_used{};
-    qint64 m_firstAge{};
+    qint64 m_firstAge{}, m_lastIq{}, m_clockAge{};
     pd_tx_guard m_tx{};
     pd_stream_guard m_iq{};
 };

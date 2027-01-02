@@ -13819,9 +13819,9 @@ target_link_libraries(cquam_model_test PRIVATE aethercore Qt6::Core Qt6::Network
 add_test(NAME cquam_model_test COMMAND cquam_model_test)
 set_tests_properties(cquam_model_test PROPERTIES TIMEOUT 60)
 
-# RFC 8438. The bench links the existing engine in one direction only.
+# Station exposure accounting is specific to the offline bench.
 add_executable(pd_bench_exposure_test tests/pd_bench_exposure_test.cpp
-    tools/aetherpd-offline/dsp/BenchExposure.cpp)
+    tools/aetherpd-offline/BenchExposure.cpp)
 target_include_directories(pd_bench_exposure_test PRIVATE tools/aetherpd-offline)
 target_link_libraries(pd_bench_exposure_test PRIVATE Qt6::Core)
 add_test(NAME pd_bench_exposure_test COMMAND pd_bench_exposure_test)
@@ -13829,14 +13829,10 @@ set_tests_properties(pd_bench_exposure_test PROPERTIES TIMEOUT 30)
 
 # The candidate acquisition worker needs unnamed POSIX semaphores and PI mutexes.
 if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
-    add_subdirectory(tools/aetherpd-offline/dsp)
-    add_executable(desktop_pd_test tools/aetherpd-offline/bench.cpp
-        tools/aetherpd-offline/dsp/DesktopPd.cpp
-        tools/aetherpd-offline/flex/pd_stream_guard.c
-        tools/aetherpd-offline/flex/pd_tx_guard.c)
+    add_executable(desktop_pd_test tools/aetherpd-offline/bench.cpp)
     set_target_properties(desktop_pd_test PROPERTIES OUTPUT_NAME aetherpd_bench)
     target_include_directories(desktop_pd_test PRIVATE src tools/aetherpd-offline)
-    target_link_libraries(desktop_pd_test PRIVATE aethercore aether_pd_dsp Qt6::Network)
+    target_link_libraries(desktop_pd_test PRIVATE aethercore Qt6::Network)
     add_test(NAME desktop_pd_test COMMAND desktop_pd_test)
     set_tests_properties(desktop_pd_test PROPERTIES TIMEOUT 90)
 endif()

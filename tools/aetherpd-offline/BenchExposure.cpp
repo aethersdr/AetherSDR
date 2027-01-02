@@ -7,6 +7,40 @@
 #include <cmath>
 
 namespace AetherSDR {
+namespace {
+// Keyed time since the last confirmed cold load, or -1 unless every record from
+// the first one on accounts for it and the last key has a confirmed end.
+qint64 replayedUseMs(const QJsonArray& events)
+{
+    qint64 used = -1;
+    qint64 allowed = 0;  // of the key that is open, or 0
+    for (const QJsonValue& value : events) {
+        const QJsonObject e = value.toObject();
+        const QString event = e.value("event").toString();
+        if (event == "recoveredStop") {
+            used = 60000;
+            allowed = 0;
+            continue;
+        }
+        const qint64 duration = e.value("durationMs").toInteger();
+        if (event == "cold" && !allowed) {
+            used = 0;
+        } else if (event == "pending" && used >= 0 && !allowed && duration > 0 && duration <= 10000
+                   && e.value("usedMs").toInteger(-1) == used && used + duration <= 60000) {
+            allowed = duration;
+        } else if (event == "ceased" && used >= 0 && allowed && duration > 0 && duration <= allowed
+                   && e.value("usedMs").toInteger(-1) == used + duration) {
+            used += duration;
+            allowed = 0;
+        } else {
+            used = -1;
+            allowed = 1;  // only a recovered stop can follow
+        }
+    }
+    return allowed || events.last().toObject().value("event") != "ceased" ? -1 : used;
+}
+}
+
 BenchExposure::BenchExposure(const QString& path, qint64 now)
     : m_path(path), m_lock(path + QStringLiteral(".lock")), m_clock(now), m_end(now)
 {
@@ -23,10 +57,9 @@ BenchExposure::BenchExposure(const QString& path, qint64 now)
     if (m_events.isEmpty()) {
         return;
     }
-    const QJsonObject last = m_events.last().toObject();
-    m_used = last.value("usedMs").toInteger(-1);
-    if (last.value("event") == "ceased" && m_used > 0 && m_used <= 60000
-        && last.value("durationMs").toInteger() > 0 && last.value("durationMs").toInteger() <= m_used) {
+    const qint64 used = replayedUseMs(m_events);
+    if (used > 0) {
+        m_used = used;
         m_unresolved = false;
         // A fresh process cannot spend time credited on a previous clock.
         m_state = State::Cooling;

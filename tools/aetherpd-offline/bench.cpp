@@ -1,8 +1,8 @@
-#include "flex/FlexPdPackets.h"
+#include "core/backends/flex/FlexPdPackets.h"
 #include "core/TxVoiceProcessor.h"
 #include <cstring>
 #include "core/txlinearity/ImdAnalyzer.h"
-#include "dsp/PdFeedback.h"
+#include "core/aetherpd/PdFeedback.h"
 #include "core/txlinearity/LiveAnalyzer.h"
 #include <QByteArrayView>
 #include <QtEndian>
@@ -292,6 +292,14 @@ void faults()
         check(!wire.feedback(1, packet(index, true), 2, 0, accept));
         check(!wire.clockPacket(1, packet(0, false), 3, 0));
     }
+    FlexPdPackets queued(1, kTx, kIq);
+    check(!queued.clockPacket(1, packet(0, false), 1, 5333333));
+    FlexPdPackets nearDeadline(1, kTx, kIq);
+    check(nearDeadline.clockPacket(1, packet(0, false), 1000, 5000000));
+    check(!nearDeadline.rawReturn({1, 0, 1000}, 10, 0, result, 401000));
+    FlexPdPackets delayed(1, kTx, kIq);
+    check(delayed.feedback(1, packet(0, true), 0, 0, accept));
+    check(!delayed.feedback(1, packet(1, true), 26000000, 0, accept));
     FlexPdPackets paused(1, kTx, kIq);
     check(paused.clockPacket(1, packet(0, false), 1000, 0));
     check(!paused.rawReturn({1, 0, 1000}, 10, 20652852000, result, 20653852));

@@ -2,16 +2,15 @@
 
 ## January 1, 2027 continuation of the AetherPD session primer
 
-[Maintainer ruling](https://github.com/aethersdr/AetherSDR/issues/8438#issuecomment-8300750997)
-limits this phase to offline replay and a separate bench. Product integration
-waits until the maintainer has seen stable desktop correction over LAN on a
-FLEX-8600. PC microphone through AetherTX only. No SmartLink or radio mic.
-Earlier branch commits temporarily linked code to the engine. Use the latest
-tip, which has no application changes.
+The [maintainer decision](https://github.com/aethersdr/AetherSDR/issues/8438#issuecomment-8300750997)
+authorizes autonomous implementation, integration, testing and PR preparation.
+Run replay, bench development and product integration in parallel. Record stable
+FLEX-8600 correction over LAN as qualification evidence. No maintainer checkpoint
+is needed to advance development. Use a PC microphone through AetherTX over LAN
+for the first version. Keep radio mic and SmartLink outside this first version.
 
-Offline engineering only. No installation, connection, station change or RF permission.
-The original native trees and evidence remain independent. Use an out-of-tree Linux
-Release build with GCC, Ninja, Qt6 and FFTW3.
+Keep the original native trees and evidence independent. Reproduce the offline
+results with an out-of-tree Linux Release build using GCC, Ninja, Qt6 and FFTW3.
 
 | Reuse point | Evidence | Risk and disposition |
 | --- | --- | --- |
@@ -131,8 +130,8 @@ have no standing on the bench. Never substitute configured power for a bound.
 ## Receiver, safety and hardware matrix
 
 The offline PdFeedback fixture requires an unoccupied channel, proven simultaneous
-receive, 48 kHz support, an independently available receiver or explicit permission
-to borrow, and a sample after any amplifier. It rejects SmartSignal, native PD and
+receive, 48 kHz support, an available receiver or a session lease
+that covers borrowing it, and a sample after any amplifier. It rejects SmartSignal, native PD and
 waveform contention. A view consumes copies through PdMonitorReader into the
 existing IQ capture, LiveMonitor and optional recording. The worker cannot wait
 for that view. Closing it leaves correction running. Restore only after cessation
@@ -161,30 +160,35 @@ resources qualifies neither radio family. Recheck all resources on every session
 Historical DSP API-loss release demonstrated unkey but failed desktop completion.
 The later receive-only release check cannot establish keyed completion.
 
-### Local operator gate
+### Autonomous bench campaign
 
-There is no permission for station changes or RF. The next physical evidence
-would be an authorized receive-only inventory, checking ordinary slice 0 and
-other clients before and after. Confirm the actual AG input, exclusive Port 5
-load path, PGXL standby/bypass, TGXL and automation state, RX protection,
-gain and sampler attenuation. ANT1→RX_A and ANT2→RX_B are intended PGXL
-sampler paths. Verify each separately, including in bypass. The Port 1 LP-100A
-cannot be presumed to measure Port 5. AntennaGeniusModel, PgxlConnection,
-TgxlConnection and LpMeterConnection are available sources, without proof of
-fresh readings at the load. Do not tune or switch under power.
+The operator's explicit instruction to execute the AetherPD goal starts one
+finite campaign on the local FLEX-8600. Plan and log the frequency, mode,
+route, limits, key count, duty, cooling and abort criteria. The agent can
+prepare the station, run the planned tests and restore state without prompts
+between stages or keys. Keep bench control separate from product correction.
+Opening the app, reading this RFC, restarting or reconnecting cannot start RF.
 
-Any future local transmission needs separate per-sequence approval of frequency,
-mode, limits, route, key count, cooling, duty and abort criteria plus positive
-operator TX gate action on every key. Require a verified cold DXE-DL1500U on
-Port 5, no antennas, ≤54 MHz, independent shutdown and verified radio timeout,
-credible power bound and station-specific trip limits. Initial 5 W setting,
-10 W comparison, 15 W absolute initial bound, ≤10 s including shutdown,
-≥30 s after confirmed cessation and ≤60 s total per batch. Require thermal
-review and positive cooling confirmation before another batch. Never infer
-temperature from elapsed time or joules. No automatic retry. Unknown route,
-telemetry, feedback or interlock, unsafe heat or operator abort must stop output
-and request unkey. No restoration while RF is possible. Amplifier operation
-requires separate approval and measured downstream power and protection.
+Check slice 0 and other clients before and after the campaign. Verify the AG
+input and exclusive Port 5 dummy-load route, PGXL standby or bypass for initial
+testing, TGXL and automation state, receiver protection, gain and attenuation.
+Check ANT1→RX_A and ANT2→RX_B separately, including sampler behavior in bypass.
+The Port 1 LP-100A cannot be presumed to measure Port 5. AntennaGeniusModel,
+PgxlConnection, TgxlConnection and LpMeterConnection are potential sources.
+Verify readings apply to the active route. Never tune or switch under power.
+
+Use only the verified cold DXE-DL1500U on Port 5, ≤54 MHz, with independent
+shutdown, verified radio timeout, a credible power bound and station-specific
+trip limits. Use the initial 5 W setting, 10 W comparison, 15 W absolute
+initial bound, ≤10 s including shutdown, ≥30 s after confirmed cessation and
+≤60 s total per batch. Establish cooling from verified thermal evidence before
+another batch. Never infer temperature from elapsed time or joules alone.
+For amplifier tests, verify downstream power measurement, drive and output
+limits, cooling, protection and shutdown before enabling the PGXL.
+
+Unknown route, telemetry, feedback or interlock, unsafe heat or operator abort
+must stop output and request unkey. No automatic retry or restoration while RF
+is possible. Record any missing evidence and continue independent work.
 
 ### Outstanding integration
 
@@ -319,7 +323,7 @@ At −480, +3090, +4280 and +5470 Hz both historical windows were within
 At +7750 Hz both were unresolved. This includes the entire archived aligned
 loop. It cannot locate the TX filter edge or establish desktop cancellation
 bandwidth. Compare drive and feedback at matched output through the actual
-RAW return with independent analysis before advancing RFC 8438.
+RAW return with independent analysis to quantify correction bandwidth.
 
 The exposure journal retains the first stop observation, operator abort flag
 and request time separately from confirmed cessation and the last trusted

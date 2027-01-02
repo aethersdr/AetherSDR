@@ -1,4 +1,4 @@
-#include "dsp/BenchExposure.h"
+#include "BenchExposure.h"
 #include <QFile>
 #include <QJsonArray>
 #include <QJsonDocument>
@@ -86,6 +86,20 @@ int main()
     const QJsonObject last = history.last().toObject();
     check(last.value("stop").toObject().value("atMs").toInteger() == 309500);
     check(last.value("atMs").toInteger() == 310000);
+    // A syntactically valid final record cannot establish earlier exposure.
+    for (bool truncated : {true, false}) {
+        QJsonArray broken = truncated ? QJsonArray{last} : history;
+        QJsonObject tail = last;
+        tail.insert("usedMs", 10000);
+        broken.replace(broken.size() - 1, tail);
+        QFile file(directory.filePath(truncated ? "truncated" : "undercounted"));
+        check(file.open(QIODevice::WriteOnly));
+        check(file.write(QJsonDocument(broken).toJson()) > 0);
+        file.close();
+        Bench probe(file.fileName(), 0);
+        check(probe.state() == State::Unknown);
+        check(!probe.begin(30000, kLimits, proof(30000), true));
+    }
     Bench b(path, 0);
     check(b.exposureMs() == 60000);
     check(!b.begin(30000, kLimits, proof(30000), true));
