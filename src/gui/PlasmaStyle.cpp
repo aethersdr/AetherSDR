@@ -282,6 +282,27 @@ PlasmaStyle::Draw PlasmaStyle::frame(const QString& image, const QString& prefix
     };
 }
 
+QString PlasmaStyle::overlayKey(const QStyleOption* option)
+{
+    return (isHovered(option) ? QStringLiteral("-hover") : QString())
+        + (option->state & State_HasFocus ? QStringLiteral("-focus") : QString());
+}
+
+PlasmaStyle::Draw PlasmaStyle::buttonFace(const QString& face, const QStyleOption* option) const
+{
+    const bool hovered = isHovered(option);
+    const bool focused = option->state & State_HasFocus;
+    return [this, face, hovered, focused](QPainter* painter, const QRect& rect) {
+        m_artwork->drawFrame(painter, kButton, face, rect);
+        if (hovered) {
+            m_artwork->drawFrame(painter, kButton, kHover, rect);
+        }
+        if (focused) {
+            m_artwork->drawFrame(painter, kButton, kFocus, rect);
+        }
+    };
+}
+
 QColor PlasmaStyle::fieldInk(const QColor& ink) const
 {
     return readable(ink, surfaces(QStringLiteral("field"), frame(kField, QStringLiteral("base"))),
@@ -351,24 +372,40 @@ bool PlasmaStyle::drawButtonFrame(const QStyleOption* option, QPainter* painter,
     const QString face = down ? kPressed : kNormal;
     const QColor tint = tintOf(option);
     m_artwork->drawFrame(painter, kButton, face, rect);
-    if (tint.isValid()) {
-        m_artwork->drawShape(painter, kButton, kNormal, true, rect, tint,
-                             worstContrast(tint, grounds()) < kShapeContrast
-                                 ? readable(tint, grounds(), kShapeContrast) : QColor());
-    } else if (on
+    if (on && !tint.isValid()
                && !standsOut(QStringLiteral("button-on"), sample, frame(kButton, kNormal),
                              frame(kButton, kPressed))) {
         m_artwork->drawShape(painter, kButton, kNormal, true, rect, {}, accent());
-    } else if (!down && !standsOut(QStringLiteral("button"), sample, {}, frame(kButton, kNormal))) {
+    } else if (!down && !tint.isValid() && !standsOut(QStringLiteral("button"), sample, {}, frame(kButton, kNormal))) {
         m_artwork->drawShape(painter, kButton, kNormal, true, rect, {}, edge());
     }
     // Hover and focus are overlays. Some themes draw a border only, so a blank
-    // center here is normal.
+    // center here is normal. Others fill it, so what follows counts them in.
+    const QString overlays = overlayKey(option);
     if (isHovered(option)) {
         m_artwork->drawFrame(painter, kButton, kHover, rect);
     }
     if (option->state & State_HasFocus) {
         m_artwork->drawFrame(painter, kButton, kFocus, rect);
+    }
+    if (tint.isValid()) {
+        // Last, so that no overlay hides a color with a meaning, such as transmit.
+        const QColor body = isHovered(option) ? mix(tint, text(), 0.10) : tint;
+        QColor line = worstContrast(tint, grounds()) < kShapeContrast
+            ? readable(tint, grounds(), kShapeContrast) : QColor();
+        if (option->state & State_HasFocus) {
+            line = readable(text(), {body}, kShapeContrast);
+        }
+        m_artwork->drawShape(painter, kButton, kNormal, true, rect, body, line);
+        setGround(rect, {body});
+        return true;
+    }
+    if (on && !overlays.isEmpty()
+        && !standsOut(QStringLiteral("button-on") + overlays, sample,
+                      buttonFace(kNormal, option), buttonFace(face, option))) {
+        m_artwork->drawShape(painter, kButton, kNormal, true, rect, {}, accent());
+    }
+    if (option->state & State_HasFocus) {
         const auto both = [this](QPainter* p, const QRect& r) {
             m_artwork->drawFrame(p, kButton, kNormal, r);
             m_artwork->drawFrame(p, kButton, kFocus, r);
@@ -377,26 +414,16 @@ bool PlasmaStyle::drawButtonFrame(const QStyleOption* option, QPainter* painter,
             m_artwork->drawShape(painter, kButton, kNormal, true, rect, {}, text());
         }
     }
-    if (tint.isValid()) {
-        setGround(rect, {tint});
-    } else {
-        QList<QColor> ground = surfaces(QStringLiteral("button-") + face
-                                     + (isHovered(option) ? QStringLiteral("-hover") : QString()),
-                                 [&](QPainter* p, const QRect& r) {
-                                     m_artwork->drawFrame(p, kButton, face, r);
-                                     if (isHovered(option)) {
-                                         m_artwork->drawFrame(p, kButton, kHover, r);
-                                     }
-                                 });
-        const QColor veil = veilFor(ground);
-        if (veil.isValid()) {
-            m_artwork->drawShape(painter, kButton, kNormal, true, rect, veil, {});
-            for (QColor& color : ground) {
-                color = mix(color, veil, veil.alphaF());
-            }
+    QList<QColor> ground =
+        surfaces(QStringLiteral("button-") + face + overlays, buttonFace(face, option));
+    const QColor veil = veilFor(ground);
+    if (veil.isValid()) {
+        m_artwork->drawShape(painter, kButton, kNormal, true, rect, veil, {});
+        for (QColor& color : ground) {
+            color = mix(color, veil, veil.alphaF());
         }
-        setGround(rect, ground);
     }
+    setGround(rect, ground);
     return true;
 }
 
@@ -416,16 +443,30 @@ bool PlasmaStyle::drawFieldFrame(const QStyleOption* option, QPainter* painter) 
         m_artwork->drawShape(painter, kField, base, true, rect, tint,
                              tint.isValid() ? readable(tint, grounds(), kShapeContrast) : edge());
     }
+    // The text keeps the color it was given for a resting field. An overlay that
+    // hides it, or a tint, is left out.
+    const auto fits = [&](const QString& overlay) {
+        return !tint.isValid()
+            && worstContrast(fieldInk(option->palette.color(QPalette::Text)),
+                             surfaces(QStringLiteral("field-") + overlay,
+                                      [this, base, overlay](QPainter* p, const QRect& r) {
+                                          m_artwork->drawFrame(p, kField, base, r);
+                                          m_artwork->drawFrame(p, kField, overlay, r);
+                                      })) >= kTextContrast;
+    };
     if (option->state & State_HasFocus) {
-        m_artwork->drawFrame(painter, kField, kFocus, rect);
+        const bool shown = fits(kFocus);
+        if (shown) {
+            m_artwork->drawFrame(painter, kField, kFocus, rect);
+        }
         const auto both = [this, base](QPainter* p, const QRect& r) {
             m_artwork->drawFrame(p, kField, base, r);
             m_artwork->drawFrame(p, kField, kFocus, r);
         };
-        if (!standsOut(QStringLiteral("field-focus"), sample, frame(kField, base), both)) {
+        if (!shown || !standsOut(QStringLiteral("field-focus"), sample, frame(kField, base), both)) {
             m_artwork->drawShape(painter, kField, base, true, rect, {}, accent());
         }
-    } else if (isHovered(option)) {
+    } else if (isHovered(option) && fits(kHover)) {
         m_artwork->drawFrame(painter, kField, kHover, rect);
     }
     return true;
@@ -480,21 +521,23 @@ void PlasmaStyle::drawPrimitive(PrimitiveElement element, const QStyleOption* op
                         painter->setOpacity(before * 0.5);
                     }
                     const QString mark = QStringLiteral("checkbox");
-                    const auto marked = [this, mark](QPainter* p, const QRect& r) {
-                        m_artwork->drawFrame(p, kButton, kNormal, r);
+                    const QString overlays = overlayKey(option);
+                    const Draw empty = buttonFace(kNormal, option);
+                    const auto marked = [this, mark, empty](QPainter* p, const QRect& r) {
+                        empty(p, r);
                         m_artwork->drawElement(p, kCheck, mark, r);
                     };
                     const QColor tint = tintOf(option);
                     if (tint.isValid()) {
                         m_artwork->drawShape(painter, kCheck, mark, false, option->rect,
                                              readable(Qt::white, {tint}, kShapeContrast), {});
-                    } else if (standsOut(QStringLiteral("check"), {kIndicatorSide, kIndicatorSide},
-                                         frame(kButton, kNormal), marked)) {
+                    } else if (standsOut(QStringLiteral("check") + overlays,
+                                         {kIndicatorSide, kIndicatorSide}, empty, marked)) {
                         m_artwork->drawElement(painter, kCheck, mark, option->rect);
                     } else {
                         m_artwork->drawShape(painter, kCheck, mark, false, option->rect,
-                                             readable(text(), surfaces(QStringLiteral("button-normal"),
-                                                                       frame(kButton, kNormal)),
+                                             readable(text(), surfaces(QStringLiteral("button-normal")
+                                                                           + overlays, empty),
                                                       kShapeContrast), {});
                     }
                     painter->setOpacity(before);
@@ -524,6 +567,13 @@ void PlasmaStyle::drawPrimitive(PrimitiveElement element, const QStyleOption* op
                 m_artwork->drawShape(painter, kRadio, QStringLiteral("normal"), false, ring, {},
                                      edge());
             }
+            // Below the dot: some themes fill these.
+            if (isHovered(option)) {
+                drawCentered(painter, kRadio, QStringLiteral("hover"), center, kIndicatorSide);
+            }
+            if (option->state & State_HasFocus) {
+                drawCentered(painter, kRadio, QStringLiteral("focus"), center);
+            }
             if (option->state & State_On) {
                 drawCentered(painter, kRadio, QStringLiteral("checked"), center, kIndicatorSide);
                 drawCentered(painter, kRadio, QStringLiteral("symbol"), center, kIndicatorSide);
@@ -532,12 +582,6 @@ void PlasmaStyle::drawPrimitive(PrimitiveElement element, const QStyleOption* op
                     m_artwork->drawShape(painter, kRadio, QStringLiteral("normal"), false,
                                          ring.adjusted(4, 4, -4, -4), accent(), {});
                 }
-            }
-            if (isHovered(option)) {
-                drawCentered(painter, kRadio, QStringLiteral("hover"), center, kIndicatorSide);
-            }
-            if (option->state & State_HasFocus) {
-                drawCentered(painter, kRadio, QStringLiteral("focus"), center);
             }
             return;
         }

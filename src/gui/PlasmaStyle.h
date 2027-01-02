@@ -86,6 +86,10 @@ private:
     QList<QColor> surfaces(const QString& key, const Draw& draw) const;
 
     Draw frame(const QString& image, const QString& prefix) const;
+    // A button's `face` with the hover and focus overlays `option` asks for.
+    // overlayKey() names those, for a measurement that depends on them.
+    Draw buttonFace(const QString& face, const QStyleOption* option) const;
+    static QString overlayKey(const QStyleOption* option);
     bool drawButtonFrame(const QStyleOption* option, QPainter* painter, const QRect& rect) const;
     bool drawFieldFrame(const QStyleOption* option, QPainter* painter) const;
     bool drawSlider(const QStyleOptionComplex* option, QPainter* painter,
