@@ -108,6 +108,14 @@ Some panels now read their colors from a different scope, so colors a custom the
 2. In **Scope**, choose the old scope and note the colors you changed.
 3. Choose the new scope and set the same colors there.
 
+### A color you set on a copy of AetherSDR 2027 changes nothing
+
+The glass parts of AetherSDR 2027 take most of their colors from tokens whose names start with `color.tile.`, which Theme Editor doesn't list yet. You can set them in the theme's file. For example, to change the text in the radios list that opens from the **⋯** button in the title bar:
+
+1. Save your theme with **Theme actions → Export to file…** and open the file in a text editor.
+2. Go to `scopes` → `root` → `scopes` → `applet` → `scopes`. Add `"radios": { "tokens": { "color.tile.ink": "#be1234" } }` there, with your color.
+3. Save the file and load it with **Theme actions → Import from file…**.
+
 ## See also
 
 - [Slice Colors](./slice-colors.md)
