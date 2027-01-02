@@ -264,6 +264,25 @@ void receiveOwnership()
           "removing the last display revokes both registrations");
 }
 
+// A radio may accept a new height without reporting it back, so the client
+// applies it itself. The model has to follow, or the resize back looks like no
+// change and the decoder stays on the taller height (#8024).
+void unechoedHeight()
+{
+    PanControlFixture f;
+    f.backend->onRadioSessionEstablished();
+    auto* pan = f.publish(panId, wfId);
+    if (!pan) { check(false, "owned pan created"); return; }
+    f.status(panObject, {{"y_pixels", "700"}});
+    f.radio.setReceiveHeight(pan, 748);
+    check(pan->fftYPixels() == 748, "a locally applied height is recorded in the model");
+    f.radio.setReceiveHeight(pan, 700);
+    check(pan->fftYPixels() == 700, "returning to the earlier height is recorded too");
+    f.status(panObject, {{"client_handle", "0x72"}});
+    f.radio.setReceiveHeight(pan, 748);
+    check(pan->fftYPixels() < 0, "a pan we do not own records no height");
+}
+
 void reentrancyAndBounds()
 {
     PanControlFixture f;
@@ -309,6 +328,7 @@ int main(int argc, char** argv)
     lifecycle();
     adapterHoldsReclaimUntilInitialized();
     closedSessionRefusesInFlightLines();
+    unechoedHeight();
     reparentAndReentrantRetirement();
     receiveOwnership();
     reentrancyAndBounds();
