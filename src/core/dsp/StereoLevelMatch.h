@@ -8,8 +8,8 @@ namespace AetherSDR {
 // It measures them over a second or two and moves each by half the difference.
 //
 // Slow on purpose, so a word is as loud as it was spoken. While one side is
-// silent it learns nothing and keeps what it has. While the radio transmits it
-// steps aside, as the monitor is no antenna, and then goes on from there.
+// silent it stays where it is. What is heard while the radio transmits passes
+// untouched, as the monitor is no antenna; then it goes on from there.
 //
 // Not thread-safe: the owner calls everything but leftDb() under its DSP lock.
 class StereoLevelMatch {
@@ -39,7 +39,6 @@ private:
     double m_loudest{0.0};  // mean square of both, lately
     double m_left{0.0};     // mean square, over m_loudest
     double m_right{0.0};
-    double m_wantedDb{0.0};
     double m_nowDb{0.0};
     std::atomic<float> m_shownDb{0.0f};
 };

@@ -289,8 +289,8 @@ void StripDiversityPanel::refresh()
     const QString againstLevel = m_model ? m_model->reasonAgainstAutoLevel() : tr("Connect a radio first.");
     // While it waits it can still be turned off.
     offer(m_level, leveling ? QString() : againstLevel,
-          tr("Makes both ears equally loud in the PC audio. The radio's settings stay as they are."));
-    m_level->setVisible(!combining);
+          leveling && !againstLevel.isEmpty() ? tr("Auto Level waits. %1").arg(againstLevel)
+              : tr("Makes both ears equally loud in the PC audio. The slices' volumes stay as they are."));
     m_view->setVisible(combining);
     m_levels->setVisible(!combining);
     const QString first = m_model ? m_model->antenna(false) : QString();

@@ -6108,7 +6108,7 @@ void AudioEngine::processMixedRxAudioData(const QByteArray& pcm,
                                    static_cast<int>(leveled.size() / kFrameBytes),
                                    m_rxProducerRate.load(), bypassRxChainForTx);
     };
-    // Auto Level on the same source, last: both ears as they are heard.
+    // Auto Level on the same source, after both: the ears as the RX chain gets them.
     QByteArray matched;
     const auto match = [&](const QByteArray& data) {
         if (!aetherAgcSource || !m_levelMatch.isNeeded()) { return false; }

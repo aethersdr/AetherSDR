@@ -73,9 +73,13 @@ One antenna is often louder than the other, which pulls the sound to one side. *
 It measures what you hear in each ear, after the noise reduction. It turns the louder one down and the quieter one up by the same amount, at most 6 dB each, and the page shows by how much. It takes a few seconds to follow, so quick fading stays audible.
 
 - **Only the PC audio changes.** The radio's own speaker and headphones, DAX and the slices' volumes stay as they are. The S-meter picture also shows the antennas as they are
-- **When you change the volume or L/R** of one of the two slices in AetherSDR, Auto Level lets go and your setting stays
-- **It waits**, and the page says why, while a slice is muted, another slice plays too, PC Audio is off, or **L/R** isn't fully left for one antenna and fully right for the other. With ESC on it waits as well, and goes on when you turn ESC off
-- **While you transmit** it steps aside, so the monitor sounds as usual, and then goes on where it was. While one antenna is silent it keeps what it had
+- **When you change the volume or L/R** of one of the two slices in AetherSDR, Auto Level lets go. You then hear both slices at the volumes you set, without its correction
+- **It waits**, and the page says why, while a slice is muted, another slice plays too, PC Audio is off, or **L/R** isn't fully left for one antenna and fully right for the other. With ESC on it waits as well, and goes on when you turn ESC off. Click it to end it
+- **While you transmit** what you hear, such as the monitor, passes untouched. Then it goes on where it was. While one antenna is silent it keeps what it had
+
+Once ESC was turned off on a band, a FLEX can bring that band back with the first antenna in the middle and the second on the right. Auto Level then sets **L/R** of the first slice fully left, the only setting in the radio it changes. Any other position stays as you set it.
+
+It works before the RX chain, so a compressor there, and the recording of the processed audio, get the matched sound.
 
 Auto Level is off each time you start AetherSDR.
 

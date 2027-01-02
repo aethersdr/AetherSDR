@@ -190,6 +190,9 @@ private:
     void watchEsc(SliceModel* slice);
     void watchSound(SliceModel* slice);
     void followAutoLevel();
+    QString reasonAgainstTwoEars() const;
+    bool firstInTheMiddle() const;
+    void putFirstInItsEar();
     [[nodiscard]] bool escByOthers() const;
     void sendEsc(double phaseRad, double gain);
     void escChangedByHand();
@@ -229,7 +232,8 @@ private:
     QTimer m_levelTick;
     bool m_autoLevel{false};
     bool m_leveling{false};   // and it works
-    qint64 m_levelingSinceMs{0};
+    bool m_earDue{false};     // this pair may still get its first antenna fully left
+    qint64 m_middleSinceMs{-1};
     bool m_matching{false};   // soundAfterEsc() or correctOnce() is writing
     QString m_levelNote;
     QTimer m_levelNoteTimer;
