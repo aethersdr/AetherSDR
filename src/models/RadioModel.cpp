@@ -8539,6 +8539,7 @@ void RadioModel::stageSessionModelsForReconnect()
     }
     m_slices.clear();
     m_diversityEnds.clear();
+    m_diversityStart.reset();
 
     for (auto it = m_panadapters.cbegin(); it != m_panadapters.cend(); ++it) {
         if (it.value()) {
@@ -12032,8 +12033,14 @@ void RadioModel::dispatchSliceControl(const SliceControlRequest& request)
         && !(request.field == SliceControlRequest::Field::TxSlice
              && !backendCapabilities().canTransmit);
     if (request.field == SliceControlRequest::Field::Diversity && request.valid()) {
-        if (std::get<bool>(request.value)) { m_diversityEnds.remove(source->sliceId()); }
-        else { expectDiversityEnd(source); }
+        m_diversityStart.reset();
+        if (std::get<bool>(request.value)) {
+            m_diversityEnds.remove(source->sliceId());
+            m_diversityStart = DiversityStart{source, controlSession(), {}};
+            m_diversityStart->since.start();
+        } else {
+            expectDiversityEnd(source);
+        }
     }
     const ReceiveDispatch result = request.valid()
         ? m_backend->requestSliceControl(source->sliceId(), request)

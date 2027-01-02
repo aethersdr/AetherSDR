@@ -95,6 +95,7 @@ signals:
 private:
     struct Write {
         double value;
+        double before;  // what it replaced
         qint64 atMs;
     };
     [[nodiscard]] SliceModel* partner(const SliceModel& slice) const;

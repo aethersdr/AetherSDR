@@ -688,8 +688,8 @@ void DiversityModel::apply(const EscAutopilot::Setting& setting, bool test)
     if (!test) { m_kept = setting; }
     const auto [phaseRad, gain, second] = setting;
     const qint64 now = m_clock.elapsed();
-    m_phaseWrites.append({phaseRad, now});
-    m_gainWrites.append({gain, now});
+    m_phaseWrites.append({phaseRad, m_slice->escPhaseShift(), now});
+    m_gainWrites.append({gain, m_slice->escGain(), now});
     m_writing = true;
     const QPointer<SliceModel> slice = m_slice;
     slice->setEscPhaseShift(static_cast<float>(phaseRad));
@@ -834,9 +834,11 @@ void DiversityModel::escSeen(double value, QList<Write>& writes)
 {
     if (m_writing) { return; }
     // The radio reports our own settings back, perhaps after we sent the next.
+    // Each report has both, so the one on the new phase still has the old gain.
     const qint64 now = m_clock.elapsed();
     const bool ours = std::any_of(writes.cbegin(), writes.cend(), [&](const Write& w) {
-        return now - w.atMs < kEchoMs && std::abs(w.value - value) < kSame;
+        return now - w.atMs < kEchoMs
+            && (std::abs(w.value - value) < kSame || std::abs(w.before - value) < kSame);
     });
     while (writes.size() > 1 && now - writes.first().atMs >= kEchoMs) { writes.removeFirst(); }
     if (ours) { return; }

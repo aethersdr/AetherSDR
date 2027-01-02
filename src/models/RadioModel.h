@@ -2623,6 +2623,15 @@ private:
     QHash<int, DiversityEnd> m_diversityEnds;
     quint64 m_diversityEndRequests = 0;
     void expectDiversityEnd(SliceModel* slice);
+    // Our own request to begin one, for the slice it was made on.
+    // See matchNewDiversityChild().
+    struct DiversityStart {
+        QPointer<SliceModel> slice;
+        RadioControlSession session;
+        QElapsedTimer since;
+    };
+    std::optional<DiversityStart> m_diversityStart;
+    void matchNewDiversityChild(SliceModel* child);
     void centerPanOnceReportsSettle(int sliceId);
     PanadapterModel* resolveBackendPan(const QString& backendPanId);
     // Remaining selection bindings and initial global lock observation.
