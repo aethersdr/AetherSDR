@@ -1902,13 +1902,13 @@ void SliceModel::setEscEnabled(bool on)
     emit escEnabledChanged(on);
 }
 
-void SliceModel::setEscGain(float gain)
+void SliceModel::setEscGain(float gain, bool always)
 {
     if (refuseOffThread(__func__)) { return; }
     if (!std::isfinite(gain)) { return; }
     const auto field = SliceControlRequest::Field::EscGain;
     gain = std::clamp(gain, 0.0f, 2.0f);
-    if (qFuzzyCompare(m_escGain, gain)) { return; }
+    if (!always && qFuzzyCompare(m_escGain, gain)) { return; }
     const auto current = captureControlIntent(field);
     m_escGain = gain;
     if (!m_diversityChild) {
@@ -1918,12 +1918,12 @@ void SliceModel::setEscGain(float gain)
     emit escGainChanged(gain);
 }
 
-void SliceModel::setEscPhaseShift(float deg)
+void SliceModel::setEscPhaseShift(float deg, bool always)
 {
     if (refuseOffThread(__func__)) { return; }
     if (!std::isfinite(deg)) { return; }
     const auto field = SliceControlRequest::Field::EscPhase;
-    if (qFuzzyCompare(m_escPhaseShift, deg)) { return; }
+    if (!always && qFuzzyCompare(m_escPhaseShift, deg)) { return; }
     const auto current = captureControlIntent(field);
     m_escPhaseShift = deg;
     if (!m_diversityChild) {
@@ -2341,6 +2341,7 @@ void SliceModel::applyChanges(const SliceDelta& d)
         float p = float(*d.escPhaseShift);
         if (!qFuzzyCompare(m_escPhaseShift, p)) { m_escPhaseShift = p; emit escPhaseShiftChanged(p); }
     }
+    if (d.escGain || d.escPhaseShift) { emit escReported(d.escPhaseShift, d.escGain); }
 
     // Slice control state (antenna lists are split+trimmed in the backend)
     if (d.rxAntennaList.has_value()) {

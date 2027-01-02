@@ -93,10 +93,18 @@ signals:
     void sampled();  // history() and latest() moved on
 
 private:
-    struct Write {
-        double value;
-        double before;  // what it replaced
-        qint64 atMs;
+    // Phase or gain: what the radio has reported, and what we sent since.
+    struct EscValue {
+        struct Write {
+            double value;
+            qint64 atMs;
+        };
+        double reported{0.0};
+        QList<Write> sent;
+        [[nodiscard]] double wanted() const { return sent.isEmpty() ? reported : sent.last().value; }
+        void send(double value, qint64 nowMs);
+        bool isOurs(double value, qint64 nowMs);
+        void forgetOld(qint64 nowMs);
     };
     [[nodiscard]] SliceModel* partner(const SliceModel& slice) const;
     [[nodiscard]] QString reasonForRadio() const;
@@ -144,7 +152,7 @@ private:
     void correctOnce(SliceModel* main);
     void setEsc(SliceModel& main, bool on);
     [[nodiscard]] bool escByOthers() const;
-    void escSeen(double value, QList<Write>& writes);
+    void sendEsc(double phaseRad, double gain);
     void escChangedByHand();
 
     RadioModel& m_radio;
@@ -199,8 +207,8 @@ private:
     };
     std::optional<Learned> m_learned;
     EscAutopilot::Setting m_kept;  // the last that wasn't a test
-    QList<Write> m_phaseWrites;
-    QList<Write> m_gainWrites;
+    EscValue m_phase;
+    EscValue m_gain;
     std::optional<EscAutopilot::State> m_state;
     std::optional<double> m_gainDb;
     std::deque<std::optional<Sample>> m_history;

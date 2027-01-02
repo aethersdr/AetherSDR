@@ -559,6 +559,38 @@ private slots:
         QTest::newRow("reported") << false;
         QTest::newRow("set by hand") << true;
     }
+    void theRadioMayStillHaveTheTest()
+    {
+        Radio r;
+        r.lend();
+        QVERIFY(r.until(Activity::Measuring, 5));
+        for (int i = 0; i < 20 && r.parent()->escGain() == 0.5f; ++i) { r.play(0.1); }
+        const QString phase = QString::number(r.parent()->escPhaseShift(), 'f', 6);
+        // The answer to the phase. The one to the gain is still to come.
+        r.status(QStringLiteral("slice 0"), {{"esc_phase_shift", phase}, {"esc_gain", "0.5"}});
+        QCOMPARE(r.parent()->escGain(), 0.5f);
+        QList<double> gains;
+        connect(r.parent(), &SliceModel::controlRequested, this, [&gains](const SliceControlRequest& request) {
+            if (request.field == SliceControlRequest::Field::EscGain) { gains.append(std::get<double>(request.value)); }
+        });
+        r.model.setOn(false);
+        QCOMPARE(gains, QList<double>{0.5});
+    }
+    void anotherClientPutsItBack()
+    {
+        Radio r;
+        r.lend();
+        QVERIFY(r.until(Activity::Measuring, 5));
+        for (int i = 0; i < 20 && r.parent()->escGain() == 0.5f; ++i) { r.play(0.1); }
+        const QString phase = QString::number(r.parent()->escPhaseShift(), 'f', 6);
+        const QString gain = QString::number(r.parent()->escGain(), 'f', 6);
+        r.status(QStringLiteral("slice 0"), {{"esc_phase_shift", phase}, {"esc_gain", "0.5"}});
+        r.status(QStringLiteral("slice 0"), {{"esc_phase_shift", phase}, {"esc_gain", gain}});
+        QVERIFY(r.model.isOn());
+        r.status(QStringLiteral("slice 0"), {{"esc_phase_shift", phase}, {"esc_gain", "0.5"}});
+        QVERIFY(!r.model.isOn());
+        QCOMPARE(r.parent()->escGain(), 0.5f);
+    }
     void theValueFromBefore()
     {
         QFETCH(bool, byHand);
@@ -582,7 +614,7 @@ private slots:
     {
         QTest::addColumn<QString>("what");
         for (const char* what : {"one pair", "two at once", "another one off", "first one closed", "first one replaced",
-                                 "mode comes later", "not asked for"}) {
+                                 "mode comes later", "automatic squelch", "not asked for"}) {
             QTest::newRow(what) << QString::fromLatin1(what);
         }
     }
@@ -615,6 +647,12 @@ private slots:
         };
         slice(0, first);
         slice(2, first);
+        if (what == QStringLiteral("automatic squelch")) {
+            r.radio.slice(0)->setManualSquelch(true, 20);
+            r.radio.slice(0)->setDisplayAutoSquelchMarginDb(15);
+            r.radio.slice(0)->setDisplayAutoSquelch(true);
+            r.radio.slice(0)->applyDisplayAutoSquelchLevel(47);
+        }
         if (what != QStringLiteral("not asked for")) { r.radio.slice(0)->setDiversity(true); }
         if (what == QStringLiteral("two at once")) { r.radio.slice(2)->setDiversity(true); }
         if (what == QStringLiteral("another one off")) {
@@ -629,6 +667,14 @@ private slots:
         if (what == QStringLiteral("mode comes later")) {
             QCOMPARE(sent, QStringList());
             slice(1, {{"agc_threshold_mode", "manual"}});
+        }
+        if (what == QStringLiteral("automatic squelch")) {
+            const SliceModel* second = r.radio.slice(1);
+            QVERIFY(second->displayAutoSquelch() && second->squelchOn());
+            QCOMPARE(second->squelchLevel(), 47);
+            QCOMPARE(second->manualSquelchLevel(), 20);
+            QCOMPARE(second->displayAutoSquelchMarginDb().value_or(0), 15);
+            return;
         }
         QStringList wanted;
         if (!what.startsWith(QStringLiteral("first one")) && what != QStringLiteral("not asked for")) {

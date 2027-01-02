@@ -98,6 +98,12 @@ void RadioModel::matchNewDiversityChild(SliceModel* child)
         }
     });
     set([](const SliceModel& from, SliceModel& s) { s.setManualSquelch(from.squelchOn(), from.squelchLevel()); });
+    // On Auto that was the level it had found, not the operator's.
+    set([](const SliceModel& from, SliceModel& s) {
+        s.setManualSquelchLevel(from.manualSquelchLevel());
+        if (from.displayAutoSquelchMarginDb()) { s.setDisplayAutoSquelchMarginDb(*from.displayAutoSquelchMarginDb()); }
+        s.setDisplayAutoSquelch(from.displayAutoSquelch());
+    });
     // Another receiver's volume isn't the slice's own, and with ESC on the radio
     // refuses the second slice's.
     if (!current() || parent->escEnabled() || parent->externalReceiveReplacementActive()
