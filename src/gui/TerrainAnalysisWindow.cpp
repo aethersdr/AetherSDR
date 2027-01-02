@@ -35,6 +35,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <utility>
 
 namespace AetherSDR {
 
@@ -288,6 +289,8 @@ TerrainAnalysisWindow::TerrainAnalysisWindow(RadioModel* radio, QWidget* parent)
         "in one direction, with no trees, buildings or ground to the sides. Only the forward "
         "direction is traced, which matters for a dipole. The Yagis are typical single-band designs: "
         "yours may have another gain. Antennas lower than a tenth of a wavelength are less certain. "
+        "The soil is the same all the way, so a vertical near the sea can be much stronger at low "
+        "angles, and the ground under the antenna is taken as level. "
         "Angles below 1° are not shown."), "note"));
 
     // Most results are ready at once: only a wait is worth saying.
@@ -906,9 +909,14 @@ void TerrainAnalysisWindow::pushStation()
         station.elements = {{0.0, false}};
     }
     station.ground = {m_permittivity->value(), m_conductivity->value()};
-    if (vertical) {
+    if (vertical != m_methodBefore.has_value()) {
         const QSignalBlocker block(m_method);
-        m_method->setCurrentIndex(m_method->findData(static_cast<int>(TerrainModel::FullWave)));
+        if (vertical) {
+            m_methodBefore = m_method->currentIndex();
+            m_method->setCurrentIndex(m_method->findData(static_cast<int>(TerrainModel::FullWave)));
+        } else {
+            m_method->setCurrentIndex(*std::exchange(m_methodBefore, std::nullopt));
+        }
     }
     m_method->setEnabled(!vertical);
     m_method->setAccessibleDescription(vertical

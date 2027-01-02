@@ -21,6 +21,7 @@ constexpr double kPi = std::numbers::pi;
 constexpr double kK = 2.0 * kPi;
 constexpr double kFreeSpaceOhms = 376.730313668;
 constexpr double kHalfWaveOhms = 73.08;
+// A typical figure for aluminum tubing.
 constexpr double kElementLossOhms = 0.35;
 constexpr double kQuarterWave = 0.25;
 constexpr double kLightFtMhz = 983.5712;
@@ -323,14 +324,14 @@ double raisedVerticalOhms(double height, const Complex& soil)
     const std::vector<Wave> waves = groundWaves(2.0 * height, soil);
     const Complex free = integrate(waves, [](const Wave& wave, const Complex& across,
                                              const Complex& inPlane) {
-        return wave.kr < 1.0 ? Complex(2.0 * (std::norm(across) + std::norm(inPlane))) : Complex{};
+        return wave.kr < 1.0 ? Complex(std::norm(across) + std::norm(inPlane)) : Complex{};
     });
     const Complex ground = integrate(waves, [height](const Wave& wave, const Complex& across,
                                                      const Complex& inPlane) {
         return (wave.magnetic * inPlane * inPlane - wave.electric * across * across)
             * std::exp(-kJ * (2.0 * kK * height) * wave.kz);
     });
-    return kFreeSpaceOhms * (free.real() + ground.real());
+    return 2.0 * kFreeSpaceOhms * (free.real() + ground.real());
 }
 
 std::vector<FullWaveSource> verticalSources(const TerrainRequest& request, double wavelengthFt,

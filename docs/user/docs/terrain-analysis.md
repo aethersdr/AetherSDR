@@ -59,11 +59,11 @@ Closing the window keeps the terrain and the kept curves until you quit AetherSD
   | Yagi | Boom length | Gain in free space |
   |---|---|---|
   | 2 elements | 0.14 wavelength | 6.6 dBi |
-  | 3 elements | 0.35 wavelength | 8.5 dBi |
-  | 4 elements | 0.5 wavelength | 9.8 dBi |
-  | 5 elements | 0.7 wavelength | 10.8 dBi |
-  | 6 elements | 0.9 wavelength | 11.4 dBi |
-  | 8 elements | 1.4 wavelengths | 12.7 dBi |
+  | 3 elements | 0.35 wavelength | 8.4 dBi |
+  | 4 elements | 0.5 wavelength | 9.6 dBi |
+  | 5 elements | 0.7 wavelength | 10.7 dBi |
+  | 6 elements | 0.9 wavelength | 11.2 dBi |
+  | 8 elements | 1.4 wavelengths | 12.6 dBi |
 
 - **Stacks** count what the antennas do to each other, which depends on their spacing and on **Reversed**.
 - **Ground vertical** is a quarter wavelength tall and stands on the ground with many radials. With few radials or a short vertical, expect the whole curve to be lower by the same amount at every angle.
@@ -112,7 +112,7 @@ The map squares stay on your computer, so the same area works again without a do
 - The results don't match every published HFTA example, so the tool is experimental.
 - The terrain is a slice in one direction. Trees, buildings and ground to the sides are left out.
 - Only the forward direction is traced, which matters for a dipole.
-- Antennas lower than about a tenth of a wavelength are less certain. A raised vertical there can read up to 1 dB too high.
+- Antennas lower than about a tenth of a wavelength are less certain.
 - The soil is the same all along the terrain. A vertical near the sea can be much stronger at low angles than shown.
 - The ground under the antenna is taken as level, also on a slope.
 - Angles below 1 degree are not shown.

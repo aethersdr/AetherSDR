@@ -45,9 +45,36 @@ worst angle:
 | Yagi, the same | 150 | 0.13 dB | 0.59 dB | 1.6 dB |
 | Two to four dipoles | 32 | 0.08 dB | 0.58 dB | 0.74 dB |
 | Two to four Yagis | 192 | 0.14 dB | 0.86 dB | 2.1 dB |
-| Raised vertical, 0.1 wavelength up or more | 22 | 0.31 dB | 0.59 dB | 0.64 dB |
+| Raised vertical, 0.1 wavelength up or more | 22 | 0.10 dB | 0.33 dB | 0.37 dB |
 | Dipole or Yagi at 0.05 wavelength | 28 | | | 1.0 dB |
-| Raised vertical at 0.03 to 0.05 wavelength | 8 | 0.87 dB | 0.98 dB | 1.0 dB |
+| Raised vertical at 0.03 to 0.05 wavelength | 8 | 0.08 dB | 0.13 dB | 0.14 dB |
+
+The NEC-2 models, to repeat this:
+
+- **Horizontal:** straight elements of 25 mm diameter at 14.2 MHz, in proportion
+  to the wavelength on other bands. Each has 15 segments and a conductivity of
+  3.5e7 S/m. The second element is fed in its middle with 1 V, or -1 V if
+  reversed. The dipole is 0.4774 wavelength long.
+- **Raised vertical:** 0.2375 wavelength tall and 25 mm in diameter, over four
+  radials as long and 2 mm in diameter, at every frequency. Each wire has 15
+  segments and no loss. The feed is the lowest segment, and the pattern is along
+  a radial.
+- **Heights, in wavelengths:** single horizontal antennas at 0.05, 0.1, 0.2, 0.35,
+  0.6, 1 and 2. Pairs from 0.5, spaced 0.25, 0.5 and 0.75, in and out of phase.
+  Fours at 0.5, 1, 1.5 and 2, all in phase and with the upper two reversed.
+  Verticals at 0.03, 0.05, 0.1, 0.2, 0.35 and 0.5. At 3.6 and 28.5 MHz, a dipole, a
+  3-element Yagi and a raised vertical at 0.1, 0.3 and 0.6 over average soil.
+- **Soils** (dielectric constant, S/m): average 13, 0.005; poor 5, 0.001; good 20,
+  0.0303; sea 81, 5.
+
+| Yagi | Element positions, wavelengths | Element lengths, wavelengths |
+|---|---|---|
+| 2 | 0, 0.14 | 0.4987, 0.4774 |
+| 3 | 0, 0.17, 0.35 | 0.5024, 0.4774, 0.4536 |
+| 4 | 0, 0.115, 0.294, 0.5 | 0.5381, 0.4774, 0.469, 0.465 |
+| 5 | 0, 0.127, 0.252, 0.476, 0.7 | 0.4983, 0.4774, 0.456, 0.4639, 0.4594 |
+| 6 | 0, 0.135, 0.299, 0.53, 0.664, 0.9 | 0.5151, 0.4774, 0.4665, 0.4431, 0.4509, 0.451 |
+| 8 | 0, 0.152, 0.3, 0.457, 0.672, 0.897, 1.144, 1.4 | 0.508, 0.4774, 0.4638, 0.4454, 0.4499, 0.443, 0.4518, 0.4485 |
 
 The ground vertical has no such check, because NEC-2 cannot model buried radials.
 Over a perfect conductor it gives the textbook 5.1 dBi.
@@ -184,8 +211,8 @@ cannot show this, because the rules and the results were committed together.
 ### Result: not passed
 
 This comparison was made with the fixed antennas the engine had at first, as in
-`Reference`. It was not repeated with the solved ones, whose Yagis have 0.4 to
-1.5 dB more gain than those.
+`Reference`. It was not repeated with the solved ones, whose Yagis have 0.2 to
+1.4 dB more gain than those.
 
 Terrain and gain were both read off the published plots, so the terrain carries
 an error of one to two feet at each point. "Spread" is the range of results over

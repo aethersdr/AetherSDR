@@ -131,17 +131,19 @@ double worstRollingError()
 // Gain at 15 degrees over level average ground at 14.2 MHz, against NEC-2 with
 // Sommerfeld ground (nec2++ 2.3.6): two coupled 3-element Yagis, a dipole a
 // tenth of a wavelength up, and a vertical over four radials at that height.
-double worstAntennaError()
+// The geometry is in docs/terrain-analysis.md.
+bool antennasMatchNec2()
 {
     struct Case {
         TerrainAntenna antenna;
         std::vector<double> wavelengthsUp;
         double gainDbi;
+        double tolerance;
     };
-    const std::array<Case, 3> cases{{{TerrainAntenna::Yagi3, {0.5, 0.75}, 13.48},
-                                     {TerrainAntenna::Dipole, {0.1}, -5.61},
-                                     {TerrainAntenna::VerticalRaised, {0.1}, -0.14}}};
-    double worst = 0.0;
+    const std::array<Case, 3> cases{{{TerrainAntenna::Yagi3, {0.5, 0.75}, 13.48, 0.2},
+                                     {TerrainAntenna::Dipole, {0.1}, -5.61, 0.05},
+                                     {TerrainAntenna::VerticalRaised, {0.1}, -0.14, 0.1}}};
+    bool ok = true;
     for (const Case& c : cases) {
         TerrainRequest request;
         request.earthCurvature = false;
@@ -151,9 +153,9 @@ double worstAntennaError()
             request.elements.push_back({up * 983.5712 / request.frequencyMhz, false});
         }
         const std::optional<TerrainPattern> pattern = analyzeTerrain(request);
-        worst = std::max(worst, pattern ? std::abs(pattern->gainDbi[59] - c.gainDbi) : 1e9);
+        ok &= pattern && std::abs(pattern->gainDbi[59] - c.gainDbi) < c.tolerance;
     }
-    return worst;
+    return ok;
 }
 
 } // namespace
@@ -172,7 +174,7 @@ int main()
                  "rays over a conducting wedge match the exact series");
     ok &= expect(worstRollingError() < 1.0,
                  "the full wave over rolling ground matches the method of moments");
-    ok &= expect(worstAntennaError() < 0.6,
+    ok &= expect(antennasMatchNec2(),
                  "stacked, low and vertical antennas match NEC-2");
 
     {

@@ -8,6 +8,7 @@
 #include <QTimer>
 
 #include <array>
+#include <optional>
 
 class QButtonGroup;
 class QCheckBox;
@@ -70,6 +71,8 @@ private:
     void showUnits();
     void pushStation();
     [[nodiscard]] TerrainAntenna antenna() const;
+    // Verticals take the full wave; the operator's own choice waits here.
+    std::optional<int> m_methodBefore;
     // Whether this antenna type uses that height, and has one there.
     [[nodiscard]] bool takesHeight(std::size_t index) const;
     [[nodiscard]] bool isUp(std::size_t index) const;
