@@ -39,6 +39,7 @@
 #include <memory>
 #include <optional>
 #include <QStyleFactory>
+#include "gui/PlasmaThemePreview.h"
 #include <QDir>
 #include <QFileInfo>
 #include <QDebug>
@@ -712,6 +713,18 @@ int main(int argc, char* argv[])
     {
         AetherSDR::MainWindow window;
         window.show();
+
+        // Phase 1 prototype of KDE themes (RFC #8394), for developers and
+        // testers: a window of sample controls, optionally with a theme file.
+        std::unique_ptr<AetherSDR::PlasmaThemePreview> preview;
+        if (qEnvironmentVariableIsSet("AETHER_THEME_PREVIEW")) {
+            preview = std::make_unique<AetherSDR::PlasmaThemePreview>();
+            preview->show();
+            if (const QString theme = qEnvironmentVariable("AETHER_THEME_PREVIEW");
+                QFileInfo(theme).isFile()) {
+                preview->openTheme(theme);
+            }
+        }
 
         // Settings-store notices a user must see (RFC #4603): a backup was
         // restored after corruption, a newer-schema store opened read-only, or

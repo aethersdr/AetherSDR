@@ -26,3 +26,8 @@ third_party/data2g/** linguist-vendored -text whitespace=-trailing-space,-space-
 
 # cmd.exe needs CRLF in batch files.
 tools/flex-tailnet-shim/*.bat text eol=crlf
+
+# Vendored libarchive and liblzma subsets, unmodified apart from our own
+# CMakeLists.txt, README.md and configuration header.
+third_party/libarchive/** linguist-vendored whitespace=-trailing-space,-space-before-tab,-blank-at-eof
+third_party/liblzma/** linguist-vendored whitespace=-trailing-space,-space-before-tab,-blank-at-eof

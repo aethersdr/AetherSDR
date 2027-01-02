@@ -116,6 +116,7 @@ option(USE_SYSTEM_RTMIDI       "Use system RtMidi"       OFF)
 option(USE_SYSTEM_LIBWHISPER   "Use system libwhisper"   OFF)
 option(USE_SYSTEM_SQLITE       "Use system sqlite3"      OFF)
 option(USE_SYSTEM_LIBZSTD      "Use system libzstd"      OFF)
+option(USE_SYSTEM_LIBARCHIVE   "Use system libarchive"   OFF)
 
 # Build features options
 
@@ -410,6 +411,7 @@ find_package(Qt6 6.12 REQUIRED COMPONENTS
     OpenGLWidgets
     Network
     Multimedia
+    Svg
     Test
 )
 # zlib is bundled under third_party/zlib (1.3.1) for parity with the
@@ -2015,6 +2017,9 @@ set(GUI_SOURCES
     src/gui/RadeApplet.cpp
     src/gui/HealthApplet.cpp
     src/gui/PersistentDialog.cpp
+    src/gui/PlasmaArtwork.cpp
+    src/gui/PlasmaStyle.cpp
+    src/gui/PlasmaThemePreview.cpp
     src/gui/GlassGround.cpp
     src/gui/GlassMenus.cpp
     src/gui/GlassControls.cpp
@@ -2378,6 +2383,18 @@ else()
     endif()
 endif()
 
+# Bundled libarchive 3.8.12 (BSD) and liblzma 5.8.5 (0BSD), reading only: opens
+# KDE theme downloads (RFC #8394). See third_party/libarchive/README.md.
+if(USE_SYSTEM_LIBARCHIVE)
+    find_package(PkgConfig REQUIRED)
+    pkg_check_modules(libarchive REQUIRED IMPORTED_TARGET GLOBAL libarchive>=3.6.0)
+    add_library(aether_archive ALIAS PkgConfig::libarchive)
+    message(STATUS "System libarchive ${libarchive_VERSION} via pkg-config")
+else()
+    add_subdirectory(third_party/liblzma)
+    add_subdirectory(third_party/libarchive)
+endif()
+
 # CTR2-Max registration check: the stock firmware's LittleFS volume, read
 # with littlefs (BSD-3-Clause) built read-only (LFS_READONLY: no write path is
 # compiled). src/core/ctr2max_reg.c is shared with the AetherCTR2 firmware.
@@ -2623,11 +2640,20 @@ add_library(aetherdesktop_support STATIC
     src/core/ShortcutManager.cpp
     src/core/ThemeManager.cpp
     src/core/ThemeSeedGenerated.cpp
+    src/core/PlasmaColorScheme.cpp
+    src/core/PlasmaSvgSanitizer.cpp
+    src/core/PlasmaThemePackage.cpp
 )
 target_link_libraries(aetherdesktop_support PUBLIC
     aethercore
     Qt6::Widgets
 )
+target_link_libraries(aetherdesktop_support PRIVATE aether_archive)   # PlasmaThemePackage
+if(USE_SYSTEM_ZLIB)
+    target_link_libraries(aetherdesktop_support PRIVATE PkgConfig::zlib)
+else()
+    target_link_libraries(aetherdesktop_support PRIVATE zlibstatic)
+endif()
 
 add_executable(AetherSDR
     src/main.cpp
@@ -2638,6 +2664,7 @@ add_executable(AetherSDR
 )
 target_link_libraries(AetherSDR PRIVATE
     aetherdesktop_support
+    Qt6::Svg           # PlasmaArtwork: KDE theme artwork
     aether_qrcodegen   # QrCodeImage: the Remote Access sign-in QR code
 )
 

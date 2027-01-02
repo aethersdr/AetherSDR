@@ -983,6 +983,12 @@
   "split": "",
   "confidence": "high"
  },
+ "core/PlasmaThemePackage.h": {
+  "tag": "ui-support",
+  "note": "Reader for KDE themes downloaded from store.kde.org (RFC #8394) \u2014 client theming only, no radio state.",
+  "split": "",
+  "confidence": "high"
+ },
  "core/ThemeManager.h": {
   "tag": "ui-support",
   "note": "Qt token-based theming singleton (colors/fonts/QSS, theme files, editor hooks) \u2014 pure client GUI plumbing, no radio state.",
