@@ -13812,22 +13812,30 @@ target_link_libraries(cquam_model_test PRIVATE aethercore Qt6::Core Qt6::Network
 add_test(NAME cquam_model_test COMMAND cquam_model_test)
 set_tests_properties(cquam_model_test PROPERTIES TIMEOUT 60)
 
-# TX linearity measurement core. Hardware-free: every expected value comes in
-# closed form from the amplifier model in tests/TxLinearityTestSignals.h.
-add_executable(pd_bench_exposure_test tests/pd_bench_exposure_test.cpp)
-target_include_directories(pd_bench_exposure_test PRIVATE src)
-target_link_libraries(pd_bench_exposure_test PRIVATE aethercore Qt6::Core)
+# RFC 8438. The bench links the existing engine in one direction only.
+add_executable(pd_bench_exposure_test tests/pd_bench_exposure_test.cpp
+    tools/aetherpd-offline/dsp/BenchExposure.cpp)
+target_include_directories(pd_bench_exposure_test PRIVATE tools/aetherpd-offline)
+target_link_libraries(pd_bench_exposure_test PRIVATE Qt6::Core)
 add_test(NAME pd_bench_exposure_test COMMAND pd_bench_exposure_test)
 set_tests_properties(pd_bench_exposure_test PROPERTIES TIMEOUT 30)
 
-if(TARGET aether_pd_dsp)
-    add_executable(desktop_pd_test tests/desktop_pd_test.cpp)
-    target_include_directories(desktop_pd_test PRIVATE src)
-    target_link_libraries(desktop_pd_test PRIVATE aethercore Qt6::Network)
+# The candidate acquisition worker needs unnamed POSIX semaphores and PI mutexes.
+if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+    add_subdirectory(tools/aetherpd-offline/dsp)
+    add_executable(desktop_pd_test tools/aetherpd-offline/bench.cpp
+        tools/aetherpd-offline/dsp/DesktopPd.cpp
+        tools/aetherpd-offline/flex/pd_stream_guard.c
+        tools/aetherpd-offline/flex/pd_tx_guard.c)
+    set_target_properties(desktop_pd_test PROPERTIES OUTPUT_NAME aetherpd_bench)
+    target_include_directories(desktop_pd_test PRIVATE src tools/aetherpd-offline)
+    target_link_libraries(desktop_pd_test PRIVATE aethercore aether_pd_dsp Qt6::Network)
     add_test(NAME desktop_pd_test COMMAND desktop_pd_test)
     set_tests_properties(desktop_pd_test PROPERTIES TIMEOUT 90)
 endif()
 
+# TX linearity measurement core. Hardware-free: every expected value comes in
+# closed form from the amplifier model in tests/TxLinearityTestSignals.h.
 add_executable(tx_linearity_spectrum_test tests/tx_linearity_spectrum_test.cpp)
 target_include_directories(tx_linearity_spectrum_test PRIVATE src tests)
 target_link_libraries(tx_linearity_spectrum_test PRIVATE aethercore Qt6::Core)

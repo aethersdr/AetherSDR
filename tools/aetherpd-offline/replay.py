@@ -28,8 +28,8 @@ def windows(work):
 
 def replay(build, driver, work):
     binary = work / "desktop-replay"
-    subprocess.run(["gcc", "-I", ROOT / "src/core/aetherpd", driver,
-                    build / "src/core/aetherpd/libaether_pd_dsp.a",
+    subprocess.run(["gcc", "-I", ROOT / "tools/aetherpd-offline/dsp", driver,
+                    build / "tools/aetherpd-offline/dsp/libaether_pd_dsp.a",
                     build / "third_party/wdsp/libaether_wdsp.a", "-lfftw3",
                     "-lm", "-pthread", "-o", binary], check=True)
     for path, residual in windows(work):

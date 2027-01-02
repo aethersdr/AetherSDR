@@ -324,9 +324,6 @@ int main(int argc, char** argv)
 
     // The radio's predistortion.
     auto* apd = find<QPushButton>(page, "txLinearityCorrection");
-    check(apd->toolTip().contains("SmartSignal") && apd->toolTip().contains("offline")
-              && apd->accessibleDescription() == apd->toolTip(),
-          "the radio control identifies its owner and explains desktop availability");
     check(!apd->isEnabled() && !apd->toolTip().isEmpty(), "no predistortion: dimmed, with the reason");
     r.transmitStatus("apd", {{"configurable", "1"}, {"enable", "0"}, {"equalizer_active", "0"}});
     check(apd->isEnabled() && !apd->isChecked() && apd->text() == QLatin1String("APD off"), "off");

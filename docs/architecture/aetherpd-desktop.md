@@ -2,6 +2,13 @@
 
 ## January 1, 2027 continuation of the AetherPD session primer
 
+[Maintainer ruling](https://github.com/aethersdr/AetherSDR/issues/8438#issuecomment-8300750997)
+limits this phase to offline replay and a separate bench. Product integration
+waits until the maintainer has seen stable desktop correction over LAN on a
+FLEX-8600. PC microphone through AetherTX only. No SmartLink or radio mic.
+Earlier branch commits temporarily linked code to the engine. Use the latest
+tip, which has no application changes.
+
 Offline engineering only. No installation, connection, station change or RF permission.
 The original native trees and evidence remain independent. Use an out-of-tree Linux
 Release build with GCC, Ninja, Qt6 and FFTW3.
@@ -29,7 +36,7 @@ QT_QPA_PLATFORM=offscreen ctest --test-dir "$B/base" -j4 --tests-from-file "$PWD
 python3 "$T/native.py"
 python3 "$T/archive.py" 654937ffc
 cmake -B "$B/main" -G Ninja -DCMAKE_BUILD_TYPE=Release
-cmake --build "$B/main" --target aethercore
+cmake --build "$B/main" --target desktop_pd_test pd_bench_exposure_test
 python3 -B "$T/replay.py" "$B/main" "$E/replay-window.c"
 ```
 
@@ -72,11 +79,11 @@ Corrected fundamentals were 0.31–0.35 dB higher. Lower-side gains of 19.47,
 Both ±2900 and ±1800 Hz simulations rejected fits (0x4000), gained 0 dB IMD3
 and worsened IMD7 by 0.4 dB. No claim of RAW filter transparency.
 
-## Desktop loop, first Linux pass
+## Desktop loop, historical synthetic packet input before PC routing
 
 GCC 16.2.1, Qt 6.12.0. Build desktop_pd_test and pd_bench_exposure_test with
 the same Ninja configuration. Run `ctest --test-dir "$B/main" -V -R '^(desktop_pd|pd_bench_exposure)_test$'`.
-For a shorter diagnostic use `"$B/main/desktop_pd_test" short`. Timings vary
+For a shorter diagnostic use `"$B/main/aetherpd_bench" short`. Timings vary
 with worker scheduling. The 25 tests selected by the adjacent regression list
 passed on the host before integration. Three failed under sandbox restrictions
 (tx_operation_integration, flex_waveform_session and rade_v2_controller).
@@ -192,7 +199,7 @@ fall back to duplicated audio for complex output. If measured RAW is filtered,
 compare its passband against the needed cancellation products. Retain analysis
 only for unsupported paths. Native operation remains on its separate branch.
 
-## Differential and fault checks
+## Differential and fault checks before PC routing
 
 Run `python3 -B tools/aetherpd-offline/compare.py "$B/base" "$B/main" "$E/replay-window.c"`.
 This instruments a disposable copy of the archived driver after the original
@@ -207,14 +214,14 @@ first trial incorrectly kept returning corrected output after the first bad
 512-sample window. Loss of coherence while correcting now invalidates the fit
 and latches a fault. It does not diagnose the original natural stall.
 
-`"$B/main/desktop_pd_test" stress` adds deterministic ±200 µs arrival jitter,
+`"$B/main/aetherpd_bench" stress` adds deterministic ±200 µs arrival jitter,
 noise seed 29, 0.25 ppm interpolation drift over the fixture, a 0.04 rad phase
 step and a 2% feedback gain reduction. USB gained 26.32/20.11 dB IMD3,
 LSB 27.63/20.77 dB. Peak mic decode through return encoding was 57.64 µs,
 zero measured slot misses in that run. The measurement excludes acquisition,
 feedback handling, sockets, UI and scheduling. It is not a real-time guarantee.
 
-`"$B/main/desktop_pd_test" resources/demo_voice.wav` follows the same training
+`"$B/main/aetherpd_bench" resources/demo_voice.wav` follows the same training
 and tones with the repository's 24 kHz mono speech fixture. LiveAnalyzer used
 a separate seeded noise baseline and measured 2425.78 Hz occupied bandwidth
 both ways. Average power fell about 0.32 dB. USB lower and LSB upper were marked
@@ -222,3 +229,28 @@ contaminated. On the other sides USB shoulder changed −42.91 to −43.97 dB,
 adjacent −47.23 to −47.03 dB. LSB shoulder changed −43.74 to −43.91 dB,
 adjacent −47.34 to −47.01 dB. No general speech improvement or intelligibility
 claim. These synthetic tests use no radio and never emit a datagram.
+
+
+## Standalone bench and provenance
+
+Only tests/tests.cmake registers the bench. AetherSDR, aetherd and aethercore
+neither compile nor link this experiment. The fixture drives the existing
+TxVoiceProcessor once per PC capture block, using 24 kHz duplicated mono
+float input, its 48 kHz processing island and 24 kHz stereo int16 output.
+Unity mic gain and no optional processors are selected for the reference.
+PCM is prepared before packet dispatch. Only the clock comes from a waveform
+fixture. The output is bounded at 0.7 normalized peak and 1.2 times clean
+amplitude, independent of any station-specific power limit. With PC input the
+first USB IMD3 gains were 26.41/20.24 dB and LSB 25.61/19.96 dB, 28 fits each.
+The old synthetic mic numbers above are retained for comparison.
+
+- [December source](https://github.com/aethersdr/AetherSDR/tree/aefb554797209f207d6c3f95edf1e9d6c83e4972/tools/pd-waveform)
+  supplies pd_core, alignment, equalization, acquisition, guards, calibration,
+  the adapted pd_waveform filters and simulation ideas. AetherSDR GPLv3,
+  see [LICENSE](../../LICENSE). No radio installer or service is included.
+- Candidate vendor/calcc.c and iqc.c retain Warren Pratt NR0V notices,
+  GPL-2.0-or-later. Common [WDSP 2.2](../../third_party/wdsp/README.md)
+  upstream 92e842f90aa903f56f48a5df9a9375cdb1db7c38, GPL-2.0-or-later.
+- Existing AetherSDR TxVoiceProcessor, TX Linearity and FlexWaveformStream
+  constants use the project license. No SDK source is imported. The optional
+  public-domain Harvard speech fixture is the existing resources/demo_voice.wav.

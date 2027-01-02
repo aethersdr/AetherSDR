@@ -1,4 +1,4 @@
-#include "core/aetherpd/BenchExposure.h"
+#include "dsp/BenchExposure.h"
 #include <QTemporaryDir>
 #include <cstdlib>
 #include <iostream>

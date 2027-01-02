@@ -1,6 +1,6 @@
 #pragma once
-#include "FlexWaveformStream.h"
-#include "core/aetherpd/DesktopPd.h"
+#include "core/backends/flex/FlexWaveformStream.h"
+#include "dsp/DesktopPd.h"
 extern "C" {
 #include "pd_tx_guard.h"
 #include "pd_stream_guard.h"
@@ -26,20 +26,17 @@ public:
     }
     void close() { m_open = false; }
 
-    bool microphone(std::uint64_t key, Bytes data, qint64 arrival, qint64 age, DesktopPd::Audio& out)
+    bool clockPacket(std::uint64_t key, Bytes data, qint64 arrival, qint64 age)
     {
-        out = {};
         if (!m_open || key != m_tx.generation) {
             return false;
         }
         const bool first = !m_tx.seen;
         const auto result = pd_tx_guard_check(&m_tx, key, data.data(), data.size(), arrival, age);
-        if (result != (first ? PD_TX_START : PD_TX_ACCEPT) || m_tx.samples != out.size() || m_pending) {
+        if (result != (first ? PD_TX_START : PD_TX_ACCEPT) || m_tx.samples != 128 || m_pending) {
             return fault();
         }
-        for (size_t i = 0; i < out.size(); ++i) {
-            out[i] = std::bit_cast<float>(qFromBigEndian<quint32>(data.data() + 28 + 8 * i));
-        }
+        // Only the radio cadence is used. Audio belongs to the PC strip.
         m_pending = true;
         return true;
     }

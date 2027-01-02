@@ -1,6 +1,8 @@
-#include "core/backends/flex/FlexPdPackets.h"
+#include "flex/FlexPdPackets.h"
+#include "core/TxVoiceProcessor.h"
+#include <cstring>
 #include "core/txlinearity/ImdAnalyzer.h"
-#include "core/aetherpd/PdFeedback.h"
+#include "dsp/PdFeedback.h"
 #include "core/txlinearity/LiveAnalyzer.h"
 #include <QCryptographicHash>
 #include <QFile>
@@ -121,16 +123,16 @@ void faults()
         FlexPdPackets wire(1, kTx, kIq);
         check(wire.feedback(1, packet(0, true), 1, 0, block));
         check(!wire.feedback(1, packet(index, true), 2, 0, block));
-        check(!wire.microphone(1, packet(0, false), 3, 0, audio));
+        check(!wire.clockPacket(1, packet(0, false), 3, 0));
     }
     FlexPdPackets paused(1, kTx, kIq);
-    check(paused.microphone(1, packet(0, false), 1000, 0, audio));
+    check(paused.clockPacket(1, packet(0, false), 1000, 0));
     check(!paused.rawReturn({1, 0, 1000}, 10, 20652852000, result, 20653852));
-    check(!paused.microphone(1, packet(1, false), 20653853, 0, audio));
+    check(!paused.clockPacket(1, packet(1, false), 20653853, 0));
     FlexPdPackets stale(1, kTx, kIq);
-    check(!stale.microphone(1, packet(0, false), 1, 25000001, audio));
+    check(!stale.clockPacket(1, packet(0, false), 1, 25000001));
     FlexPdPackets wire(1, kTx, kIq);
-    check(wire.microphone(1, packet(0, false), 1, 0, audio));
+    check(wire.clockPacket(1, packet(0, false), 1, 0));
     wire.close();
     check(!wire.rawReturn({1, 0, 1}, 10, 0, result, 10));
     DesktopPd first, other;
@@ -155,7 +157,7 @@ void speechReport(std::span<const std::complex<float>> signal, bool lower)
     config.sampleRateHz = 24000;
     config.passband = {LiveMode::Voice, 0, lower ? -2900. : 100., lower ? -100. : 2900.};
     analyzer.configure(config);
-    LiveSnapshot report;
+    txlin::LiveSnapshot report;
     unsigned seed = 13;
     std::array<std::complex<float>, 800> block;
     const auto noise = [&] {
@@ -216,8 +218,15 @@ LinearityResult simulate(bool lower, bool learn, bool brief, const QByteArray& v
     const int kStart = brief ? 1300 : 3200;
     const int voiceStart = kStart + kFrames * kSize / 128;
     const int end = voiceStart + int(voice.size() / 256);
-    for (int index = 0; index < end; ++index) {
-        Packet mic = packet(index, false);
+    // Feed the stock PC voice processor once, outside the return deadline.
+    // 24 kHz mono fixture -> canonical stereo -> 48 kHz strip -> 24 kHz PCM.
+    TxVoiceProcessor voiceProcessor;
+    check(voiceProcessor.prepare(24000, 128));
+    voiceProcessor.setMicGain(1);
+    std::vector<float> pcm;
+    pcm.reserve((end + 32) * 128);
+    for (int index = 0; index < end + 32 && pcm.size() < size_t(end * 128); ++index) {
+        std::array<float, 256> stereo{};
         for (int j = 0; j < 128; ++j) {
             const int t = index * 128 + j;
             seed = seed * 1664525u + 1013904223u;
@@ -229,16 +238,33 @@ LinearityResult simulate(bool lower, bool learn, bool brief, const QByteArray& v
             const double phase = kTurn * t / 24000;
             float sample = index < (brief ? 725 : 950) ? 4 * env * lp
                 : .35 * (std::cos(710 * phase) + std::cos(1900 * phase));
-            if (index >= voiceStart) {
+            if (index >= end) {
+                sample = 0;
+            } else if (index >= voiceStart) {
                 sample = qFromLittleEndian<qint16>(voice.data() + (index - voiceStart) * 256 + j * 2) / 32768.f;
             }
-            qToBigEndian(std::bit_cast<quint32>(sample), mic.data() + 28 + j * 8);
+            stereo[2*j] = stereo[2*j + 1] = std::clamp(sample, -1.f, 1.f);
         }
+        QByteArray input(reinterpret_cast<const char*>(stereo.data()), sizeof(stereo));
+        if (!voiceProcessor.processCapturedFloat32(input)) {
+            continue;
+        }
+        check(input.size() % 4 == 0);
+        for (qsizetype i = 0; i < input.size(); i += 4) {
+            qint16 sample;
+            std::memcpy(&sample, input.constData() + i, sizeof(sample));
+            pcm.push_back(sample / 32768.f);
+        }
+    }
+    check(pcm.size() >= size_t(end * 128));
+    for (int index = 0; index < end; ++index) {
+        Packet clock = packet(index, false);
         DesktopPd::Audio samples{};
+        std::copy_n(pcm.begin() + index * 128, 128, samples.begin());
         const qint64 jitter = stress ? (index % 3 - 1) * 200000 : 0;
         const qint64 now = 1000000 + qint64(index) * 5333333 + jitter;
         const auto start = std::chrono::steady_clock::now();
-        check(wire.microphone(42, mic, now, 1000, samples));
+        check(wire.clockPacket(42, clock, now, 1000));
         audioTail[index % 4] = samples;
         check(engine.process(42, now, samples, drive));
         Packet returned{};

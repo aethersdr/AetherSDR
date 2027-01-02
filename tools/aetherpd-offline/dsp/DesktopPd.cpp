@@ -312,6 +312,7 @@ bool DesktopPd::process(std::uint64_t session, std::int64_t arrivalNs, const Aud
         iq[i * 2] = x * scale;
         iq[i * 2 + 1] = y * scale;
     }
+    const auto clean = iq;
     if (e.state != State::Bypass) {
         pd_core_correct(e.core.get(), iq.data(), mic.size());
     }
@@ -322,7 +323,9 @@ bool DesktopPd::process(std::uint64_t session, std::int64_t arrivalNs, const Aud
         if (!std::isfinite(a)) {
             return e.fail();
         }
-        const double scale = 1 / std::max(1., a);
+        // Offline normalized ceilings. No conversion to watts is implied.
+        const double limit = std::min(kPeak, 1.2 * std::hypot(clean[2 * i], clean[2 * i + 1]));
+        const double scale = a > limit ? limit / a : 1.;
         output.iq[i] = {float(x * scale), float(y * scale)};
     }
     e.history[e.sent % e.history.size()] = drive = output;

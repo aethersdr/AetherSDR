@@ -33,10 +33,10 @@ def compare(work, base, desktop, driver):
     source.write_text(text.replace(marker, PROBE + marker))
     for name, libraries in (
         ("candidate", [base / "libaether_pd_test_core.a"]),
-        ("desktop", [desktop / "src/core/aetherpd/libaether_pd_dsp.a",
+        ("desktop", [desktop / "tools/aetherpd-offline/dsp/libaether_pd_dsp.a",
                      desktop / "third_party/wdsp/libaether_wdsp.a", "-lfftw3"]),
     ):
-        subprocess.run(["gcc", "-I", ROOT / "src/core/aetherpd", source, *libraries,
+        subprocess.run(["gcc", "-I", ROOT / "tools/aetherpd-offline/dsp", source, *libraries,
                         "-Wl,--gc-sections", "-lm", "-pthread", "-o", work / name], check=True)
     for capture, residual in windows(work):
         curves = []

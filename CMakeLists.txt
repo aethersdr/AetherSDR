@@ -2596,15 +2596,6 @@ add_library(aethercore ${_aether_core_library_type}
 # the compile flags differ from a static build's.
 set_target_properties(aethercore PROPERTIES DEFINE_SYMBOL "")
 target_link_libraries(aethercore PRIVATE aether::wdsp)
-target_sources(aethercore PRIVATE src/core/aetherpd/BenchExposure.cpp)
-# The native acquisition worker uses POSIX unnamed semaphores and PI mutexes.
-if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
-    add_subdirectory(src/core/aetherpd)
-    target_link_libraries(aethercore PRIVATE aether_pd_dsp)
-    target_sources(aethercore PRIVATE src/core/aetherpd/DesktopPd.cpp
-        src/core/backends/flex/pd_stream_guard.c
-        src/core/backends/flex/pd_tx_guard.c)
-endif()
 target_link_libraries(aethercore PRIVATE aether_monocypher)   # core: EspFirmwareCatalog, UpdateStager
 target_link_libraries(aethercore PRIVATE aether_zstd)         # core: UpdateStager
 target_compile_definitions(aethercore PRIVATE
