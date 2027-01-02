@@ -260,10 +260,13 @@ void StageTabBar::refitRows()
         fixed += w->sizeHint().height();
     }
     int twoLined = 0;
+    int shown = 0;
     for (const Row& r : m_stages) {
+        if (r.row->isHidden()) { continue; }
+        ++shown;
         twoLined += r.note.isEmpty() ? 0 : 1;
     }
-    const int entries = std::max(m_fitEntries, static_cast<int>(m_stages.size()));
+    const int entries = std::max(m_fitEntries, shown);
     const int rows = entries + m_toggleRows;
     int row = kRowHeight;
     for (; row > kLowestRow; --row) {
@@ -327,6 +330,7 @@ void StageTabBar::paintEvent(QPaintEvent* event)
     };
     for (int i = 0; i < m_rows->count(); ++i) {
         const QWidget* row = m_rows->itemAt(i)->widget();
+        if (row && row->isHidden()) { continue; }
         const auto stage = std::find_if(m_stages.cbegin(), m_stages.cend(),
                                         [row](const Row& r) { return row && r.row == row; });
         if (stage == m_stages.cend() || !stage->indent) {
@@ -677,6 +681,21 @@ void StageTabBar::moveStageBy(int id, int direction)
     order.move(from, to);
     m_host.commitChainOrder(order);
     relayoutRows();
+}
+
+void StageTabBar::setStageShown(int id, bool shown)
+{
+    for (const Row& r : m_stages) {
+        if (r.id == id) { r.row->setVisible(shown); }
+    }
+    refitRows();
+    update();
+}
+
+bool StageTabBar::isStageShown(int id) const
+{
+    return std::any_of(m_stages.cbegin(), m_stages.cend(),
+                       [id](const Row& r) { return r.id == id && !r.row->isHidden(); });
 }
 
 void StageTabBar::relayoutRows()

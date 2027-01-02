@@ -15075,6 +15075,7 @@ add_executable(rx_showcase_ui_test
     src/gui/ClientLevelMeter.cpp
     src/gui/EditorFramelessTitleBar.cpp
     src/gui/AetherAgcView.cpp
+    src/gui/DiversityLevelsView.cpp
     src/gui/DiversityView.cpp
     src/gui/AgcKneeView.cpp
     src/gui/GateView.cpp

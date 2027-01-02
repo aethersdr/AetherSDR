@@ -1889,6 +1889,9 @@ MainWindow::MainWindow(QWidget* parent)
     connect(&m_radioModel, &RadioModel::infoChanged, this, [this]() {
         const bool autotuneLicensed = m_radioModel.cwAutotuneLicensed();
         const bool divAllowed = m_radioModel.isDiversityAllowed();
+        // Without a radio it stays as it was, so a short loss of the connection
+        // doesn't close the page.
+        if (m_rxDialog && !m_radioModel.model().isEmpty()) { m_rxDialog->setDiversityShown(divAllowed); }
         // Refresh extended-DSP (NRL/NRS/RNN/NRF) visibility here too: onSliceAdded
         // pushes it once at slice creation, but if the `model` status arrives after
         // the slice (e.g. GUIClientID session restore) that one-shot value is stale
@@ -3357,6 +3360,7 @@ AetherRxDialog* MainWindow::ensureAetherRxDialog()
         m_rxDialog->agcPanel()->setRadio(&m_radioModel);
         m_rxDialog->agcPanel()->setController(m_aetherAgc);
         m_rxDialog->diversityPanel()->setModel(m_diversity);
+        m_rxDialog->setDiversityShown(m_radioModel.isDiversityAllowed());
         // A band change can replace the active slice by one of the same number.
         // Queued: the active slice settles after the signal.
         const auto giveSlice = [this] {

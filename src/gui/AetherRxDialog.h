@@ -88,6 +88,8 @@ public:
     // The AGC page, for MainWindow to give the radio and the active slice.
     StripAgcPanel* agcPanel() const { return m_agc; }
     StripDiversityPanel* diversityPanel() const { return m_diversity; }
+    // Only a radio with two receivers that can work together has that page.
+    void setDiversityShown(bool shown);
 
 signals:
     // REC / PLAY clicked, with the state the button now shows. Same shape as
