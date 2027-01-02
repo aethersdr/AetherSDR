@@ -2131,6 +2131,16 @@ void TciServer::onTextMessage(const QString& msg)
         const QString notification = client.protocol->pendingNotification();
         if (!notification.isEmpty()) {
             broadcast(notification);
+            noteRecordPlayAnnounced(notification);
+        }
+        // The power echo carries the client's TRX and the requested value, so
+        // it says nothing about what the TX TRX was last told. Forget that, and
+        // the relay reports where the power settled, even the previous value.
+        if (client.protocol->pendingDrive() >= 0) {
+            m_lastDriveSent = -1;
+        }
+        if (client.protocol->pendingTuneDrive() >= 0) {
+            m_lastTuneDriveSent = -1;
         }
 
         // Master volume SET — TciProtocol owns only RadioModel, so it can't
@@ -4203,10 +4213,33 @@ void TciServer::broadcastTxPermissions()
     }
 }
 
+bool TciServer::noteRecordPlayAnnounced(const QString& line)
+{
+    if (!line.startsWith(QLatin1String("rx_record:"))
+        && !line.startsWith(QLatin1String("rx_play:"))) {
+        return false;
+    }
+    const QString key = line.section(QLatin1Char(','), 0, 0);
+    const bool on = line.endsWith(QLatin1String("true;"));
+    const auto last = m_announcedRecordPlay.constFind(key);
+    if (last != m_announcedRecordPlay.constEnd() && *last == on) {
+        return false;
+    }
+    // A SET is echoed under whatever TRX number the client sent. The relay only
+    // uses numbers that have a slice, so keep no entry for any other.
+    const int trx = key.section(QLatin1Char(':'), 1).toInt();
+    if (m_trxMap.trxHasLiveSlice(m_model, trx)) {
+        m_announcedRecordPlay.insert(key, on);
+    }
+    return true;
+}
+
 void TciServer::wireSlice(int trx, SliceModel* slice)
 {
     if (!slice) return;
 
+    // The argument is the slice's list position. Everything sent to clients
+    // uses the m_trxMap number, which differs once an earlier slice is closed.
     Q_UNUSED(trx);
 
     wireSliceAntennas(slice);
@@ -4425,6 +4458,28 @@ void TciServer::wireSlice(int trx, SliceModel* slice)
     wireFlag(&SliceModel::squelchChanged, "sql_enable", [slice]{ return slice->receiveSquelchOn(); });
     wireFlag(&SliceModel::ritChanged,     "rit_enable", [slice]{ return slice->ritOn(); });
     wireFlag(&SliceModel::xitChanged,     "xit_enable", [slice]{ return slice->xitOn(); });
+
+    // Quick record/playback: relayed on change only, with no settled seed, so
+    // a new slice adds no lines. Playback also ends on its own. A change that
+    // only confirms what a SET's echo already announced is not sent again.
+    const int announcedTrx = m_trxMap.trxForSlice(m_model, slice);
+    m_announcedRecordPlay.remove(QStringLiteral("rx_record:%1").arg(announcedTrx));
+    m_announcedRecordPlay.remove(QStringLiteral("rx_play:%1").arg(announcedTrx));
+    auto relayRecordPlay = [this, emitFlag](SliceModel* s, const char* cmd, bool on) {
+        const QString line = QStringLiteral("%1:%2,%3;")
+                                 .arg(QLatin1String(cmd))
+                                 .arg(m_trxMap.trxForSlice(m_model, s))
+                                 .arg(on ? "true" : "false");
+        if (noteRecordPlayAnnounced(line)) {
+            emitFlag(s, cmd, on);
+        }
+    };
+    connect(slice, &SliceModel::recordOnChanged, this, [slice, relayRecordPlay](bool on) {
+        relayRecordPlay(slice, "rx_record", on);
+    });
+    connect(slice, &SliceModel::playOnChanged, this, [slice, relayRecordPlay](bool on) {
+        relayRecordPlay(slice, "rx_play", on);
+    });
 
     // RIT/XIT offsets and AGC mode/gain from the GUI reached no client: the
     // offsets ride the same (on, hz) signals whose hz the flag relay drops,

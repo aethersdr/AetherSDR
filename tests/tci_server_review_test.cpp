@@ -1258,6 +1258,61 @@ public:
         return seeded && oneOnChange && nb.size() == 1;
     }
 
+    // A SET's echo announces rx_record/rx_play (#8343). The model change that
+    // confirms it is not announced again; a later change of its own is.
+    static bool recordPlayEchoIsNotRepeated()
+    {
+        RadioModel model;
+        TciClient sock;
+        TciServer server(&model);
+        TciServer::ClientState cs;
+        cs.socket = &sock;
+        server.m_clients.append(cs);
+
+        QStringList lines;
+        QObject::connect(&server, &TciServer::tciMessage,
+            [&lines](const QString& dir, const QString& msg) {
+                if (dir == QLatin1String("tx")
+                    && msg.startsWith(QLatin1String("rx_record:")))
+                    lines << msg.trimmed();
+            });
+
+        QString err;
+        model.automationApplySliceFixture(0, QString(), &err);
+        SliceModel* s0 = model.slice(0);
+        if (!s0) return false;
+        server.wireSlice(s0->sliceId(), s0);
+
+        // The echo, as onTextMessage() records it after broadcasting.
+        server.noteRecordPlayAnnounced(QStringLiteral("rx_record:0,true;"));
+        SliceDelta on;
+        on.recordOn = true;
+        s0->applyChanges(on);                    // confirms the echo: silent
+        const bool confirmSilent = lines.isEmpty();
+
+        SliceDelta off;
+        off.recordOn = false;
+        s0->applyChanges(off);                   // the radio's own change
+        const bool ownChangeSent =
+            lines == QStringList{QStringLiteral("rx_record:0,false;")};
+
+        // A re-wire forgets the slice's own TRX, not the list position that
+        // wireSlice() is handed.
+        server.noteRecordPlayAnnounced(QStringLiteral("rx_record:0,true;"));
+        server.wireSlice(2, s0);
+        lines.clear();
+        s0->applyChanges(on);
+        const bool forgotten =
+            lines == QStringList{QStringLiteral("rx_record:0,true;")};
+
+        // A TRX number with no slice is never remembered.
+        const QString unknown = QStringLiteral("rx_record:99,true;");
+        const bool notKept = server.noteRecordPlayAnnounced(unknown)
+            && server.noteRecordPlayAnnounced(unknown);
+
+        return confirmSilent && ownChangeSent && forgotten && notKept;
+    }
+
     // The #4161 transient fix: on a band-change re-wire the seed reads the
     // *settled* flag, not the recreated slice's pre-settle state, so a client
     // sees exactly one correct edge — never a stale blip then a correction.
@@ -4966,6 +5021,8 @@ int main(int argc, char** argv)
         = AetherSDR::TciServerReviewTest::flagRelaySeedsAndDeDups();
     const bool flagSeedSettled
         = AetherSDR::TciServerReviewTest::flagSeedReadsSettledNotTransient();
+    const bool recordPlayOnce
+        = AetherSDR::TciServerReviewTest::recordPlayEchoIsNotRepeated();
     const bool sqlSeedsDeDups
         = AetherSDR::TciServerReviewTest::sqlLevelRelaySeedsAndDeDups();
     const bool sqlSeedSettled
@@ -5084,6 +5141,8 @@ int main(int argc, char** argv)
                 flagSeedsDeDups ? "PASS" : "FAIL");
     std::printf("%s  flag seed reads settled, no band-change transient\n",
                 flagSeedSettled ? "PASS" : "FAIL");
+    std::printf("%s  rx_record echo is not repeated by the model change\n",
+                recordPlayOnce ? "PASS" : "FAIL");
     std::printf("%s  sql_level relay seeds after the settle and de-dups in dB\n",
                 sqlSeedsDeDups ? "PASS" : "FAIL");
     std::printf("%s  sql_level seed reads settled, no band-change transient\n",
@@ -5263,7 +5322,7 @@ int main(int argc, char** argv)
         && payloadFreeDisconnect && outboundTextAccounting && pttBindsReceiver
         && pttUsesStableMap && ownershipJoin
         && powerRateLimits && trxCacheHolds && cacheResets && flagSeedsDeDups
-        && flagSeedSettled && sqlSeedsDeDups && sqlSeedSettled && txTrxResets
+        && flagSeedSettled && recordPlayOnce && sqlSeedsDeDups && sqlSeedSettled && txTrxResets
         && activeSliceSeed && activeSliceRemoval && trxStableRecreate
         && rxEnableLifecycle && overlapSilent && reclaimCloseAnnounced
         && trxDistinctReconnect && heldTrxRefuses
