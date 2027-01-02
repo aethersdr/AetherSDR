@@ -1,0 +1,111 @@
+#pragma once
+#include "FlexWaveformStream.h"
+#include "core/aetherpd/DesktopPd.h"
+extern "C" {
+#include "pd_tx_guard.h"
+#include "pd_stream_guard.h"
+}
+#include <QtEndian>
+#include <array>
+#include <bit>
+#include <cmath>
+#include <span>
+
+namespace AetherSDR {
+// Candidate type-1 RAW profile. No UDP or TX authority. A discontinuity
+// retires the entire packet pair so a partial reference cannot be reused.
+class FlexPdPackets final {
+public:
+    using Packet = std::array<unsigned char, 28 + 8 * 128>;
+    using Bytes = std::span<const unsigned char>;
+
+    FlexPdPackets(std::uint64_t key, quint32 tx, quint32 iq)
+    {
+        m_open = tx != iq && pd_tx_guard_init(&m_tx, tx, key, 25000000)
+            && pd_guard_init(&m_iq, iq, key, 48000, 25000000);
+    }
+    void close() { m_open = false; }
+
+    bool microphone(std::uint64_t key, Bytes data, qint64 arrival, qint64 age, DesktopPd::Audio& out)
+    {
+        out = {};
+        if (!m_open || key != m_tx.generation) {
+            return false;
+        }
+        const bool first = !m_tx.seen;
+        const auto result = pd_tx_guard_check(&m_tx, key, data.data(), data.size(), arrival, age);
+        if (result != (first ? PD_TX_START : PD_TX_ACCEPT) || m_tx.samples != out.size() || m_pending) {
+            return fault();
+        }
+        for (size_t i = 0; i < out.size(); ++i) {
+            out[i] = std::bit_cast<float>(qFromBigEndian<quint32>(data.data() + 28 + 8 * i));
+        }
+        m_pending = true;
+        return true;
+    }
+
+    bool feedback(std::uint64_t key, Bytes data, qint64 arrival, qint64 age, DesktopPd::SampleBlock& raw)
+    {
+        raw = {};
+        if (!m_open || key != m_iq.generation) {
+            return false;
+        }
+        pd_guard_frame frame{};
+        const bool first = !m_iq.seen;
+        const auto result = pd_guard_check(&m_iq, key, data.data(), data.size(), age, &frame);
+        if (result != (first ? PD_GUARD_START : PD_GUARD_ACCEPT)
+            || frame.complex_samples != raw.iq.size() || arrival < 0) {
+            return fault();
+        }
+        raw = {key, m_iq.accepted - 1, arrival};
+        for (size_t i = 0; i < raw.iq.size(); ++i) {
+            const unsigned char* p = frame.payload + i * 8;
+            raw.iq[i] = {std::bit_cast<float>(qFromLittleEndian<quint32>(p)),
+                         std::bit_cast<float>(qFromLittleEndian<quint32>(p + 4))};
+        }
+        return true;
+    }
+
+    bool rawReturn(const DesktopPd::SampleBlock& drive, quint32 seconds, quint64 picos, Packet& out)
+    {
+        out = {};
+        if (!m_open || !m_pending || drive.session != m_tx.generation || drive.index != m_returns
+            || picos >= 1000000000000ULL || drive.arrivalNs != m_tx.last_arrival_ns) {
+            return fault();
+        }
+        using Stream = FlexWaveformStream;
+        const quint32 header = Stream::kHdrIfDataStream | Stream::kHdrClassPresent
+            | Stream::kHdrTsiUtc | Stream::kHdrTsfRealTime | ((m_returns & 15) << 16) | (out.size() / 4);
+        auto* p = out.data();
+        qToBigEndian(header, p);
+        qToBigEndian(m_tx.sid, p + 4);
+        qToBigEndian(Stream::kFlexOui, p + 8);
+        qToBigEndian(Stream::kAudioClassId, p + 12);
+        qToBigEndian(seconds, p + 16);
+        qToBigEndian(picos, p + 20);
+        for (size_t i = 0; i < drive.iq.size(); ++i) {
+            const auto value = drive.iq[i];
+            if (!(std::abs(value) <= 1.000001f)) {
+                out = {};
+                return fault();
+            }
+            qToBigEndian(std::bit_cast<quint32>(value.real()), p + 28 + i * 8);
+            qToBigEndian(std::bit_cast<quint32>(value.imag()), p + 32 + i * 8);
+        }
+        ++m_returns;
+        m_pending = false;
+        return true;
+    }
+
+private:
+    bool fault()
+    {
+        close();
+        return false;
+    }
+    bool m_open{}, m_pending{};
+    std::uint64_t m_returns{};
+    pd_tx_guard m_tx{};
+    pd_stream_guard m_iq{};
+};
+}

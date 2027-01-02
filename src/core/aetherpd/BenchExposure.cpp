@@ -1,0 +1,136 @@
+#include "BenchExposure.h"
+#include <QFile>
+#include <QJsonDocument>
+#include <QJsonObject>
+#include <QSaveFile>
+#include <algorithm>
+#include <cmath>
+
+namespace AetherSDR {
+BenchExposure::BenchExposure(const QString& path, qint64 now)
+    : m_path(path), m_lock(path + QStringLiteral(".lock")), m_clock(now), m_end(now)
+{
+    m_lock.setStaleLockTime(0);
+    if (now < 0 || !m_lock.tryLock()) {
+        return;
+    }
+    QFile file(path);
+    if (!file.open(QIODevice::ReadOnly)) {
+        return;
+    }
+    m_events = QJsonDocument::fromJson(file.readAll()).array();
+    if (m_events.isEmpty()) {
+        return;
+    }
+    const QJsonObject last = m_events.last().toObject();
+    m_used = last.value("usedMs").toInteger(-1);
+    if (last.value("event") == "ceased" && m_used > 0 && m_used <= 60000) {
+        // A fresh process cannot spend time credited on a previous clock.
+        m_state = State::Cooling;
+    }
+}
+
+bool BenchExposure::persist()
+{
+    QSaveFile file(m_path);
+    const QByteArray data = QJsonDocument(m_events).toJson(QJsonDocument::Compact);
+    if (!m_lock.isLocked() || !file.open(QIODevice::WriteOnly)
+        || file.write(data) != data.size() || !file.commit()) {
+        m_state = State::Unknown;
+        return false;
+    }
+    return true;
+}
+
+bool BenchExposure::confirmCold(qint64 now, bool operatorConfirmed, bool rfAbsent)
+{
+    if (!operatorConfirmed || !rfAbsent || now < m_clock || now < 0
+        || m_state == State::Monitoring || m_state == State::StopRequested
+        || (m_state == State::Cooling && now - m_end < 30000)) {
+        return false;
+    }
+    m_used = 0;
+    m_clock = now;
+    m_events.append(QJsonObject{{"event", "cold"}, {"atMs", now}});
+    m_state = State::Ready;
+    return persist();
+}
+
+bool BenchExposure::valid(qint64 now, const Observation& p) const
+{
+    return now >= m_clock && p.stampMs >= 0 && p.stampMs <= now
+        && now - p.stampMs <= m_limits.maxAgeMs && p.port == 5 && p.exclusive && p.bypass
+        && p.control && p.watchdog && p.thermalSafe && p.feedbackSafe
+        && p.forwardW >= 0 && p.forwardW <= p.upperBoundW && p.upperBoundW > 0
+        && p.upperBoundW <= m_limits.forwardW && p.reflectedW >= 0
+        && p.reflectedW < m_limits.reflectedW && p.swr >= 1 && p.swr < m_limits.swr;
+}
+
+bool BenchExposure::begin(qint64 now, const Limits& l, const Observation& proof, bool operatorIntent)
+{
+    if (!operatorIntent || now < m_clock || (m_state != State::Ready
+        && !(m_state == State::Cooling && now - m_end >= 30000))) {
+        return false;
+    }
+    m_limits = l;
+    if (!(l.frequencyHz > 0 && l.frequencyHz <= 54000000 && l.forwardW > 0 && l.forwardW <= 15
+          && std::isfinite(l.reflectedW) && l.reflectedW > 0 && std::isfinite(l.swr) && l.swr > 1
+          && l.durationMs > 0 && l.durationMs <= 10000 && m_used + l.durationMs <= 60000
+          && l.reserveMs > 0 && l.timeoutMs > l.reserveMs && l.timeoutMs <= l.durationMs
+          && l.maxAgeMs > 0 && l.maxAgeMs <= l.reserveMs && valid(now, proof))) {
+        return false;
+    }
+    m_last = proof;
+    m_start = m_clock = now;
+    m_peak = proof.forwardW;
+    m_energy = 0;
+    m_events.append(QJsonObject{{"event", "pending"}, {"atMs", now}, {"usedMs", m_used},
+        {"port", proof.port}, {"frequencyHz", l.frequencyHz}, {"upperLimitW", l.forwardW},
+        {"maxReflectedW", l.reflectedW}, {"maxSwr", l.swr}, {"durationMs", l.durationMs},
+        {"timeoutMs", l.timeoutMs}, {"reserveMs", l.reserveMs}});
+    m_state = State::Monitoring;
+    return persist();
+}
+
+qint64 BenchExposure::remainingMs(qint64 now) const
+{
+    if (m_state != State::Monitoring || now < m_clock) {
+        return 0;
+    }
+    return std::max<qint64>(0, m_limits.timeoutMs - m_limits.reserveMs - (now - m_start));
+}
+
+BenchExposure::State BenchExposure::poll(qint64 now, const Observation& proof, bool abort)
+{
+    if (m_state != State::Monitoring) {
+        return m_state;
+    }
+    if (abort || !valid(now, proof) || !remainingMs(now) || proof.stampMs < m_last.stampMs
+        || now - m_clock > m_limits.maxAgeMs) {
+        m_state = State::StopRequested;
+        return m_state;
+    }
+    m_energy += (now - m_clock) * .0005 * (m_last.forwardW + proof.forwardW);
+    m_clock = now;
+    m_last = proof;
+    m_peak = std::max(m_peak, proof.forwardW);
+    return m_state;
+}
+
+bool BenchExposure::ceased(qint64 now, bool confirmed)
+{
+    if (!confirmed || now <= m_start || now < m_clock || m_state != State::StopRequested) {
+        return false;
+    }
+    const qint64 duration = now - m_start;
+    m_end = m_clock = now;
+    m_used += std::min<qint64>(duration, 60001);
+    const bool within = duration <= m_limits.durationMs && m_used <= 60000;
+    m_events.append(QJsonObject{{"event", within ? "ceased" : "overrun"}, {"atMs", now},
+        {"durationMs", duration}, {"usedMs", m_used}, {"peakW", m_peak},
+        {"lastForwardW", m_last.forwardW}, {"lastReflectedW", m_last.reflectedW},
+        {"lastSwr", m_last.swr}, {"observedJ", m_energy}});
+    m_state = within ? State::Cooling : State::Unknown;
+    return persist() && within;
+}
+}

@@ -71,3 +71,52 @@ Corrected fundamentals were 0.31–0.35 dB higher. Lower-side gains of 19.47,
 0.35 sample fractional delay and 0.05 Hz offset improved IMD3 44.3 dB.
 Both ±2900 and ±1800 Hz simulations rejected fits (0x4000), gained 0 dB IMD3
 and worsened IMD7 by 0.4 dB. No claim of RAW filter transparency.
+
+## Desktop loop, first Linux pass
+
+GCC 16.2.1, Qt 6.12.0. Build desktop_pd_test and pd_bench_exposure_test with
+the same Ninja configuration. Run `ctest --test-dir "$B/main" -V -R '^(desktop_pd|pd_bench_exposure)_test$'`.
+For a shorter diagnostic use `"$B/main/desktop_pd_test" short`. Timings vary
+with worker scheduling. The 25 tests selected by the adjacent regression list
+passed on the host before integration. Three failed under sandbox restrictions
+(tx_operation_integration, flex_waveform_session and rade_v2_controller).
+
+Seed 7 drives a varying envelope of filtered pseudo-random audio, then equal
+710/1900 Hz tones. One 128-frame synthetic mic packet clocks one float32
+complex return. The PA is Rapp p=2 with AM/PM and 0.01 times the previous
+complex cubic sample. The sampler uses 32-tap interpolation, a 1,234-sample
+delay at 48 kHz, gain 0.6 and −999.95 Hz translation. The pan is 1 kHz high.
+The expected 24 kHz delay including both filters is 663.5 samples (±2).
+The receiver guard checks DAX time continuity within half a sample. Four
+16,384-sample windows measure PA output independently at 24 kHz.
+Tests check tone frequency, >50 dB image rejection, level change <0.25 dB,
+both IMD3 gains >15 dB and each higher product within 1 dB of bypass or better.
+These are regression tolerances, not acceptance for operation.
+
+| Simulated case | IMD3 | IMD5 | IMD7 |
+|---|---|---|---|
+| USB bypass | −32.37 / −32.55 | −48.71 / −48.71 | −70.05 / −70.05 |
+| USB learned | −60.25 / −53.39 | −69.69 / −66.97 | −82.70 / −80.50 |
+| LSB bypass | −32.08 / −32.45 | −48.71 / −48.72 | −70.05 / −70.05 |
+| LSB learned | −59.45 / −53.29 | −71.69 / −68.57 | −80.38 / −78.19 |
+
+Third consecutive passing run, both 25 fits, zero flags, 663.51 samples,
+fundamentals ~0.16 dB lower. The long test spans 19.80 simulated seconds and
+must never drive hardware. An exploratory 9.664 s simulation with 5 ms worker
+yields gave USB gains 21.17/27.18 and LSB 23.74/32.20 dB but LSB upper IMD7
+worsened by 0.54 dB. No shutdown margin is established by this test.
+
+Failed trials matter. Linear sampler interpolation, 1 ms yields and short
+settling improved USB IMD3 24.68/26.94 dB but worsened IMD7 13.57/13.45 dB.
+Extending the tone lead to 450 packets still failed. The wide noise preamble
+alone gave only 14.63/13.84 dB IMD3 gain. With sinc interpolation and short
+settling the preamble gave 11.10/12.48 dB. One-tap EQ still raised IMD7.
+Keep 31 taps. Convergence depends on the training signal and available fits.
+Do not treat correcting status as evidence of spectral quality.
+
+The bench model has no TX callback. It journals pending exposure before
+admission, requires observed cessation, accounts aborted intervals and blocks
+on missing or unfinished history. Polling uses injected monotonic milliseconds.
+The stop verdict still needs an independent watchdog and verified radio timeout.
+Energy covers observed samples only. The synthetic trip thresholds in the test
+have no standing on the bench. Never substitute configured power for a bound.
