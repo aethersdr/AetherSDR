@@ -109,10 +109,12 @@ Follow these pages in order the first time:
 ### Experimental headless operation
 
 When the experimental `aetherd` engine connects to a FlexRadio on the local
-network, it can request a 1024 × 700 spectrum for a panadapter it owns that
-is still at its small startup size. It preserves working dimensions, saved
-signal levels and display rates. No viewer needs to be open. The desktop
-continues to size its own panadapters.
+network, it waits for the radio to restore each panadapter the engine owns.
+If the panadapter stays at its small startup size, the engine can request a
+width of 1024 pixels and a height of 700 pixels. It keeps any working
+dimension the radio reports. For example, a 1600 × 20 display becomes a
+request for 1600 × 700. Saved signal levels and display rates stay unchanged.
+No viewer needs to be open. The desktop continues to size its own panadapters.
 
 The engine checks the spectrum and waterfall separately. If the radio does
 not confirm the new dimensions, receive continues without repeated resize

@@ -128,12 +128,16 @@ On a registered local radio session, the experimental daemon checks each
 published panadapter it owns. For a registered stream with pixel controls and
 startup dimensions (1–100 pixels on either axis), it waits 250 ms for restored
 settings. With no usable dimension report, three consecutive tiny spectra
-can establish the need. A working pair or a known larger axis is preserved.
+can establish the need. A working pair needs no request.
 SmartLink, routed radio connections and Tailscale radio paths are excluded.
 The engine-to-radio path determines eligibility regardless of connected viewers.
 
-The daemon can request 1024 × 700 once per eligible startup. Profile loads
-suspend sizing, and another pixel request takes precedence. Some radios apply
+The daemon can send one pixel pair per eligible startup. It keeps each
+reported axis above 100 pixels and fills the other axes from the 1024 × 700
+creation defaults. For example, 800 × 20 requests 800 × 700 and 50 × 900
+requests 1024 × 900. If a reset omits a previously working nondefault axis,
+the daemon waits for the radio to report it again. Profile loads suspend
+sizing, and another pixel request takes precedence. Some radios apply
 the request without echoing the dimensions. If an axis is still missing after
 250 ms, the daemon asks once for current display status. This readback covers
 concurrent requests and never resends the dimensions. The three-second
@@ -144,7 +148,9 @@ leaves tuning, saved levels and frame rates alone.
 
 A confirmed request requires a radio-reported height, a matching reported
 width and three complete spectra received after decoder synchronization on a
-stable scale. A width observed only in frames is identified separately.
+stable scale. A change to the applied dBm range restarts the three-frame
+count. An identical status echo leaves the count intact. A width observed
+only in frames is identified separately.
 Receipt time dates the packet completing assembly. It cannot establish when
 every fragment arrived or prove absolute RF calibration. Waterfall progress
 is independent and uses the paired stream's own frequency bounds.

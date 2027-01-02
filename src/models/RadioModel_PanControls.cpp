@@ -136,7 +136,7 @@ ReceiveDispatch RadioModel::requestPanCreation(QObject* context, const PanCreati
             if (!alive || !original || !alive->controlSessionCurrent(session)) { return; }
             if (pixelRevision == 0 && original->displayIntentRevision(PanDisplayField::Pixels) == 0
                 && control->supports(PanDisplayField::Pixels)) {
-                alive->requestPanDisplay(original, {PanDisplayField::Pixels, PanPixelDimensions{1024, 700}}, {}, false);
+                alive->requestPanDisplay(original, {PanDisplayField::Pixels, kInitialPanPixels}, {}, false);
             }
         });
     };

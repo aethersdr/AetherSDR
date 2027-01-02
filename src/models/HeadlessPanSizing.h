@@ -25,7 +25,8 @@ public:
     explicit HeadlessPanSizing(RadioModel& radio);
     ~HeadlessPanSizing() override;
     void registered();
-    void reported(PanadapterModel* pan, const DisplayValues& values);
+    void reported(PanadapterModel* pan, const DisplayValues& values,
+                  const SpectrumDecodeScale& syncedScale = {});
     void spectrum(const ReceiveSpectrumFrame& frame);
     void waterfall(const ReceiveWaterfallRow& row);
     void reset();
@@ -56,6 +57,7 @@ private:
         qint64 ordinal{};
         qint64 since{}, childSince{};
         Snapshot data;
+        SpectrumDecodeScale syncedScale;
         QTimer timer;
         qint64 due{}, searchUntil{}, settleUntil{}, confirmUntil{}, nextAllowed{};
         int smallFrames{}, consecutive{};

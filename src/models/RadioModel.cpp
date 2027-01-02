@@ -13281,16 +13281,18 @@ void RadioModel::applyGpsChanges(const GpsDelta& d)
     }
 }
 
-void RadioModel::syncDisplayStream(PanadapterModel* pan, bool rangeReported, bool scaleReported)
+SpectrumDecodeScale RadioModel::syncDisplayStream(PanadapterModel* pan, bool rangeReported, bool scaleReported)
 {
     updateStreamFilters();
-    if (!ownsReceivePan(pan)) { return; }
+    if (!ownsReceivePan(pan)) { return {}; }
+    SpectrumDecodeScale scale;
     if (rangeReported) {
-        setReceiveRange(pan, pan->minDbm(), pan->maxDbm());
+        scale = setReceiveRange(pan, pan->minDbm(), pan->maxDbm());
     }
     if (scaleReported && pan->fftYPixels() > kDefaultPanDimensionThreshold) {
         setReceiveHeight(pan, pan->fftYPixels());
     }
+    return scale;
 }
 
 void RadioModel::replaceDisplayWaterfall(PanadapterModel* pan, const QString& id)

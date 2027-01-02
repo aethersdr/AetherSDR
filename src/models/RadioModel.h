@@ -5,6 +5,7 @@
 #include "core/TxGrantManager.h"
 #include "core/SpotRequestQueue.h"
 #include "core/SpectrumDecodeScale.h"
+#include "core/backends/PanDisplayRequest.h"
 #include "core/ReceiveData.h"
 #include "core/backends/IndependentTxControl.h"
 #include "core/backends/AudioControlRequest.h"
@@ -2183,7 +2184,9 @@ private:
     void retireDisplayPan(const QString& id);
     qint64 profileWriteHoldRemainingMs() const;
     void replaceDisplayWaterfall(PanadapterModel* pan, const QString& id);
-    void syncDisplayStream(PanadapterModel* pan, bool rangeReported = false, bool scaleReported = false);
+    static constexpr PanPixelDimensions kInitialPanPixels{1024, 700};
+    SpectrumDecodeScale syncDisplayStream(PanadapterModel* pan, bool rangeReported = false,
+                                          bool scaleReported = false);
     bool displayWaterfallOwned(const QString& id, const QString& parent) const;
     friend class DaxTxOwnershipTestAccess;
     void resetDaxTxOwnership();

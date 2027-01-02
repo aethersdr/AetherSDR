@@ -3,6 +3,9 @@
 #include "models/HeadlessPanSizing.h"
 
 #include <QCoreApplication>
+#include <QDateTime>
+#include <QMap>
+#include <QMetaObject>
 #include <cstdio>
 #include <memory>
 #include <utility>
@@ -15,7 +18,19 @@ public:
     {
         now += ms * 1'000'000LL;
         const auto e = sizing.m_pans.value(stream);
-        if (e && e->due && now >= e->due) { sizing.wake(stream); }
+        if (e && e->due && now >= e->due && e->timer.isActive() && e->timer.remainingTime() >= 0) {
+            QMetaObject::invokeMethod(&e->timer, "timeout", Qt::DirectConnection);
+        }
+    }
+    static bool armed(const HeadlessPanSizing& sizing, int interval)
+    {
+        const auto e = sizing.m_pans.value(0x40000001);
+        return e && e->timer.isActive() && e->timer.interval() == interval
+            && e->timer.remainingTime() >= 0 && e->timer.remainingTime() <= interval;
+    }
+    static void extendHold(RadioModel& radio)
+    {
+        radio.m_profileLoadRadioStateWriteHoldUntilMs = QDateTime::currentMSecsSinceEpoch() + 120000;
     }
     static void remote(RadioModel& radio, int kind)
     {
@@ -105,14 +120,14 @@ struct Fixture : PanControlFixture {
                          {"x_pixels", QString::number(x)}, {"y_pixels", QString::number(y)}});
     }
     std::shared_ptr<ReceiveDataEpoch> epoch = std::make_shared<ReceiveDataEpoch>();
-    void frame(int width = 1024, quint64 generation = 1, qint64 timestamp = -1)
+    void frame(int width = 1024, quint64 generation = 1, qint64 timestamp = -1, float floorDbm = -135)
     {
         Access::now += 40'000'000;
         ReceiveSpectrumFrame frame;
         frame.streamId = kPan;
         frame.binsDbm.fill(-98, width);
         frame.receipt.monotonicNs = timestamp < 0 ? Access::now : timestamp;
-        frame.decodeScale = {-135, -40, generation};
+        frame.decodeScale = {floorDbm, -40, generation};
         frame.lease = epoch;
         emit backend->receiveSpectrumReady(frame);
     }
@@ -138,6 +153,7 @@ void decisions()
     Fixture f;
     f.dimensions();
     f.clear();
+    check(Access::armed(f.sizing, 250), "a real single-shot timer backs the settle deadline");
     f.tick(249);
     for (int i = 0; i < 100; ++i) { f.dimensions(); }
     check(f.pixels().isEmpty(), "settling does not dispatch early");
@@ -171,7 +187,21 @@ void decisions()
     absent.tick(300);
     check(absent.pixels().isEmpty(), "no write without stream registration");
 
-    for (const auto& [x, y] : {std::pair{1600, 20}, {50, 900}, {1024, 0}, {0, 0}, {800, 600}}) {
+    for (const auto& [x, y] : {std::pair{1600, 20}, {800, 20}, {50, 900}, {50, 500}}) {
+        Fixture partial;
+        partial.dimensions(x, y);
+        partial.tick(250);
+        const int width = x == 50 ? 1024 : x;
+        const int height = y == 20 ? 700 : y;
+        check(partial.pixels() == QStringList{QStringLiteral("display pan set 0x40000001 xpixels=%1 ypixels=%2")
+                  .arg(width).arg(height)}, "only replace the startup axis");
+        partial.status(kObject, x == 50 ? QMap<QString, QString>{{"x_pixels", "1024"}}
+                                       : QMap<QString, QString>{{"y_pixels", "700"}});
+        for (int i = 0; i < 3; ++i) { partial.frame(width); }
+        check(partial.sizing.snapshot(kPan)->decision == "confirmed",
+              "the retained axis and a fresh echo of the corrected axis confirm the requested pair");
+    }
+    for (const auto& [x, y] : {std::pair{1024, 0}, {0, 0}, {800, 600}}) {
         Fixture saved;
         saved.dimensions(x, y);
         saved.tick(4000);
@@ -186,9 +216,10 @@ void decisions()
 
     Fixture held;
     held.dimensions();
-    TxOperationIntegrationTestAccess::hold(held.radio);
+    Access::extendHold(held.radio);
     emit held.radio.profileLoadStarted("global", "fixture");
     held.dimensions();
+    check(Access::armed(held.sizing, 60000), "a longer profile hold caps the timer at sixty seconds");
     held.tick(61000);
     check(held.pixels().isEmpty(), "extended profile hold blocks sizing despite the backend exemption");
     TxOperationIntegrationTestAccess::flush(held.radio);
@@ -321,9 +352,20 @@ void qualification()
     f.dimensions(1024, 700);
     f.frame();
     check(!ready(), "queued pre-sync spectrum cannot qualify");
-    f.frame();
+    const qint64 queued = Access::now + 1;
+    f.tick(10);
+    f.status(kObject, {{"min_dbm", "-145"}});
+    f.frame(1024, 1, queued);
+    check(!ready(), "a queued old-range frame cannot finish confirmation after a range-only status");
+    f.frame(1024, 2, -1, -145);
+    f.frame(1024, 2, -1, -145);
+    check(!ready(), "the new range needs three fresh frames");
+    f.status(kObject, {{"min_dbm", "-145"}});
+    f.frame(1024, 2, -1, -145);
     check(ready() && f.sizing.snapshot(kPan)->decision == "confirmed",
           "three current matching spectra qualify without a waterfall");
+    f.status(kObject, {{"min_dbm", "-135"}});
+    check(!ready(), "a range change invalidates previously qualified samples");
     f.dimensions(1024, 500);
     f.dimensions(1024, 700);
     f.frame();

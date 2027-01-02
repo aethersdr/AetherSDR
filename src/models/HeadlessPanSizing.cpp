@@ -17,8 +17,6 @@
 namespace AetherSDR {
 namespace {
 constexpr int kStartupLimit = 100;
-constexpr int kWidth = 1024;
-constexpr int kHeight = 700;
 constexpr qint64 kMs = 1'000'000;
 constexpr qint64 kSettle = 250 * kMs;
 constexpr qint64 kBudget = 3000 * kMs;
@@ -135,7 +133,8 @@ void HeadlessPanSizing::pair(quint32 stream, Entry& e)
     if (child) { m_parents.insert(child, stream); }
 }
 
-void HeadlessPanSizing::reported(PanadapterModel* pan, const DisplayValues& values)
+void HeadlessPanSizing::reported(PanadapterModel* pan, const DisplayValues& values,
+                                 const SpectrumDecodeScale& syncedScale)
 {
     if (!pan || !pan->panStreamId() || !pan->ownerHandle() || pan->ownerHandle() != m_radio.clientHandle()
         || m_radio.panadapter(pan->panId()) != pan) { return; }
@@ -155,13 +154,19 @@ void HeadlessPanSizing::reported(PanadapterModel* pan, const DisplayValues& valu
         entry->timer.setSingleShot(true);
         entry->timer.setTimerType(Qt::PreciseTimer);
         connect(&entry->timer, &QTimer::timeout, this, [this, stream] { wake(stream); });
-        connect(pan, &QObject::destroyed, entry.get(), [this, stream] { retire(stream); });
-        connect(pan, &PanadapterModel::geometryObservationChanged, entry.get(), [this, stream] {
+        // A nested status can retire and replace this ID while wake() still holds the old entry.
+        const auto* identity = entry.get();
+        connect(pan, &QObject::destroyed, entry.get(), [this, stream, identity] {
+            if (m_pans.value(stream).get() == identity) { retire(stream); }
+        });
+        connect(pan, &PanadapterModel::geometryObservationChanged, entry.get(), [this, stream, identity] {
             const auto held = m_pans.value(stream);
+            if (!held || held.get() != identity) { return; }
             if (!current(*held)) { retire(stream); }
         });
-        connect(pan, &PanadapterModel::waterfallIdChanged, entry.get(), [this, stream] {
+        connect(pan, &PanadapterModel::waterfallIdChanged, entry.get(), [this, stream, identity] {
             const auto held = m_pans.value(stream);
+            if (!held || held.get() != identity) { return; }
             if (current(*held)) { pair(stream, *held); }
         });
     }
@@ -176,17 +181,23 @@ void HeadlessPanSizing::reported(PanadapterModel* pan, const DisplayValues& valu
     if (e.healthy && (tiny(x) || tiny(y))) {
         // A reset starts a new pair. Retain a veto against shrinking an
         // unreported working axis, but never reuse it as positive evidence.
-        e.preserveWidth = s.x > kWidth;
-        e.preserveHeight = s.y > kHeight;
+        e.preserveWidth = s.x > kStartupLimit && s.x != RadioModel::kInitialPanPixels.width;
+        e.preserveHeight = s.y > kStartupLimit && s.y != RadioModel::kInitialPanPixels.height;
         s.x = s.y = s.bins = e.smallFrames = 0;
         e.healthy = e.spent = false;
         e.searching = false;
     }
-    if ((x && s.x != x) || (y && s.y != y) || e.geometry != pan->geometryRevision()) {
+    // Compare the decoder's applied range, including any clamping, not partial status fields.
+    const SpectrumDecodeScale& previous = e.syncedScale.valid() ? e.syncedScale : s.scale;
+    const bool rangeChanged = syncedScale.valid()
+        && (syncedScale.minDbm != previous.minDbm || syncedScale.maxDbm != previous.maxDbm
+            || syncedScale.generation != previous.generation);
+    if ((x && s.x != x) || (y && s.y != y) || e.geometry != pan->geometryRevision() || rangeChanged) {
         invalidate(e);
     }
-    if (x) { s.x = x; e.preserveWidth = x > kWidth; }
-    if (y) { s.y = y; e.preserveHeight = y > kHeight; }
+    if (syncedScale.valid()) { e.syncedScale = syncedScale; }
+    if (x) { s.x = x; e.preserveWidth = false; }
+    if (y) { s.y = y; e.preserveHeight = false; }
     e.geometry = pan->geometryRevision();
     s.calibrated = s.y > kStartupLimit && s.y == pan->fftYPixels();
     if (!e.sending) { evaluate(e); }
@@ -200,7 +211,8 @@ void HeadlessPanSizing::arm(Entry& e, qint64 due)
         e.timer.stop();
         return;
     }
-    e.timer.start(int(std::clamp<qint64>(1, (due - m_now() + kMs - 1) / kMs, 60000)));
+    const qint64 remainingMs = (due - m_now() + kMs - 1) / kMs;
+    e.timer.start(static_cast<int>(std::clamp<qint64>(remainingMs, 1, 60000)));
 }
 
 void HeadlessPanSizing::suspend(Entry& e)
@@ -265,7 +277,8 @@ void HeadlessPanSizing::evaluate(Entry& e)
         e.searchUntil = now + kBudget;
     }
     const bool restored = s.x > kStartupLimit && s.y > kStartupLimit;
-    const bool conflict = e.preserveWidth || e.preserveHeight || (!s.x && s.bins > kWidth);
+    const bool conflict = e.preserveWidth || e.preserveHeight
+        || (!s.x && s.bins > kStartupLimit && s.bins != RadioModel::kInitialPanPixels.width);
     const bool need = tiny(s.x) || tiny(s.y) || (!s.x && !s.y && e.smallFrames >= 3);
     if (restored || conflict || !need) {
         e.settleUntil = 0;
@@ -323,23 +336,29 @@ void HeadlessPanSizing::wake(quint32 stream)
     e.nextAllowed = now + kSpacing;
     Snapshot& s = e.data;
     s.refreshed = false;
-    s.requestedX = kWidth;
-    s.requestedY = kHeight;
+    // The wire requires a pair. Retain each working radio-reported axis.
+    s.requestedX = s.x > kStartupLimit ? s.x : RadioModel::kInitialPanPixels.width;
+    s.requestedY = s.y > kStartupLimit ? s.y : RadioModel::kInitialPanPixels.height;
     ++s.requests;
     s.dispatchNs = now;
     s.decisionNs = now;
     s.decision = QStringLiteral("requested");
     invalidate(e);
-    if (s.x != kWidth) { s.x = 0; }
-    if (s.y != kHeight) { s.y = 0; s.calibrated = false; }
+    if (s.x != s.requestedX) { s.x = 0; }
+    if (s.y != s.requestedY) { s.y = 0; s.calibrated = false; }
     e.confirmUntil = now + kBudget;
-    ++e.intent;
+    const quint64 previousIntent = e.intent++;
     const QPointer<HeadlessPanSizing> self(this);
-    const ReceiveDispatch result = m_radio.requestPanDimensions(e.pan, kWidth, kHeight, kWidth);
+    const ReceiveDispatch result = m_radio.requestPanDimensions(
+        e.pan, s.requestedX, s.requestedY, s.requestedX);
     if (!self || m_pans.value(stream) != held) { return; }
     e.sending = false;
     if (!current(e) || !e.confirmUntil) { return; }
-    if (e.pan->displayIntentRevision(PanDisplayField::Pixels) != e.intent) {
+    const quint64 currentIntent = e.pan->displayIntentRevision(PanDisplayField::Pixels);
+    if (result != ReceiveDispatch::Dispatched && currentIntent == previousIntent) {
+        // A pre-dispatch refusal does not consume a display intent.
+        e.intent = previousIntent;
+    } else if (currentIntent != e.intent) {
         superseded(e);
         return;
     }
@@ -362,6 +381,8 @@ void HeadlessPanSizing::qualify(Entry& e)
 {
     Snapshot& s = e.data;
     if (e.sending || !s.calibrated || !s.scale.valid() || s.bins <= kStartupLimit
+        || (e.syncedScale.valid() && (s.scale.minDbm != e.syncedScale.minDbm
+                                       || s.scale.maxDbm != e.syncedScale.maxDbm))
         || (s.x && s.x != s.bins) || s.frameNs <= e.afterSync
         || !e.spectrumLease->current() || e.pan->fftYPixels() != s.y) {
         e.consecutive = 0;
@@ -381,7 +402,7 @@ void HeadlessPanSizing::qualify(Entry& e)
     }
     e.healthy = true;
     if (e.confirmUntil) {
-        s.decision = s.x == kWidth && s.y == kHeight
+        s.decision = s.x == s.requestedX && s.y == s.requestedY
             ? QStringLiteral("confirmed") : QStringLiteral("radio-selected");
         s.decisionNs = m_now();
         e.confirmUntil = 0;
