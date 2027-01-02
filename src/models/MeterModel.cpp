@@ -265,6 +265,10 @@ void MeterModel::defineMeter(const MeterDef& def)
         m_refPwrIdx = def.index;
         m_refPwrUnit = def.unit;
     }
+    else if (def.source.startsWith("TX") && def.name == "EXTFWD") {
+        m_extFwdIdx = def.index;
+        m_extFwdUnit = def.unit;
+    }
     else if (def.source.startsWith("TX") && def.name == "SWR")
         m_swrIdx = def.index;
     else if (def.name == "MICPEAK")
@@ -427,6 +431,10 @@ void MeterModel::removeMeter(int index)
         m_fwdPower = {};
         m_fwdPowerInstant = 0.0f;
         m_lastFwdPowerUpdateMs = 0;
+    }
+    if (index == m_extFwdIdx) {
+        m_extFwdIdx = -1;
+        m_extFwdUnit.clear();
     }
     if (index == m_refPwrIdx) {
         m_refPwrIdx = -1;
@@ -658,6 +666,8 @@ void MeterModel::clear()
     m_fwdPwrUnit.clear();
     m_refPwrIdx = -1;
     m_refPwrUnit.clear();
+    m_extFwdIdx = -1;
+    m_extFwdUnit.clear();
     m_swrIdx = -1;
     m_micPeakIdx = -1;
     m_micLevelIdx = -1;
@@ -1317,6 +1327,11 @@ void MeterModel::applyValues(const QVector<quint16>& ids, const QVector<Value>& 
             }
             directionalChanged = true;
             txChanged = true;
+        } else if (idx == m_extFwdIdx) {
+            if (const std::optional<float> watts = directionalPowerWatts(m_extFwdUnit, v)) {
+                emit externalOutputMeasured(*watts);
+                if (!current()) { return; }
+            }
         } else if (idx == m_refPwrIdx) {
             m_lastTxMeterUpdateMs = packetUpdatedMs;
             m_lastTxMeterReceivedNs = receipt.monotonicNs;

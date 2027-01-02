@@ -745,6 +745,48 @@ A datasheet gain is a starting point. Measure it once per band:
    10 × log10(output ÷ drive) dB; 4 W in and 100 W out is 14.0 dB.
 4. Enter it for that band. An entered gain is recorded with the date.
 
+### Measure the output with a Hermes-Lite 2
+
+With a Hermes-Lite 2 the output can be measured instead of estimated. A
+sampler (a directional coupler or a tap) at the amplifier output feeds the
+radio's PureSignal feedback input; the radio's PureSignal receivers read it
+while transmitting. With any other radio these fields are dimmed.
+
+- **Measure output from the PureSignal feedback**: off by default. On, with
+  both figures below entered, the TX meters and the applet show the measured
+  output, with no **≈** mark. Nothing is corrected and what is transmitted
+  does not change, but PureSignal's receivers are in use: the radio offers
+  two receivers instead of four, and while transmitting the second receiver
+  hears the transmit signal instead of the antenna, and the receive gain
+  follows the attenuation below.
+- **Feedback attenuation**: fixed while measuring. **Default** is the most
+  attenuation, which keeps 100 W through a 55 dB sampler well below
+  overload. Use less attenuation for a weak sampler signal.
+- **Feedback port loss**: the loss between the feedback port and the radio's
+  antenna connector.
+- **Sampler coupling**: the sampler's coupling factor; **Not entered** uses
+  55 dB.
+
+**Calibrated** means both figures are entered; AetherSDR does not check
+them. Until both are entered, the meters keep showing the estimate, and the
+measured reading appears only in the applet's tooltip and spoken
+description, marked **uncalibrated**. The reading is the peak over each
+100 ms. A 100 ms stretch is not shown when the receive input overloads, the
+attenuation changes (and the stretch after it), the level is too low, or the
+radio keys itself from its own key or PTT jack.
+
+With the figures entered, the measured output also teaches the gain: after
+a few steady readings on a band, the estimate uses that band's **measured**
+gain, saved with its date when the transmission ends. The preset's or
+datasheet gain is kept beside it, readings more than 6 dB from that figure
+are not used, and changing that gain, the preset, the feedback port loss or
+the sampler coupling discards what was learned. A gain you entered yourself is never replaced, and readings taken
+while the drive is above the maximum input, near the maximum output or
+falling are not used.
+
+The drive limit uses the higher of the learned and the stored gain, so a
+learned gain can lower the limit but never raise it.
+
 ### Presets
 
 Every preset comes from the maker's datasheet or manual; none is measured.

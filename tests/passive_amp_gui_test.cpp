@@ -32,6 +32,7 @@
 #include <QPainter>
 #include <QPushButton>
 #include <QRect>
+#include <QSpinBox>
 #include <QTest>
 #include <QTransform>
 #include <QVector>
@@ -469,6 +470,21 @@ void applet()
     model.setTxOutputMetering(true, QString());
     report("applet: back on a metered output the estimate returns",
            output->text().startsWith(QStringLiteral("Estimated output")), output->text().toStdString());
+
+    model.setMeasuredOutput(88.0, true);
+    report("applet: a fresh measurement reads plain, measured in the tooltip",
+           output->text() == QStringLiteral("Output 88 W")
+           && output->toolTip().startsWith(QStringLiteral("Measured"))
+           && output->accessibleDescription() == output->toolTip(), output->text().toStdString());
+    report("applet: a calibrated measurement does not say uncalibrated",
+           !output->toolTip().contains(QStringLiteral("uncalibrated")));
+    model.setMeasuredOutput(87.0, false);
+    report("applet: an uncalibrated measurement leaves the estimate primary, reading in the detail",
+           output->text().startsWith(QStringLiteral("Estimated output"))
+           && output->toolTip().startsWith(QStringLiteral("Calculated"))
+           && output->toolTip().contains(QStringLiteral("uncalibrated measurement"))
+           && output->toolTip().contains(QStringLiteral("87 W"))
+           && output->accessibleDescription() == output->toolTip(), output->text().toStdString());
 }
 
 // Bounding box of the pixels that differ; empty when the images match.
@@ -663,6 +679,13 @@ void multiScaleMeters()
             report((std::string("multi-scale, ") + c.name + ", " + themeName
                     + ": an EST label reads before the power reading").c_str(),
                    placed, detail);
+            meter.setTxPowerQualifier(TxPowerQualifier::Measured);
+            QTest::qWait(1500);
+            const QImage measured = meter.grab().toImage();
+            report((std::string("multi-scale, ") + c.name + ", " + themeName
+                    + ": a measured reading is not marked").c_str(),
+                   meter.multiScaleMarkedTextForTest().box.isEmpty() && measured != marked
+                   && (c.allNeedles || std::string(c.readout) != "Power" || measured == plain));
         }
     }
     // Control: with the power needle down (single needle on SWR) nothing is marked.
@@ -769,6 +792,9 @@ void meters()
                std::to_string(wide.txValueTextForTest().font.pixelSize()) + " of "
                    + std::to_string(widePlain));
     }
+    sMeter.setTxPowerQualifier(TxPowerQualifier::Measured);
+    report("S-meter: a measured reading paints exactly as a plain one",
+           sMeter.grab().toImage() == plain);
     sMeter.setTxPowerQualifier(TxPowerQualifier::None);
     report("S-meter: clearing the qualifier paints exactly as before",
            sMeter.grab().toImage() == plain);
@@ -816,6 +842,13 @@ void meters()
            restNeedleGone >= restNeedleControl - 1, std::to_string(restNeedleGone));
     sMeter.setTxMeters(100.0f, 1.3f);
     sMeter.setTxMode(QStringLiteral("Power"));
+    sMeter.setTxPowerQualifier(TxPowerQualifier::Measured);
+    report("S-meter: power marked as measured",
+           sMeter.accessibleValueText().contains(QStringLiteral("measured amplifier output")));
+    report("S-meter: a measurement's description says measured, from the one builder",
+           sMeter.accessibleDescription().startsWith(QStringLiteral("Transmit power is measured"))
+           && sMeter.toolTip() == sMeter.accessibleDescription(),
+           sMeter.accessibleDescription().toStdString());
     sMeter.setTxPowerQualifier(TxPowerQualifier::None);
     report("S-meter: mark cleared with the source",
            sMeter.accessibleValueText() == QStringLiteral("Transmit power, 100 watts")
@@ -913,6 +946,8 @@ void meters()
     // The reflected needle is at rest before each 1:1 grab, so a settling needle cannot pass.
     cross.setTxPowerQualifier(TxPowerQualifier::None);
     const QImage crossPlain = crossFace(1.0f);
+    cross.setTxPowerQualifier(TxPowerQualifier::Measured);
+    const QImage crossMeasured = crossFace(1.0f);
     cross.setTxPowerQualifier(TxPowerQualifier::Estimated);
     const QImage crossEstimated = crossFace(1.0f);
     cross.setTxPowerQualifier(TxPowerQualifier::None);
@@ -921,6 +956,10 @@ void meters()
     const CrossNeedleMeterWidget::PaintedTextForTest crossUnit = cross.forwardUnitTextForTest();
     const QRect crossMark = markPixels(crossPlain, crossEstimated, crossUnit.box);
     report("cross-needle: an estimate is marked on the face", !crossMark.isEmpty());
+    // Measured and estimated both show no reflected power; only the mark differs.
+    report("cross-needle: a measured reading carries no EST mark",
+           !markPixels(crossMeasured, crossEstimated, crossUnit.box).isEmpty()
+           && differingOutside(crossMeasured, crossEstimated, crossMark) == 0);
     report("cross-needle: the estimate differs from a 1:1 plain face outside the mark",
            differingOutside(crossPlain, crossEstimated, crossMark) > 0);
     const QTransform design = cross.designToWidgetForTest();
@@ -983,6 +1022,51 @@ void meters()
     cross.setTxPowerQualifier(TxPowerQualifier::None);
     report("cross-needle: restored again after a second mark",
            cross.accessibleDescription() == crossDescription);
+    cross.setTxPowerQualifier(TxPowerQualifier::Measured);
+    report("cross-needle: power marked as measured",
+           cross.accessibleValueText().contains(QStringLiteral("measured amplifier output"))
+           && cross.toolTip().contains(QStringLiteral("measured at the amplifier output")));
+    cross.setTxPowerQualifier(TxPowerQualifier::None);
+    report("cross-needle: restored after a measured mark",
+           cross.accessibleDescription() == crossDescription);
+}
+
+void measureForm()
+{
+    PassiveAmpModel model;
+    model.setConfig(PassiveAmpConfig{});
+    model.setPresent(true);
+    PassiveAmpSettingsWidget form(&model, {});
+    report("measure: off by default", !form.measureCheck()->isChecked());
+    report("measure: dimmed with a stated reason without a feedback input",
+           !form.measureCheck()->isEnabled() && !form.portLossSpin()->isEnabled()
+           && form.measureCheck()->accessibleDescription().contains(QStringLiteral("Connect a radio"))
+           && form.measureNote()->isVisibleTo(&form));
+    model.setConnectedRadio({QStringLiteral("flex"), QStringLiteral("F1"), QStringLiteral("Flex")});
+    report("measure: another radio says it has no feedback input",
+           form.measureCheck()->accessibleDescription().contains(QStringLiteral("no PureSignal")));
+    model.setFeedbackMeasure({true, false, QString(), -28, 31});
+    report("measure: enabled when the radio offers it",
+           form.measureCheck()->isEnabled() && form.feedbackAttSpin()->isEnabled()
+           && form.feedbackAttSpin()->minimum() == -29 && form.feedbackAttSpin()->maximum() == 31
+           && form.feedbackAttSpin()->value() == -29);
+    form.measureCheck()->setChecked(true);
+    report("measure: the switch reaches the config", model.config().measureFromFeedback);
+    report("measure: uncalibrated until both figures are entered",
+           form.measureNote()->text().contains(QStringLiteral("uncalibrated")));
+    form.feedbackAttSpin()->setValue(18);
+    form.portLossSpin()->setValue(20.7);
+    report("measure: one figure is not enough",
+           model.config().feedbackPortLossDb && !model.config().feedbackCalibrated()
+           && model.config().feedbackAttenuationDb == 18);
+    form.couplingSpin()->setValue(54.0);
+    report("measure: both figures entered, the note clears",
+           model.config().feedbackCalibrated() && !form.measureNote()->isVisibleTo(&form));
+    form.portLossSpin()->setValue(form.portLossSpin()->minimum());
+    report("measure: the special value unsets a figure", !model.config().feedbackPortLossDb);
+    model.setFeedbackMeasure({true, false, QStringLiteral("Close receivers down to two"), -28, 31});
+    report("measure: the radio's refusal is shown",
+           form.measureNote()->text().contains(QStringLiteral("Close receivers down to two")));
 }
 
 // 5 W maximum input, 14 dB, 100 W nominal: about 3.98 W.
@@ -1237,6 +1321,7 @@ int main(int argc, char** argv)
     routing();
     applet();
     meters();
+    measureForm();
     driveLimitUi();
     markupNamesArePlain();
     multiScaleMeters();

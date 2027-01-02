@@ -1,5 +1,7 @@
 #pragma once
 
+#include "core/backends/hl2/Hl2DbReference.h"
+#include "core/backends/hl2/Hl2PsPowerMeter.h"
 #include "core/dsp/WdspChannel.h"
 
 #include <QMetaType>
@@ -36,6 +38,7 @@ struct Hl2PureSignalStatus {
     int feedbackLimit = 0;
     double maxTx = 0.0;
     bool keyed = false;
+    bool measureOnly = false;
 };
 
 [[nodiscard]] QVariantMap pureSignalStatusFields(const Hl2PureSignalStatus& s);
@@ -65,6 +68,23 @@ struct Hl2PsGain {
     }
     [[nodiscard]] static int lnaGainDbForAtt(int att) noexcept { return 19 - att; }
 };
+
+// The two figures between the feedback input and the amplifier output.
+struct Hl2PsSamplerPath {
+    static constexpr double kDefaultCouplingDb = 55.0;
+    double portLossDb{0.0};                 // feedback port to the J19 reference point
+    double couplingDb{kDefaultCouplingDb};  // the sampler's coupling factor
+};
+
+// Feedback dBFS to dBm at the amplifier output: the receive reference at the
+// gain PureSignal commands while keyed (19 - att), plus port loss and coupling.
+// Not valid while the gateware's cw_on forces -12 dB; the meter refuses those.
+[[nodiscard]] inline double hl2PsOutputDbm(double dbfs, int attDb, Hl2DbReference reference,
+                                           const Hl2PsSamplerPath& path) noexcept
+{
+    reference.setLnaGainDb(Hl2PsGain::lnaGainDbForAtt(attDb));
+    return reference.toDbm(dbfs) + path.portLossDb + path.couplingDb;
+}
 
 class Hl2PsMeasuredAt {
 public:
@@ -183,9 +203,11 @@ public:
     void setTxGainSink(std::function<void(int db)> sink) { m_txGainSink = std::move(sink); }
 
     void feed(const std::vector<std::complex<float>>& txRef,
-              const std::vector<std::complex<float>>& feedback);
+              const std::vector<std::complex<float>>& feedback,
+              const Hl2PsFeedContext& context = {});
 
     [[nodiscard]] bool isEnabled() const noexcept { return m_enabled; }
+    [[nodiscard]] bool isMeasureOnly() const noexcept { return m_measureOnly; }
 
 public slots:
     void setEnabled(bool on, quint64 generation = 0);
@@ -199,9 +221,14 @@ public slots:
     void saveCorrection(const QString& path);
     void restoreCorrection(const QString& path);
     void setAvailability(bool available, const QString& reason);
+    // The wire on, the samples collected, the WDSP controller held Off at a
+    // fixed attenuation: nothing is fitted or applied.
+    void setMeasureOnly(bool on, int att);
 
 signals:
     void statusChanged(const AetherSDR::hl2::Hl2PureSignalStatus& status);
+    // Every finished feedback window while enabled and keyed, valid or refused.
+    void feedbackWindow(const AetherSDR::hl2::Hl2PsPowerWindow& window);
 
 private:
     friend struct Hl2PureSignalTestAccess;
@@ -212,6 +239,7 @@ private:
     void flushFeed();
     void pumpIdle(WdspChannel* ch);
     void applyAttenuation(int att);
+    [[nodiscard]] int currentAttenuationDb() const noexcept;
     void publish();
 
     Hl2TxDsp* m_tx;
@@ -233,8 +261,12 @@ private:
     std::size_t m_fill = 0;
     Hl2PureSignalStatus m_last;
     bool m_havePublished = false;
+    bool m_measureOnly = false;
+    int m_measureAtt = Hl2PsGain::kAttMax;
+    Hl2PsPowerMeter m_meter;
 };
 
 }
 
 Q_DECLARE_METATYPE(AetherSDR::hl2::Hl2PureSignalStatus)
+Q_DECLARE_METATYPE(AetherSDR::hl2::Hl2PsPowerWindow)

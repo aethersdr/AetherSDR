@@ -47,7 +47,7 @@ struct MeterSurface {
 // Verified against the wiring, not assumed. Each `surfaces` entry corresponds
 // to a connect() found in the GUI; a meter listed here with rendered=false has
 // no such connection anywhere.
-inline constexpr std::array<MeterSurface, 13> kMeterSurfaces{{
+inline constexpr std::array<MeterSurface, 14> kMeterSurfaces{{
     // sLevelForSlice(), NOT the sLevel() scalar this row used to name. That
     // scalar had no writer, so half of what this row advertised was a dead
     // path while the row itself said the listing was "verified against the
@@ -57,6 +57,11 @@ inline constexpr std::array<MeterSurface, 13> kMeterSurfaces{{
 
     {"TX:FWDPWR", "Watts,dBm", "MeterModel::directionalPowerMetersChanged / fwdPowerInstant()",
      "TX Controls power gauge (PEP peak-hold); Health applet", true},
+
+    // An amplifier's output measured outside the radio (HL2: the PureSignal
+    // feedback through a sampler). Feeds the passive amplifier's reading.
+    {"TX:EXTFWD", "Watts,dBm", "MeterModel::externalOutputMeasured",
+     "S-Meter and PWR applet power while a passive amplifier is in line", true},
 
     {"TX:REFPWR", "Watts,dBm", "MeterModel::directionalPowerMetersChanged / reflectedPower()",
      "Health applet; feeds the derived SWR when a radio publishes no native one", true},
