@@ -68,7 +68,7 @@ inline QColor kBorderGrey(const QWidget* w) { return AetherSDR::tileglass::color
 // so users recognise the visual language across the sidebar.
 inline QColor kBgMicReady(const QWidget* w) { return AetherSDR::ThemeManager::instance().color(w, "color.accent.success"); }
 inline QColor kBorderMicReady(const QWidget* w) { return AetherSDR::ThemeManager::instance().color(w, "color.accent.success"); }
-inline QColor kTextMicReady(const QWidget* w) { return AetherSDR::tileglass::color(w, "okInk", AetherSDR::ThemeManager::instance().color(w, "color.accent.success")); }
+inline QColor kTextMicReady(const QWidget* w) { return AetherSDR::tileglass::color(w, AetherSDR::tileglass::okName(w, "Ink"), AetherSDR::ThemeManager::instance().color(w, "color.accent.success")); }
 // TX endpoint "active" state — red, pulsing via setTxActive().
 // Two shades lerped by the pulse factor give a breathing effect.
 inline QColor kBgTxActiveDim(const QWidget* w) { return AetherSDR::ThemeManager::instance().color(w, "color.background.tx"); }
@@ -392,10 +392,7 @@ void ClientChainWidget::paintEvent(QPaintEvent*)
         p.fillRect(rect(), AetherSDR::ThemeManager::instance().color("color.background.0"));
     }
     // A glass key, lit for a stage that works on the audio.
-    // A theme made from 2027 before it had `ok` keeps that green in `good`.
-    const char* const okToken = ThemeManager::instance().value(this, QStringLiteral("color.tile.okEdge")).isEmpty()
-        ? "color.tile.good" : "color.tile.ok";
-    const auto key = [this](const char* token, const QRectF& box) {
+    const auto key = [this](const QByteArray& token, const QRectF& box) {
         return ThemeManager::instance().brush(this, QLatin1String(token), box.toRect());
     };
 
@@ -495,7 +492,7 @@ void ClientChainWidget::paintEvent(QPaintEvent*)
             QColor textCol   = kTextLabel(this);
 
             if (micReady) {
-                bodyBrush = glass ? key(okToken, b.rect) : QBrush(kBgMicReady(this));
+                bodyBrush = glass ? key("color.tile." + tileglass::okName(this), b.rect) : QBrush(kBgMicReady(this));
                 borderCol = kBorderMicReady(this);
                 textCol   = kTextMicReady(this);
             } else if (txActive) {

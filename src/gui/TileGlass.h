@@ -2,6 +2,7 @@
 
 #include "core/ThemeManager.h"
 
+#include <QByteArray>
 #include <QLinearGradient>
 #include <QPainter>
 #include <QPainterPath>
@@ -21,6 +22,14 @@ namespace AetherSDR::tileglass {
 {
     return active(w) ? ThemeManager::instance().color(w, QStringLiteral("color.tile.") + QLatin1String(name))
                      : otherwise;
+}
+
+// A part of the green of a good state: `ok` and its `Ink` or `Edge`. A theme made
+// from 2027 before it had `ok` keeps that green in `good`.
+[[nodiscard]] inline QByteArray okName(const QWidget* w, const char* part = "")
+{
+    const bool has = !ThemeManager::instance().value(w, QStringLiteral("color.tile.okEdge")).isEmpty();
+    return QByteArray(has ? "ok" : "good") + part;
 }
 
 [[nodiscard]] inline QColor faded(QColor color, double alpha)
