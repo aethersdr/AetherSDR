@@ -83,12 +83,12 @@ void EditorFramelessTitleBar::applyStyles()
         .arg(m_glass ? 14 : 11));
     const QString control = QStringLiteral(
         "QLabel { color: {{color.tile.inkSoft|#8aa8c0}}; font-size: 14px; padding: 0 8px; border-radius: 3px; }"
-        "QLabel:hover { color: %2; background: %1; }");
-    const QString ink = QStringLiteral("{{color.key.ink|#ffffff}}");
+        "QLabel:hover { color: {{%2|#ffffff}}; background: %1; }");
+    const QString ink = QStringLiteral("color.key.ink");
     tm.applyStyleSheet(m_minLbl, control.arg(QStringLiteral("{{color.tile.keyHover|#203040}}"), ink));
     tm.applyStyleSheet(m_maxLbl, control.arg(QStringLiteral("{{color.tile.keyHover|#203040}}"), ink));
     tm.applyStyleSheet(m_closeLbl, control.arg(QStringLiteral("{{color.tile.danger|#cc2030}}"),
-                                               QStringLiteral("#ffffff")));
+                                               QStringLiteral("color.tile.dangerInk")));
 }
 
 void EditorFramelessTitleBar::paintEvent(QPaintEvent* ev)
