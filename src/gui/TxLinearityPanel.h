@@ -14,6 +14,7 @@ class QTimer;
 
 namespace AetherSDR {
 
+class AetherPDModel;
 class TxLinearityLiveView;
 class TxLinearityModel;
 class TxLinearityReportDialog;
@@ -36,6 +37,7 @@ public:
     ~TxLinearityPanel() override;
 
     void setModel(TxLinearityModel* model);
+    void setPredistortion(AetherPDModel* model);   // page only
 
 protected:
     bool event(QEvent* event) override;
@@ -45,6 +47,8 @@ protected:
 private:
     QWidget* buildHead();
     QWidget* buildFoot();
+    QWidget* buildPredistortion();
+    void updatePredistortion();
     void updateLive();
     void updateStatus();
     void updateFeedback();
@@ -59,6 +63,7 @@ private:
     void reportVisible(bool visible);
 
     QPointer<TxLinearityModel> m_model;
+    QPointer<AetherPDModel> m_pd;
     int m_shownState{-1};
     bool m_compact{false};
     QString m_notice;   // why the test did not start, for a few seconds
@@ -72,6 +77,12 @@ private:
     QPushButton* m_back{nullptr};
     std::array<QPushButton*, 2> m_runs{};   // Run A, Run B
     QPushButton* m_correction{nullptr};
+    QWidget* m_pdRow{nullptr};
+    QPushButton* m_pdOn{nullptr};
+    QPushButton* m_pdBypass{nullptr};
+    QPushButton* m_pdRelearn{nullptr};
+    QPushButton* m_pdCopy{nullptr};
+    QLabel* m_pdText{nullptr};
     QPushButton* m_run{nullptr};
     QPushButton* m_report{nullptr};
     QPushButton* m_clear{nullptr};

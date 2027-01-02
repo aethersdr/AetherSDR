@@ -1462,6 +1462,10 @@ public:
     // Host audio back to an open waveform; see IRadioBackend::submitWaveformAudio.
     void submitWaveformAudio(const QString& name, WaveformAudioPath path,
                              const std::vector<float>& mono);
+    // Predistortion computed here (capabilities().desktopPredistortion).
+    // AetherPDModel holds the rules for when it may run.
+    ReceiveDispatch requestPredistortion(const PredistortionRequest& request);
+    void submitPredistortionFeedback(std::span<const float> iq, double fullScale, bool gap);
     // Replace a container's environment and recreate it: clear the staged
     // environment, stage each variable, recreate, wait for the radio's `waveform
     // restarted` status and for a container status carrying the new environment,
@@ -1739,6 +1743,7 @@ signals:
     void waveformSessionEvent(const AetherSDR::WaveformSessionEvent& event);
     void waveformRxBlock(const AetherSDR::WaveformRxBlock& block);
     void waveformTxClock(const QString& name, int samples, bool synthesized);
+    void predistortionStatusChanged(const AetherSDR::PredistortionStatus& status);
     // ONE slice's raw IQ, relayed from IRadioBackend::sliceIqFrameReady.
     void backendSliceIqFrameReady(int sliceId, const QByteArray& iqFloat32, int sampleRate);
 
@@ -2425,6 +2430,7 @@ private:
     void refreshTxPowerLimit();
     void wireBackendPcm();
     void wireBackendWaveformSessions();
+    void wireBackendPredistortion();
 
     // aetherd RFC step 2 (§5.5): the radio-facing seam. Held via std::unique_ptr
     // (owned via unique_ptr below). As of 2.2b it OWNS the RadioConnection +

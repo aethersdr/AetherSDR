@@ -27,6 +27,9 @@
 #include "core/FirmwareCurrency.h"  // publishedVersionIsStale() — the one freshness rule
 #include "core/FirmwareStager.h"    // reads FlexRadio's published release list
 #include "core/LogManager.h"
+#ifdef Q_OS_LINUX
+#include "core/backends/flex/FlexDesktopPd.h"
+#endif
 #include "core/backends/flex/RadioConnection.h"
 #include "core/backends/flex/WanConnection.h"
 #include "core/backends/flex/PanadapterStream.h"
@@ -136,8 +139,7 @@ FlexBackend::FlexBackend(QObject* parent)
     connect(&m_statusIngress, &FlexStatusIngress::notchRemoved, this, &IRadioBackend::notchRemoved);
     connect(&m_statusIngress, &FlexStatusIngress::displayObserved, &m_antennaIq,
             qOverload<const DisplayObservation&>(&FlexAntennaIqSource::filter));
-    connect(&m_statusIngress, &FlexStatusIngress::sliceObserved, &m_antennaIq,
-            qOverload<const SliceObservation&>(&FlexAntennaIqSource::filter));
+    initializeDesktopPd();
     connect(&m_antennaIq, &FlexAntennaIqSource::displayObserved, this, &IRadioBackend::displayObserved);
     connect(&m_antennaIq, &FlexAntennaIqSource::displayObserved, this,
             qOverload<const DisplayObservation&>(&FlexBackend::noteDisplayLook));
@@ -193,6 +195,9 @@ FlexBackend::FlexBackend(QObject* parent)
         // Rule 6: the waveform's Closed is the last thing it reports, and it
         // precedes disconnected().
         closeWaveformSession(QStringLiteral("radio disconnected"));
+#ifdef Q_OS_LINUX
+        m_desktopPd->sessionEnded();
+#endif
         clearExtensionHandles();
         m_panStream->resetDaxChannelsForDisconnect();
         emit disconnected();
@@ -233,6 +238,11 @@ FlexBackend::~FlexBackend()
     // While the command path still exists: the transport's teardown sends
     // `waveform remove` through it.
     closeWaveformSession({}, /*report=*/false);
+#ifdef Q_OS_LINUX
+    m_desktopPd->disconnect(this);
+    m_desktopPd->leaveRadio();
+    delete std::exchange(m_desktopPd, nullptr);
+#endif
     m_speaker->close();
     selectReceiveAudioStream(0);
     m_wanSession.reset();
@@ -1165,6 +1175,10 @@ RadioCapabilities FlexBackend::capabilities() const
     // SmartSDR platform.
     if (!m_wanMode) {
         caps.waveformHost = RadioCapabilities::WaveformHost{1};
+        // The same transport. Only an 8600 has been measured
+        // (docs/architecture/aetherpd-desktop.md).
+        caps.desktopPredistortion = RadioCapabilities::DesktopPredistortion{
+            m_desktopPd != nullptr, caps.model == QLatin1String("FLEX-8600")};
     }
     // The radio's own NTP time sources (FlexLib 4.3.16.42034 NtpSource.cs). FlexLib
     // gates them on no platform: Radio.cs:2348 sends `sub ntp_sources all` on
@@ -1249,6 +1263,9 @@ void FlexBackend::disconnectRadio()
 
 void FlexBackend::disconnectRadio(const RadioDisconnectRequest& request)
 {
+#ifdef Q_OS_LINUX
+    m_desktopPd->leaveRadio();
+#endif
     selectReceiveAudioStream(0);
     if (m_wanMode) { m_wanSession->disconnectRadio(request); return; }
     const quint32 keepaliveSequence = m_sequenceProvider ? m_sequenceProvider() : 0;
@@ -1613,11 +1630,17 @@ ReceiveDispatch FlexBackend::requestSliceLock(int sliceId, bool locked)
 
 void FlexBackend::setSliceMode(int sliceId, const QString& mode)
 {
+#ifdef Q_OS_LINUX
+    if (m_desktopPd->takeMode(sliceId, mode)) { return; }
+#endif
     sendSlice(QStringLiteral("slice set %1 mode=%2").arg(sliceId).arg(mode));
 }
 
 void FlexBackend::setSliceFilter(int sliceId, int lowHz, int highHz)
 {
+#ifdef Q_OS_LINUX
+    if (m_desktopPd->takeFilter(sliceId, lowHz, highHz)) { return; }
+#endif
     sendSlice(QStringLiteral("filt %1 %2 %3").arg(sliceId).arg(lowHz).arg(highHz));
 }
 

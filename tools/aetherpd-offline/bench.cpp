@@ -1,4 +1,6 @@
 #include "core/backends/flex/FlexPdPackets.h"
+#include "core/backends/flex/CommandParser.h"
+#include "core/backends/flex/FlexDesktopPd.h"
 #include "core/backends/flex/FlexPdWorker.h"
 #include "core/backends/flex/FlexWaveformStream.h"
 #include "core/TxVoiceProcessor.h"
@@ -10,6 +12,8 @@
 #include <QtEndian>
 #include <QCryptographicHash>
 #include <QFile>
+#include <QCoreApplication>
+#include <QNetworkDatagram>
 #include <QUdpSocket>
 #include <QHostAddress>
 #include <optional>
@@ -901,10 +905,107 @@ bool workerOperation()
     check(answers == 0);
     return true;
 }
+
+// The application's session against a radio made of its status lines: who keys,
+// what the slice looks like to the app, and what the radio is told.
+bool sessionOperation()
+{
+    QUdpSocket radio;
+    if (!radio.bind(QHostAddress::LocalHost, FlexWaveformStream::kVitaOutPort)) {
+        std::cout << "session skipped: port 4991 is in use" << std::endl;
+        return true;
+    }
+    constexpr quint32 kMe = 0x4f3e207e;
+    FlexDesktopPd pd;
+    QStringList told;
+    FlexDesktopPd::Reply created;
+    quint16 port = 0;
+    pd.setRadio({[&](const QString& command, FlexDesktopPd::Reply reply) {
+        told << command;
+        if (command.startsWith("waveform create")) { created = reply; }
+        if (const auto at = command.indexOf("udpport="); at > 0) { port = command.mid(at + 8).toUShort(); }
+        return true;
+    }, QHostAddress(QHostAddress::LocalHost), kMe});
+    PredistortionStatus status;
+    std::vector<SliceObservation> echoes;
+    QObject::connect(&pd, &FlexDesktopPd::statusChanged, [&](const PredistortionStatus& now) { status = now; });
+    QObject::connect(&pd, &FlexDesktopPd::observed, [&](const SliceObservation& now) { echoes.push_back(now); });
+    PredistortionPath path;
+    path.sliceId = 0;
+    path.rxLowHz = 100;
+    path.rxHighHz = 2800;
+    path.txLowHz = 100;
+    path.txHighHz = 2900;
+    path.txMinusCenterHz = -5000;
+    path.feedbackRateHz = 48000;
+    const auto reported = [&](const QString& mode) {
+        SliceObservation slice;
+        slice.sliceId = 0;
+        slice.values.mode = mode;
+        slice.values.filterLow = 300;
+        pd.mask(slice);
+        return slice;
+    };
+    const auto engage = [&] {
+        check(pd.request({PredistortionRequest::Action::Engage, path, true}));
+        created(0, QStringLiteral("tx_stream_in_id=0x%1 rx_stream_in_id=0x84000000").arg(kTx, 8, 16, QLatin1Char('0')));
+        const auto slice = reported(FlexDesktopPd::kMode);
+        check(slice.values.mode == "USB" && slice.values.filterLow == 100);
+        check(status.state == PredistortionStatus::State::Waiting);
+    };
+    engage();
+    const auto line = pd.lineTap();
+    const auto interlock = [&](const QString& body) { line(CommandParser::parseLine("S0|interlock " + body + "\n")); };
+    const auto answers = [&](int packets) {
+        int count = 0;
+        for (int i = 0; i < packets; ++i) {
+            const Packet ask = packet(i, false);
+            radio.writeDatagram(reinterpret_cast<const char*>(ask.data()), ask.size(), QHostAddress::LocalHost, port);
+            std::this_thread::sleep_for(std::chrono::milliseconds(5));
+        }
+        for (; radio.hasPendingDatagrams(); ++count) { radio.receiveDatagram(); }
+        return count;
+    };
+    const QString mine = QStringLiteral("tx_client_handle=0x%1 ").arg(kMe, 8, 16, QLatin1Char('0'));
+    check(answers(5) == 0);
+    interlock("tx_client_handle=0x11111111 state=TRANSMITTING source=SW");
+    check(answers(5) == 0);      // another client's
+    interlock("state=READY");
+    interlock(mine + "state=TRANSMITTING source=TUNE");
+    check(answers(5) == 0);
+    interlock("state=READY source=");
+    interlock(mine + "state=PTT_REQUESTED source=SW");
+    interlock("state=TRANSMITTING");
+    check(answers(10) == 10 + FlexPdWorker::kReservePackets);
+    // Off in the middle: this transmission goes on, and the mode stays.
+    told.clear();
+    check(pd.request({}));
+    check(told.isEmpty() && pd.engaged() && answers(5) == 5);
+    check(pd.takeMode(0, "AM") && told.isEmpty() && echoes.back().values.mode == "USB");
+    interlock("state=UNKEY_REQUESTED");
+    check(answers(10) == 0);
+    interlock("state=READY");
+    for (const auto end = std::chrono::steady_clock::now() + std::chrono::seconds(1);
+         pd.engaged() && std::chrono::steady_clock::now() < end;) { QCoreApplication::processEvents(); }
+    check(!pd.engaged() && told.size() == 3 && told[0] == "slice set 0 mode=USB" && told[1] == "filt 0 100 2800"
+          && told[2].startsWith("waveform remove AetherPD"));
+    check(reported("USB").values.filterLow == 300);
+    engage();
+    check(pd.takeMode(0, "LSB") && echoes.back().values.mode == "LSB" && echoes.back().values.filterLow == -2800);
+    told.clear();
+    check(reported("DIGU").values.mode == "DIGU" && !pd.engaged() && !status.reason.isEmpty());
+    check(told.size() == 1);     // changed elsewhere: only the waveform goes
+    std::cout << "session passed" << std::endl;
+    return true;
+}
 }
 
 int main(int argc, char** argv)
 {
+    if (argc == 2 && std::string_view(argv[1]) == "session") {
+        QCoreApplication app(argc, argv);
+        return sessionOperation() ? 0 : 1;
+    }
     if (argc == 2 && std::string_view(argv[1]) == "worker") {
         return workerOperation() ? EXIT_SUCCESS : EXIT_FAILURE;
     }

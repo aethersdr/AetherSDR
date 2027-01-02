@@ -1262,6 +1262,7 @@ set(CORE_SOURCES
     src/core/backends/flex/SmartLinkAccountModel.cpp
     src/core/backends/flex/SmartLinkClient.cpp  # SmartLink WAN auth + radio list
     src/core/backends/flex/WanConnection.cpp    # SmartLink TLS transport (#5554 §2.6)
+    src/core/backends/flex/FlexPredistortion.cpp
     src/core/backends/flex/FlexWaveformSessionControls.cpp  # client-hosted waveform seam
     src/core/backends/flex/FlexWaveformProvider.cpp  # waveform create/set/remove
     src/core/backends/flex/FlexWaveformStream.cpp    # waveform VITA-49 passband UDP
@@ -1760,6 +1761,7 @@ set(MODEL_SOURCES
     src/models/RadioModel_TransferControls.cpp
     src/models/RadioModel_WaveformEnv.cpp
     src/models/RadioModel_WaveformSession.cpp
+    src/models/RadioModel_Predistortion.cpp
     src/models/RadioModel_NtpSources.cpp
     src/models/RadioModel_SliceLifecycle.cpp
     src/models/RadioModel_SliceObservations.cpp
@@ -1790,6 +1792,7 @@ set(MODEL_SOURCES
     src/models/UsbCableModel.cpp
     src/models/CquamModel.cpp
     src/models/TxLinearityModel.cpp
+    src/models/AetherPDModel.cpp
     src/models/DiversityModel.cpp
     src/models/EscMemory.cpp
     src/models/OnAirMonitor.cpp
@@ -2603,6 +2606,7 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
     target_link_libraries(aethercore PRIVATE aether_pd_dsp)
     target_sources(aethercore PRIVATE src/core/aetherpd/DesktopPd.cpp
         src/core/backends/flex/FlexPdWorker.cpp
+        src/core/backends/flex/FlexDesktopPd.cpp
         src/core/backends/flex/pd_stream_guard.c
         src/core/backends/flex/pd_tx_guard.c)
 endif()

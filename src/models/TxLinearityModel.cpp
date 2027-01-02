@@ -518,6 +518,29 @@ void TxLinearityModel::holdForTake(bool on)
     updateActivity();
 }
 
+void TxLinearityModel::holdForPredistortion(bool on)
+{
+    if (on == m_heldForPredistortion) {
+        return;
+    }
+    if (on && !m_target && m_awaitedInput.isEmpty()) {
+        m_feedbackTried = false;   // the operator asks for it now
+    }
+    m_heldForPredistortion = on;
+    m_tapGap = false;
+    updateActivity();
+    updateDiagnostic();
+}
+
+std::optional<double> TxLinearityModel::carrierOffsetHz() const
+{
+    const SliceModel* slice = m_radio.txSlice();
+    if (m_feedback.state != FeedbackState::Connected || !m_feedbackPan || !slice) {
+        return std::nullopt;
+    }
+    return carrierHz(*slice) - m_feedbackPan->centerMhz() * 1e6;
+}
+
 QString TxLinearityModel::takeProblem() const
 {
     const SliceModel* slice = m_radio.txSlice();
@@ -1547,6 +1570,7 @@ void TxLinearityModel::listenToLease()
         // After a transmission that is after the next one, but not for ever.
         if (m_restForNoise && m_restTimer->isActive() && ++m_noiseMisses < kNoiseTries) { m_restForNoise = false; }
         m_take.gap();
+        m_tapGap = true;
         if (m_capture) {
             m_capture->noteGap();
         }
@@ -1659,6 +1683,11 @@ void TxLinearityModel::onFeedbackIq(const QVector<float>& iq, int rate)
                     m_target->antenna);
         updateLiveConfig();
     }
+    if (m_heldForPredistortion && m_tap) {
+        if (!input && m_tapSilence.size() != iq.size()) { m_tapSilence.fill(0.0f, iq.size()); }
+        const QVector<float>& heard = input ? iq : m_tapSilence;
+        m_tap({heard.constData(), std::size_t(heard.size())}, kIqFullScale, std::exchange(m_tapGap, false));
+    }
     if (!input) {
         return;
     }
@@ -1728,6 +1757,9 @@ QString TxLinearityModel::testUnavailable() const
     }
     if (m_feedback.state == FeedbackState::Unsupported) {
         return m_feedback.text;
+    }
+    if (m_heldForPredistortion) {
+        return tr("Turn AetherPD off first: the radio makes the tones after it");
     }
     const SliceModel* slice = m_radio.txSlice();
     if (!slice) {

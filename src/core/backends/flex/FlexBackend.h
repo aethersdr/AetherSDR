@@ -22,6 +22,9 @@ class QVersionNumber;
 
 namespace AetherSDR {
 
+class FlexDesktopPd;
+class FlexPdAudioTap;
+
 // Reads FlexRadio's published release list. Forward-declared rather than
 // included: this header is scanned above the radio seam, and the include
 // belongs in the .cpp with the rest of the family's wire knowledge.
@@ -267,6 +270,8 @@ public:
                                            const RadioControlFence& current = {}) override;
     void submitWaveformAudio(const QString& name, WaveformAudioPath path,
                              const std::vector<float>& mono) override;
+    ReceiveDispatch requestPredistortion(const PredistortionRequest& request) override;
+    void submitPredistortionFeedback(std::span<const float> iq, double fullScale, bool gap) override;
     // Where a hosted waveform's streams go, without a connected radio.
     void setWaveformRadioAddressForTest(const QHostAddress& address)
     { m_waveformRadioAddressForTest = address; }
@@ -349,6 +354,11 @@ signals:
 
 private:
     void initializeCommands();
+    void initializeDesktopPd();
+    void lendRadioToDesktopPd();
+    [[nodiscard]] bool desktopPdEngaged() const;
+    FlexDesktopPd* m_desktopPd{nullptr};                 // owned; null where it is not built
+    std::shared_ptr<FlexPdAudioTap> m_desktopPdAudio;
     // Close the hosted waveform, if any: unregister it, release its streams and
     // report Closed (unless `report` is false, for the destructor).
     void closeWaveformSession(const QString& reason, bool report = true);

@@ -13840,6 +13840,10 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
         tools/aetherpd-offline/BenchExposure.cpp)
     target_include_directories(aetherpd_station PRIVATE src tools/aetherpd-offline)
     target_link_libraries(aetherpd_station PRIVATE aethercore Qt6::Network)
+    # The app's models against a real radio, receive only. By name only.
+    add_executable(aetherpd_product EXCLUDE_FROM_ALL tools/aetherpd-offline/product.cpp)
+    target_include_directories(aetherpd_product PRIVATE src)
+    target_link_libraries(aetherpd_product PRIVATE aethercore Qt6::Network)
 endif()
 
 # TX linearity measurement core. Hardware-free: every expected value comes in

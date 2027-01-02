@@ -1,6 +1,7 @@
 #pragma once
 
 #include "core/backends/AntennaIqRequest.h"
+#include "core/backends/Predistortion.h"
 #include "RadioStatusObservation.h"
 #include "ConnectionSession.h"
 #include "RemoteRadioAccount.h"
@@ -20,6 +21,7 @@
 #include <functional>
 #include <memory>
 #include <optional>
+#include <span>
 #include <variant>
 
 #include <QByteArray>
@@ -381,6 +383,18 @@ public:
         Q_UNUSED(name);
         Q_UNUSED(path);
         Q_UNUSED(mono);
+    }
+    // Gated by capabilities().desktopPredistortion. predistortionStatusChanged
+    // reports everything after it, including a refusal by the radio.
+    virtual ReceiveDispatch requestPredistortion(const PredistortionRequest&)
+    { return ReceiveDispatch::Unsupported; }
+    // Interleaved I/Q of the receiver that hears the transmitter, in the order
+    // received. `gap`: samples are missing before it.
+    virtual void submitPredistortionFeedback(std::span<const float> iq, double fullScale, bool gap)
+    {
+        Q_UNUSED(iq);
+        Q_UNUSED(fullScale);
+        Q_UNUSED(gap);
     }
     // One command toward the radio's NTP time source list. Gated by
     // capabilities().ntpSourceControl; ntpSourceChanged is the only confirmation.
@@ -1648,6 +1662,9 @@ signals:
     void waveformSessionEvent(const AetherSDR::WaveformSessionEvent& event);
     void waveformRxBlock(const AetherSDR::WaveformRxBlock& block);
     void waveformTxClock(const QString& name, int samples, bool synthesized);
+    // Desktop predistortion (requestPredistortion), ten times a second while it
+    // is engaged.
+    void predistortionStatusChanged(const AetherSDR::PredistortionStatus& status);
     // ONE slice's raw IQ while setSliceIqTap() has it on: native float32 I,Q
     // pairs centred on the slice's pan centre, a signal above the centre at
     // positive frequency. For TCI IQ on a backend that demodulates in this

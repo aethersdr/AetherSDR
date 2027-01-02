@@ -15,6 +15,7 @@
 #include "models/CquamModel.h"
 #include "models/OnAirMonitor.h"
 #include "models/RecordingSender.h"
+#include "models/AetherPDModel.h"
 #include "models/TxLinearityModel.h"
 #include <utility>
 #include "core/AppActivity.h"

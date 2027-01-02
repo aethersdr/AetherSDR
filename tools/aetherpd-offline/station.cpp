@@ -312,6 +312,7 @@ public:
         listen("RAW, answered here");
         for (const auto& [low, high] : {std::pair{300, 2700}, std::pair{-6000, 6000}}) {
             m_radio.must(QStringLiteral("filt %1 %2 %3").arg(m_slice).arg(low).arg(high));
+            m_worker.setReceiveFilter(std::max(low, 50), high);   // the radio ignores the one above
             listen(QStringLiteral("RAW, filter set to %1 to %2").arg(low).arg(high));
         }
         // Another waveform of this client, as RADE V2 registers at connect.

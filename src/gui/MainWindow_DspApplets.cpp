@@ -17,6 +17,7 @@
 #include "CanonWindow.h"
 #include "models/OnAirMonitor.h"
 #include "models/RecordingSender.h"
+#include "models/AetherPDModel.h"
 #include "models/TxLinearityModel.h"
 #include "ClientCompApplet.h"
 #include "ClientCompEditor.h"
@@ -248,6 +249,7 @@ void MainWindow::wireTxLinearity()
 {
     if (!m_txLinearity) {
         m_txLinearity = std::make_unique<TxLinearityModel>(m_radioModel);
+        m_aetherPd = std::make_unique<AetherPDModel>(m_radioModel, *m_txLinearity);
         m_txLinearity->setBandPlan(m_bandPlanMgr);
         m_txLinearity->setOtherListener([this](const QString& panId) { return autoEscLease(panId); });
         wireTxLinearityPower();
@@ -269,6 +271,9 @@ void MainWindow::wireTxLinearity()
             add(m_audio->clientReverbTx(), tr("Reverb"));
             if (m_audio->clientClarityTxRuns()) {
                 on << tr("AetherVoice %1 %").arg(m_audio->clientClarityTxPercent());
+            }
+            if (m_aetherPd->status().engaged()) {
+                on << (m_aetherPd->bypassed() ? tr("AetherPD bypassed") : tr("AetherPD"));
             }
             return on;
         });
@@ -314,6 +319,7 @@ void MainWindow::showTxLinearityWindow()
         col->addWidget(makeCanonHeader(tr("TX Linearity")));
         auto* page = new TxLinearityPanel(TxLinearityPanel::Layout::Page);
         page->setModel(m_txLinearity.get());
+        page->setPredistortion(m_aetherPd.get());
         col->addWidget(page, 1);
         m_txLinearityWindow->setMinimumSize(460, 400);
         m_txLinearityWindow->resize(620, 480);
