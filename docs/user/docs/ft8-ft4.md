@@ -67,6 +67,7 @@ To color LoTW users, the window downloads the ARRL's public list of LoTW users o
 
 - **CQ/73** above **Band activity** shows only CQs, and sign-offs while **Highlight also messages with 73 or RR73** is on.
 - The **Filters** page of the settings hides decodes by text, callsign, country, continent or what you have worked, and holds lists of what to always show. **Bypass** switches these filters off for a moment.
+- To find how a country is written in the **Territory** filters, open **Country names...** on the same page, select the country and choose **Use for Territory 1**, **2**, **3** or **4** to put its name there.
 - **RX/QSO** ignores the filters, except the three text lists.
 - `ALL.TXT` keeps the decodes these filters hide. As in WSJT-X, it leaves out those judged false: a few unusual message forms below -12 dB, and more with **Reduce false decodes** on.
 
