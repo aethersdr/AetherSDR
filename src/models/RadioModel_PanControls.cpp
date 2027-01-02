@@ -105,6 +105,10 @@ ReceiveDispatch RadioModel::requestPanCreation(QObject* context, const PanCreati
         emit panadapterLimitReached(maxPanadapters(), m_model);
         return ReceiveDispatch::Unsupported;
     }
+    if (const QString why = clientTransverterSecondSliceRefusal(); !why.isEmpty()) {
+        emitInterlockNotification(why, QStringLiteral("xvtr-slices"));
+        return ReceiveDispatch::Unsupported;
+    }
     const auto request = std::make_shared<PendingPanCreation>();
     request->session = session;
     request->owner = owner;

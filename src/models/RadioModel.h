@@ -3320,8 +3320,12 @@ public:
     {
         return usesClientTransverters() ? m_clientXvtrs.active() : nullptr;
     }
+    // Why no second slice may open now (a transverter is active on a backend
+    // that declares singleOpenSliceSuffices); empty = admitted.
+    QString clientTransverterSecondSliceRefusal() const;
     // False, with nothing stored or applied, when the connected backend does
-    // not qualify (no capability record, or more than one receiver).
+    // not qualify (no capability record, or more than one receiver without
+    // singleOpenSliceSuffices).
     bool setClientTransverters(const QVector<ClientTransverter>& list);
     // The frequency a slice transmits on. Equal to its frequency, except under a
     // client transverter with its own TX LO (QO-100: RX 10489.540 transmits on
@@ -3359,9 +3363,22 @@ private:
     QString clientTransverterReceiveOnlyMessage(const ClientTransverter& t) const;
     // Why VOX may not be turned on on this transverter; empty = admitted.
     QString clientTransverterVoxRefusal(const ClientTransverter& t) const;
-    // The record, on a backend with one receiver: the active transverter is a
-    // single model-wide state.
+    // The record, on a backend with one receiver or one that declares
+    // singleOpenSliceSuffices: the active transverter is a single model-wide state.
     bool backendQualifiesForClientTransverters() const;
+    // Why t may not be active (IF outside the declared tuning range; or, when
+    // activating, more than one slice open); empty = admitted.
+    QString clientTransverterActivationRefusal(const ClientTransverter& t, bool activating) const;
+    // Hands clientTransverterBackendPowerCap() to the backend when it changes.
+    void pushClientTransverterPowerCap();
+    // The cap the backend holds drive to: the held Max Power, 0 while a
+    // receive-only transverter holds, -1 = none.
+    int clientTransverterBackendPowerCap() const;
+    // A receive-only transverter holds drive at 0 while active, and after it
+    // stops applying until the radio is unkeyed and reports off its IF.
+    void updateClientTransverterRxOnlyHold();
+    // Some reported receive frequency lies in lowMhz..highMhz, or none is reported.
+    bool radioReportedInside(double lowMhz, double highMhz) const;
     // Puts back what the radio last reported after a refused tune, so the
     // slice does not go on showing a frequency the radio is not on.
     void showLastReportedSliceFrequency(SliceModel* slice);
@@ -3431,6 +3448,12 @@ private:
     // The cap waits for the radio's first RF power report.
     bool m_xvtrCapPending{false};
     bool m_xvtrWritingPower{false};
+    bool m_xvtrApplyingCap{false};
+    // The cap last handed to the backend; empty = none handed yet.
+    std::optional<int> m_xvtrBackendCap;
+    bool m_xvtrRxOnlyHold{false};
+    double m_xvtrRxOnlyIfLowMhz{0.0};
+    double m_xvtrRxOnlyIfHighMhz{0.0};
 
     // Backward-compat helpers for active panadapter (Phase 1)
     QString activeWfId() const {

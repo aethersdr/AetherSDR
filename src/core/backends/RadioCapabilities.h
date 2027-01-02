@@ -173,8 +173,14 @@ struct BroadcastFmReceive {
     bool receptionDiagnostics = false;
 };
 // Engaged when the radio keeps no transverter list and the backend is qualified
-// for client-held ones. It has no fields: the support is all-or-nothing.
-struct ClientTransverterSupport {};
+// for client-held ones.
+struct ClientTransverterSupport {
+    // Qualified with several receivers: a transverter activates only while one
+    // slice is open, and no second slice opens while one is active.
+    bool singleOpenSliceSuffices = false;
+    // A transverter whose IF lies outside tuningMinHz..tuningMaxHz never activates.
+    bool ifWithinTuningRange = false;
+};
 struct ReceivePanRangeControl {
     SliceFrequencyControl::Authority authority{SliceFrequencyControl::Authority::Unknown};
     qint64 minimumHz{0};

@@ -1,14 +1,14 @@
 ---
 title: "XVTR (Transverters)"
 slug: "/xvtr-transverters"
-description: "AetherSDR supports transverters for VHF, UHF and microwave operation through the FlexRadio's XVTR configuration and its XVTA / XVTB antenna ports, and transverters on a networked Icom."
+description: "AetherSDR supports transverters for VHF, UHF and microwave operation through the FlexRadio's XVTR configuration and its XVTA / XVTB antenna ports, and transverters on a networked Icom or a Hermes-Lite 2."
 status: "Supported"
-applies_to: ["FlexRadio", "Networked Icom (early)"]
+applies_to: ["FlexRadio", "Networked Icom (early)", "Hermes-Lite 2 (early)"]
 ---
 
 :::info[Status]
 
-**Status:** Supported · **Applies to:** FlexRadio, Networked Icom (early)
+**Status:** Supported · **Applies to:** FlexRadio, Networked Icom (early), Hermes-Lite 2 (early)
 
 :::
 
@@ -16,7 +16,9 @@ AetherSDR supports transverters for VHF, UHF and microwave operation through
 the FlexRadio's XVTR configuration and its XVTA / XVTB antenna ports. A
 networked Icom keeps no transverter list, so AetherSDR holds one for it and
 does the frequency conversion itself; see
-[Transverters on a networked Icom](#transverters-on-a-networked-icom).
+[Transverters on a networked Icom](#transverters-on-a-networked-icom). The
+Hermes-Lite 2 works the same way; see
+[Transverters on a Hermes-Lite 2](#transverters-on-a-hermes-lite-2).
 
 ## Setup
 
@@ -97,6 +99,27 @@ outside every transverter's RF range is refused with a notice, and the radio
 does not move. The transverter stays active until the radio reports a frequency
 outside its IF range. Tune to a native frequency outside that range to leave
 the transverter band.
+
+### Transverters on a Hermes-Lite 2
+
+The Hermes-Lite 2 uses the same table, band buttons and Max Power as a
+networked Icom, with three differences:
+
+- **One slice.** A transverter becomes active only while one slice is open,
+  and no second slice (panadapter) opens while one is active. Close the other
+  slices first; the refusal says so.
+- **IF inside the radio's range.** The Hermes-Lite 2 tunes 0.1 to 38.4 MHz. A
+  transverter whose IF lies outside that range never becomes active, and
+  tuning to its band is refused with a notice.
+- **Max Power is held in the radio's drive.** The Hermes-Lite 2 has no power
+  readback: the RF power it reports is the drive AetherSDR writes. While a
+  transverter is active no drive above Max Power is written on any path: the
+  RF power and TUNE settings, the per-band drive recalled on the IF band, and
+  an over keyed with the radio's own PTT input or CW key. A receive-only
+  transverter (no Max Power) holds the drive at 0, and so does its IF after
+  the row is disabled, until the radio is unkeyed and off the IF. RF power and
+  TUNE power set on a transverter are not saved as any band's settings; when
+  you leave it, the band's own settings apply again.
 
 #### Transmit and Max Power
 
