@@ -162,6 +162,9 @@ QPixmap panelArtwork(const QWidget* scope, const QSize& size, qreal scale)
             break;
         }
     }
+    // The samples above are for the panel as a whole. A thin line can lie between them.
+    keepReadable(&ground, kNoText, {behind.top, behind.bottom, behind.light}, window, inks,
+                 kTextContrast);
     return ground;
 }
 
