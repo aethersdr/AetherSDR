@@ -53,7 +53,9 @@ private slots:
         vfo.clearSignalLevel();
         QCOMPARE((*found)->text(), QStringLiteral("—"));
         QVERIFY((*found)->accessibleName().contains("unavailable"));
+        QVERIFY((*found)->accessibleDescription().contains("No recent"));
         vfo.setSignalLevel(-99);
+        QVERIFY((*found)->accessibleDescription().isEmpty());
         QCOMPARE((*found)->text(), QStringLiteral("-99 dBm"));
     }
 

@@ -45,6 +45,7 @@ struct RemoteEngineTestPeer {
         backend.onResponse({{"id", "sub"}, {"result", result}, {"error", error}});
     }
 
+    static bool expiring(const Backend& backend) { return backend.m_expiry.isActive(); }
     static void tick(Backend& backend) { backend.expireMeters(); }
     static qsizetype count(Backend& backend) { return backend.m_observations.size(); }
 };
@@ -73,6 +74,10 @@ void telemetryMapping()
     check(canonicalMeterId("0") == 0 && canonicalMeterId("65535") == 65535
         && !canonicalMeterId("00") && !canonicalMeterId("+1") && !canonicalMeterId("65536"),
         "only canonical uint16 meter indices");
+    check(remoteMeterFrom(0, reading(0, -256)) && remoteMeterFrom(0, reading(0, 32767.0 / 128))
+        && !remoteMeterFrom(0, reading(0, 256)) && !remoteMeterFrom(0, reading(0, -256.01))
+        && !remoteMeterFrom(0, reading(0, 1e20)) && !remoteMeterFrom(0, reading(0, -1e20)),
+        "only representable dBm readings reach the display");
     QJsonObject resource = reading(0, 0);
     const auto level = remoteMeterFrom(0, resource);
     check(level && level->value == 0 && !remoteMeterFrom(1, resource), "zero is real and id must match");
@@ -114,6 +119,10 @@ void telemetryMapping()
         const auto state = overloadFrom(overload);
         check(state && state->autoArmed && state->autoOffsetDb == 4, "overload observation");
     }
+    overload["autoGain"] = QJsonObject{{"armed", true}, {"offsetDb", 60}};
+    check(overloadFrom(overload).has_value(), "full gain reduction is valid");
+    overload["autoGain"] = QJsonObject{{"armed", true}, {"offsetDb", 61}};
+    check(!overloadFrom(overload), "out-of-range gain reduction is rejected");
     overload["autoGain"] = QJsonObject{{"armed", true}, {"offsetDb", -1}};
     check(!overloadFrom(overload) && !overloadFrom({}), "malformed overload is never clean");
 }
@@ -166,10 +175,11 @@ void telemetryLifetime()
         if (remove) { message.remove("value"); }
         backend.receiveTextForTest(QString::fromUtf8(QJsonDocument(message).toJson(QJsonDocument::Compact)));
     };
-    check(batches.isEmpty(), "early level held until its slice exists");
+    check(batches.isEmpty() && !Peer::expiring(backend),
+          "a pending level needs neither a display nor an expiry timer until its slice exists");
     now = 500;
     event(3, slice, 3, {{"id", "0"}});
-    check(batches.size() == 1, "slice zero resolves the pending level");
+    check(batches.size() == 1 && Peer::expiring(backend), "slice zero resolves and schedules the pending level");
     if (batches.isEmpty()) { return; }
     const auto first = batches.first();
     now = 1000;
@@ -181,10 +191,11 @@ void telemetryLifetime()
           "older removal and repeated evidence cannot interrupt the live sample");
     ++now;
     Peer::tick(backend);
-    check(definitions.isEmpty() && !first.samples.first().definition->current(),
+    check(definitions.isEmpty() && !Peer::expiring(backend) && !first.samples.first().definition->current(),
           "waiting and age-only publications never renew a reading at 1500 ms");
+    now += 5000;
     event(6, meter, 5, reading(0, -72, 0, 2));
-    check(batches.size() == 2, "new evidence restores a steady level");
+    check(batches.size() == 2, "new evidence restores a steady level after a long idle interval");
     event(7, converter, 6, {{"level", "hot"}, {"autoGain", QJsonObject{{"armed", true}, {"offsetDb", 3}}}});
     check(overload.level == FrontEndLevel::Hot && backend.capabilities().frontEndOverloadObservation
         && !backend.capabilities().canTransmit, "observation is independent of transmit and control");
@@ -226,11 +237,48 @@ void telemetryLifetime()
     event(100, session, 100, radio);
     check(Peer::count(backend) == 0 && backend.isConnected(), "an idle engine keeps only the socket");
     radio["connected"] = true;
+    radio["identity"] = QJsonObject{{"model", "Unknown"}};
     event(101, session, 101, radio);
     event(102, slice, 102, {{"id", "0"}});
+    const QJsonObject pan{{"type", "panadapter"}, {"radioSession", "radio-1"}, {"id", "pan"}};
+    event(103, pan, 103, {{"id", "pan"}});
+    int removed = 0;
+    QObject::connect(&backend, &IRadioBackend::sliceRemoved, [&] { ++removed; });
+    QObject::connect(&backend, &IRadioBackend::panRemoved, [&] { ++removed; });
+    radio["identity"] = QJsonObject{{"model", "Identified"}};
+    event(104, session, 104, radio);
+    event(105, meter, 105, reading(0));
+    check(removed == 0 && definitions.contains(0), "identification keeps the published slice and display");
+
+    auto unsupported = reading(0);
+    def["name"] = "OTHER";
+    unsupported["definition"] = def;
+    event(106, meter, 106, unsupported);
+    check(definitions.isEmpty(), "an unsupported replacement withdraws the local reading");
+    const auto resync = [&](int sequence, int meterRevision, const QJsonObject& value) {
+        backend.receiveTextForTest(QString::fromUtf8(QJsonDocument(QJsonObject{
+            {"v", 1}, {"sessionId", "test"}, {"event", "resource.resyncRequired"},
+            {"sequence", sequence}, {"subscriptionsInvalidated", true}}).toJson(QJsonDocument::Compact)));
+        check(!Peer::subscribe(backend).isEmpty(), "resync requests a fresh snapshot");
+        Peer::respond(backend, {{"sequence", sequence}, {"resources", QJsonArray{
+            entry(session, 104, radio), entry(slice, 102, {{"id", "0"}}),
+            entry(pan, 103, {{"id", "pan"}}), entry(meter, meterRevision, value)}}});
+    };
+    resync(107, 106, unsupported);
+    check(backend.isConnected() && definitions.isEmpty(), "a locally hidden revision may recur in a snapshot");
+    event(108, meter, 105, reading(0));
+    check(definitions.isEmpty(), "older changes cannot restore a hidden instrument");
+    event(109, meter, 109, {}, true);
+    resync(110, 109, reading(0));
+    check(!backend.isConnected() && definitions.isEmpty(), "a removed revision cannot reappear in a snapshot");
+
+    Peer::begin(backend);
+    Peer::subscribe(backend);
+    Peer::respond(backend, {{"sequence", 111}, {"resources", QJsonArray{
+        entry(session, 111, radio), entry(slice, 111, {{"id", "0"}})}}});
     QObject::connect(&backend, &IRadioBackend::meterDefined, &backend, [&] { backend.disconnectRadio(); });
     const auto count = batches.size();
-    event(103, meter, 103, reading(0));
+    event(112, meter, 112, reading(0));
     check(!backend.isConnected() && batches.size() == count, "disconnect during definition suppresses delivery");
 }
 

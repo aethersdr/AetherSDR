@@ -168,7 +168,11 @@ a test, see *Tests*):
      intent per resource. Tuning stays smooth at 50 updates a second, and the
      session is never closed for rate.
 4. **Resync.** `resource.resyncRequired` triggers a fresh snapshot, charged
-   to the client bucket. A skipped sequence number is not a gap: the engine
+   to the client bucket. The desktop discards pending replies, retries and
+   unsent tuning intents. A receiver ID can be reused while events are
+   missing, so replaying a queued write could retune a different receiver.
+   The new snapshot restores the engine's tuning. A skipped sequence number
+   is not a gap: the engine
    coalesces a resource's queued events to its newest complete value
    (`ControlSession::enqueueCoalesced`), so sequences rise but skip. An event
    whose sequence does not rise is stale and ignored. A `resource.changed` event for a new
@@ -190,7 +194,9 @@ a test, see *Tests*):
   An ambiguous route has no reading. A limited catalogue can omit instruments.
   Publish `meterDefined` before the first leased `receiveMetersReady` batch.
   Revoke the lease and emit `meterRemoved` on expiry, replacement or withdrawal.
-  Instrument support is separate from sample freshness.
+  Instrument support is separate from sample freshness. A resync can repeat
+  an unsupported definition at the same revision. A resource explicitly
+  removed by the engine must have a newer revision to return.
 - **frontEndOverload** carries the converter level and automatic gain status
   through `frontEndOverloadChanged`. This offers no gain controls or transmit
   authority. The desktop's automatic gain indicator requires gain control.

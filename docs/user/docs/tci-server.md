@@ -657,8 +657,9 @@ aethersdr_rx_auto_rf_gain:true;     # turn on (false: off)
 
 #### Front-end overload: `rx_overload`
 
-Offered while the connected radio watches its converter for clipping (the
-Hermes-Lite 2). Read only.
+Available on a directly connected Hermes-Lite 2 and on a paired desktop
+when the remote engine reports converter overload. This command is read
+only. Seeing the reading on a paired desktop does not enable gain control.
 
 ```
 aethersdr_rx_overload;                  # read

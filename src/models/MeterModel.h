@@ -119,6 +119,8 @@ public:
     // (Flex: the manifest's `num`; HL2: the receiver number; Icom: 0), so
     // RigctlProtocol can pass slice->sliceId().
     std::optional<float> sLevelForSlice(int sliceIndex) const;
+    // Delayed presentations follow the instrument across samples. Zero means no live dBm.
+    quint64 liveSignalRevision(int sliceIndex) const;
     // ADC-relative RF only. Never usable as calibrated dBm/S units.
     std::optional<float> relativeLevelForSlice(int sliceIndex) const;
 
@@ -498,7 +500,11 @@ private:
                                           // radio sends only ~1 s into TX). (#3646)
 
     // Cached indices for fast lookup of important meters
-    QMap<int, int> m_sLevelIdxBySlice;  // sliceIndex → meter index for "SLC"/"LEVEL"
+    struct SignalRoute {
+        int index = -1;
+        quint64 revision = 0;
+    };
+    QMap<int, SignalRoute> m_sLevelIdxBySlice;
     QMap<int, int> m_escLevelIdxBySlice; // sliceIndex → meter index for "SLC"/"ESC"
     QMap<int, int> m_compPeakIdxByTxSource; // TX waveform sourceIndex → "COMPPEAK" fallback
     QMap<int, int> m_compPeakIdxBySlice;    // preceding SLC manifest block → "COMPPEAK"

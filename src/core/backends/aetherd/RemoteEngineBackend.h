@@ -161,7 +161,12 @@ private:
 
     bool validAddress(const QJsonObject& address) const;
     quint64 lastRevision(const QJsonObject& address) const;
-    void retire(const QJsonObject& address, quint64 revision);
+    enum class Retirement { Local, Removed };
+    struct Retired {
+        quint64 revision{};
+        Retirement reason{Retirement::Local};
+    };
+    void retire(const QJsonObject& address, quint64 revision, Retirement reason = Retirement::Local);
     void updateMeter(int index, quint64 revision, const QJsonObject& value);
     void reconcileMeters();
     void resetTelemetry(bool preserveSamples);
@@ -171,11 +176,9 @@ private:
 
     Coverage m_coverage{Coverage::All};
     QTimer m_expiry;
-    qint64 m_lastTick{};
-    qint64 m_quietUntil{};
     QHash<int, Observation> m_observations;
     QHash<int, Instrument> m_instruments;
-    QHash<QString, quint64> m_retired;
+    QHash<QString, Retired> m_retired;
     std::shared_ptr<ReceiveDataEpoch> m_epoch;
     std::optional<FrontEndOverload> m_overload;
     quint64 m_overloadRevision{};

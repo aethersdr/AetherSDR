@@ -240,6 +240,7 @@ void MeterModel::defineMeter(const MeterDef& def)
     }
     const bool nativeUnitChanged = redefinition && def.index == m_nativeAlcIndex
         && previous->unit != def.unit;
+    const bool sameUnit = redefinition && previous->unit == def.unit;
     m_defs[def.index] = def;
     if (nativeUnitChanged) {
         m_nativeAlcIndex = -1;
@@ -253,9 +254,12 @@ void MeterModel::defineMeter(const MeterDef& def)
     }
 
     // Cache indices for high-frequency lookups
-    if (def.source == "SLC" && def.name == "LEVEL")
-        m_sLevelIdxBySlice[def.sourceIndex] = def.index;
-    else if (def.source == "SLC" && def.name == "ESC")
+    if (def.source == "SLC" && def.name == "LEVEL") {
+        SignalRoute& route = m_sLevelIdxBySlice[def.sourceIndex];
+        if (!sameUnit || route.index != def.index) {
+            route = {def.index, m_definitionRevision};
+        }
+    } else if (def.source == "SLC" && def.name == "ESC")
         m_escLevelIdxBySlice[def.sourceIndex] = def.index;
     else if (def.source.startsWith("TX") && def.name == "FWDPWR") {
         m_fwdPwrIdx = def.index;
@@ -412,7 +416,9 @@ void MeterModel::removeMeter(int index)
     const auto matchesIndex = [index](QMap<int, int>::iterator entry) {
         return entry.value() == index;
     };
-    m_sLevelIdxBySlice.removeIf(matchesIndex);
+    m_sLevelIdxBySlice.removeIf([index](QMap<int, SignalRoute>::iterator entry) {
+        return entry->index == index;
+    });
     m_escLevelIdxBySlice.removeIf(matchesIndex);
     const bool removedCompSource = m_compPeakIdxByTxSource.removeIf(matchesIndex) > 0;
     const bool removedCompSlice = m_compPeakIdxBySlice.removeIf(matchesIndex) > 0;
@@ -1074,7 +1080,7 @@ std::optional<float> MeterModel::sLevelForSlice(int sliceIndex) const
     if (it == m_sLevelIdxBySlice.constEnd()) {
         return std::nullopt;      // this receiver declares no LEVEL meter
     }
-    const int index = it.value();
+    const int index = it->index;
     if (m_defs.value(index).unit != QStringLiteral("dBm")) { return std::nullopt; }
     // Declared is not fed, and fed is not current: m_sLevelIdxBySlice is populated
     // by the definition, so the index alone would publish a default no packet set.
@@ -1085,6 +1091,11 @@ std::optional<float> MeterModel::sLevelForSlice(int sliceIndex) const
         return std::nullopt;
     }
     return m_values.value(index, 0.0f);
+}
+
+quint64 MeterModel::liveSignalRevision(int sliceIndex) const
+{
+    return sLevelForSlice(sliceIndex) ? m_sLevelIdxBySlice.value(sliceIndex).revision : 0;
 }
 
 std::optional<float> MeterModel::sLevelIfLive() const
@@ -1277,7 +1288,7 @@ void MeterModel::applyValues(const QVector<quint16>& ids, const QVector<Value>& 
         // Check if this meter is a per-slice LEVEL meter
         bool isSliceLevel = false;
         for (auto sit = m_sLevelIdxBySlice.constBegin(); sit != m_sLevelIdxBySlice.constEnd(); ++sit) {
-            if (sit.value() == idx) {
+            if (sit->index == idx) {
                 if (definition.unit == QStringLiteral("dBm")) {
                     emit sLevelChanged(sit.key(), v);
                     if (!current()) { return; }

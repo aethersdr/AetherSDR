@@ -9301,6 +9301,9 @@ void MainWindow::setActiveSliceInternal(int sliceId, bool revealOffscreen)
 
     const int prevId = m_activeSliceId;
     m_activeSliceId = sliceId;
+    if (prevId != sliceId) {
+        refreshActiveSignalLevel();
+    }
 
     // Keep the mini-pan centred on the active VFO (rebind to the new slice).
     refreshMiniPanFollow();

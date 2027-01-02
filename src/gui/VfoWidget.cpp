@@ -5083,7 +5083,7 @@ void VfoWidget::syncSmartMtrSettingsControls()
 
 void VfoWidget::setSignalLevel(float dbm)
 {
-    if (m_relativeSignal) { m_dbmLabel->setAccessibleDescription({}); }
+    if (m_relativeSignal || !m_signalHasDbm) { m_dbmLabel->setAccessibleDescription({}); }
     m_relativeSignal = false;
     m_receiveMeterReadingActive = false;
     m_signalDbm = dbm;
@@ -5100,6 +5100,7 @@ void VfoWidget::clearSignalLevel()
     m_signalHasDbm = false;
     m_dbmLabel->setText(tr("—"));
     m_dbmLabel->setAccessibleName(tr("Signal level unavailable"));
+    m_dbmLabel->setAccessibleDescription(tr("No recent signal sample for this receiver"));
     m_signalMeterAnimation.stop();
     m_signalMeterFraction = 0;
     updateSignalMeterTarget();
@@ -5494,7 +5495,7 @@ void VfoWidget::setTransmitting(bool tx)
 void VfoWidget::setReceiveMeterReading(
     const KiwiSdrProtocol::MeterReading& reading)
 {
-    if (m_relativeSignal) { m_dbmLabel->setAccessibleDescription({}); }
+    if (m_relativeSignal || !m_signalHasDbm) { m_dbmLabel->setAccessibleDescription({}); }
     m_relativeSignal = false;
     m_receiveMeterReading = reading;
     m_receiveMeterReadingActive = true;

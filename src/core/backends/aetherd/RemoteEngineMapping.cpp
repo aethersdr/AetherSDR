@@ -98,6 +98,8 @@ std::optional<RemoteMeter> remoteMeterFrom(int index, const QJsonObject& resourc
         && def.name == "PATEMP" && def.unit == "degC";
     if (!level && !supply && !temperature) { return std::nullopt; }
 
+    // Match MeterModel's signed 16-bit physical ranges before narrowing.
+    const double scale = level ? 128.0 : supply ? 256.0 : 64.0;
     const QJsonObject sample = resource.value("sample").toObject();
     const bool known = sample.value("known").toBool();
     const bool fresh = sample.value("fresh").toBool();
@@ -111,7 +113,7 @@ std::optional<RemoteMeter> remoteMeterFrom(int index, const QJsonObject& resourc
         || (sample.contains("observation")
             && (!known || observation <= 0 || observation > 9'007'199'254'740'991LL))
         || (valid ? (!value.isDouble() || !std::isfinite(value.toDouble())
-                     || std::abs(value.toDouble()) > std::numeric_limits<float>::max())
+                     || value.toDouble() < -32768.0 / scale || value.toDouble() > 32767.0 / scale)
                   : !value.isNull())) {
         return std::nullopt;
     }
@@ -124,7 +126,11 @@ std::optional<FrontEndOverload> overloadFrom(const QJsonObject& value)
     const QString name = value.value("level").toString();
     const QJsonObject gain = value.value("autoGain").toObject();
     const int offset = gain.value("offsetDb").toInt(-1);
-    if (offset < 0 || !gain.value("armed").isBool()) { return std::nullopt; }
+    // The supported automatic gain range spans -12 through +48 dB.
+    constexpr int kMaxOffsetDb = 60;
+    if (offset < 0 || offset > kMaxOffsetDb || !gain.value("armed").isBool()) {
+        return std::nullopt;
+    }
     FrontEndLevel level;
     if (name == "unobserved") { level = FrontEndLevel::Unobserved; }
     else if (name == "clean") { level = FrontEndLevel::Clean; }

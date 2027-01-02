@@ -97,7 +97,7 @@ RemoteEngineBackend::RemoteEngineBackend(Options options, QObject* parent)
       m_scheduler(m_options.clockMs)
 {
     m_expiry.setTimerType(Qt::PreciseTimer);
-    m_expiry.setInterval(50);
+    m_expiry.setSingleShot(true);
     connect(&m_expiry, &QTimer::timeout, this, &RemoteEngineBackend::expireMeters);
     m_pumpTimer.setSingleShot(true);
     connect(&m_pumpTimer, &QTimer::timeout, this, [this] { pump(); });
@@ -490,6 +490,8 @@ void RemoteEngineBackend::onEvent(const QJsonObject& message)
         if (!message.value("subscriptionsInvalidated").toBool()) { return; }
         m_snapshotReady = false;
         m_lastSequence = sequence;
+        // A fresh baseline can reuse a slice ID for a different receiver.
+        // Do not replay queued writes or retries against that new target.
         m_pending.clear();
         m_retryIntents.clear();
         m_scheduler.clear();
@@ -511,7 +513,7 @@ void RemoteEngineBackend::onEvent(const QJsonObject& message)
     // Sequence gaps are normal when complete observations coalesce.
     m_lastSequence = sequence;
     if (event == "resource.removed") {
-        retire(address, quint64(revision));
+        retire(address, quint64(revision), Retirement::Removed);
     } else {
         applyResource(address, quint64(revision), message.value("value").toObject());
     }
@@ -526,9 +528,12 @@ bool RemoteEngineBackend::applyBaseline(const QJsonArray& resources)
         const auto address = entry.value("resource").toObject();
         const auto key = resourceKey(address);
         const auto revision = entry.value("revision").toInteger(-1);
+        // A locally hidden resource may remain in the snapshot unchanged.
+        // Only a removal from the engine rules out that exact revision.
+        const Retired retired = m_retired.value(key);
         if (!validAddress(address) || present.contains(key) || revision <= 0
             || !entry.value("value").isObject() || quint64(revision) < lastRevision(address)
-            || quint64(revision) <= m_retired.value(key)) {
+            || (retired.reason == Retirement::Removed && quint64(revision) == retired.revision)) {
             return false;
         }
         const auto type = address.value("type").toString();
@@ -651,7 +656,7 @@ quint64 RemoteEngineBackend::lastRevision(const QJsonObject& address) const
 {
     const QString key = resourceKey(address);
     const QString type = address.value("type").toString();
-    quint64 revision = m_retired.value(key);
+    quint64 revision = m_retired.value(key).revision;
     if (type == "meter") {
         const auto it = m_observations.constFind(address.value("id").toString().toInt());
         if (it != m_observations.cend()) { revision = std::max(revision, it->revision); }
@@ -663,12 +668,13 @@ quint64 RemoteEngineBackend::lastRevision(const QJsonObject& address) const
     return revision;
 }
 
-void RemoteEngineBackend::retire(const QJsonObject& address, quint64 revision)
+void RemoteEngineBackend::retire(const QJsonObject& address, quint64 revision, Retirement reason)
 {
     const QString key = resourceKey(address);
-    m_retired.insert(key, revision);
+    m_retired.insert(key, {revision, reason});
     if (m_retired.size() > 128) {
-        m_retired.erase(std::min_element(m_retired.begin(), m_retired.end()));
+        m_retired.erase(std::min_element(m_retired.begin(), m_retired.end(),
+            [](const Retired& a, const Retired& b) { return a.revision < b.revision; }));
     }
     removeResource(address);
 }
@@ -683,11 +689,16 @@ bool RemoteEngineBackend::updateRadioLifetime(const QJsonObject& session)
         return !before.isEmpty() && !after.isEmpty() && before != after;
     };
     const bool online = session.value("connected").toBool();
-    if (!online || changed(m_serial, serial) || changed(m_family, family) || changed(m_model, model)) {
-        QPointer<RemoteEngineBackend> self(this);
-        const auto generation = m_generation;
+    // A model label can be refined after identification on the same connection.
+    // Revoke telemetry on any identity change, but retain that receiver's topology.
+    const bool replaced = !online || changed(m_serial, serial) || changed(m_family, family);
+    QPointer<RemoteEngineBackend> self(this);
+    const auto generation = m_generation;
+    if (replaced || changed(m_model, model)) {
         resetTelemetry(false);
         if (!self || generation != m_generation) { return false; }
+    }
+    if (replaced) {
         m_serial.clear();
         m_model.clear();
         m_family.clear();
@@ -705,8 +716,6 @@ bool RemoteEngineBackend::updateRadioLifetime(const QJsonObject& session)
         if (!model.isEmpty()) { m_model = model; }
         if (!m_epoch) {
             m_epoch = std::make_shared<ReceiveDataEpoch>();
-            m_lastTick = m_options.clockMs();
-            m_expiry.start();
         }
     }
     return true;
@@ -730,7 +739,6 @@ void RemoteEngineBackend::resetTelemetry(bool preserveSamples)
     m_expiry.stop();
     if (m_epoch) { m_epoch->active = false; }
     m_epoch.reset();
-    m_quietUntil = 0;
     if (!preserveSamples) { m_observations.clear(); }
     m_overloadRevision = 0;
     const bool hadOverload = m_overload.has_value();
@@ -801,22 +809,12 @@ void RemoteEngineBackend::updateMeter(int id, quint64 revision, const QJsonObjec
             if (m_staging) { next.pending = true; }
         }
     }
-    if (now < m_quietUntil || now - m_lastTick >= kFreshMs) {
-        next.pending = false;
-        next.sampledAt = now - kVitalDisplayMs;
-    }
     m_observations.insert(id, next);
     if (!m_staging) { reconcileMeters(); }
 }
 
 void RemoteEngineBackend::expireMeters()
 {
-    const qint64 now = m_options.clockMs();
-    if (now - m_lastTick >= kFreshMs) {
-        // The owner thread stalled. Drain the backlog before trusting arrivals.
-        m_quietUntil = now + m_expiry.interval();
-    }
-    m_lastTick = now;
     reconcileMeters();
 }
 
@@ -828,6 +826,7 @@ void RemoteEngineBackend::reconcileMeters()
     QPointer<RemoteEngineBackend> self(this);
     QHash<int, int> routes;
     QSet<int> eligible;
+    qint64 nextExpiry = kVitalDisplayMs;
     for (auto it = m_observations.cbegin(); it != m_observations.cend(); ++it) {
         const MeterDef& def = it->meter.definition;
         const int route = def.name == "LEVEL" ? def.sourceIndex : def.name == "PATEMP" ? -2 : -1;
@@ -838,7 +837,18 @@ void RemoteEngineBackend::reconcileMeters()
         }
         routes.insert(route, it.key());
         const qint64 lifetime = route >= 0 ? kFreshMs : kVitalDisplayMs;
-        if (it->meter.value && now - it->sampledAt < lifetime) { eligible.insert(it.key()); }
+        const qint64 remaining = lifetime - (now - it->sampledAt);
+        if (it->meter.value && remaining > 0) {
+            eligible.insert(it.key());
+            nextExpiry = std::min(nextExpiry, remaining);
+        }
+    }
+    // Wake once at the earliest deadline. A delayed timer says nothing about
+    // the age of newly received samples after the event loop resumes.
+    if (eligible.isEmpty()) {
+        m_expiry.stop();
+    } else if (!m_expiry.isActive() || m_expiry.remainingTime() > nextExpiry) {
+        m_expiry.start(static_cast<int>(nextExpiry));
     }
     m_support.supply = routes.contains(-1);
     m_support.temperature = routes.contains(-2);

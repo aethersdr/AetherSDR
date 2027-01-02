@@ -247,8 +247,11 @@ void SMeterWidget::setFaceTheme(AnalogMeterFaceTheme theme)
 
 void SMeterWidget::clearLevel()
 {
-    if (m_receiveMeterReadingActive || m_relativeLevel || m_levelWithdrawn) { return; }
+    if (m_levelWithdrawn) { return; }
+    m_receiveMeterReadingActive = false;
+    m_relativeLevel = false;
     m_levelWithdrawn = true;
+    updateDescription();
     m_levelDbm = m_peakDbm = m_peakHoldDbm = m_peakHoldDecayStartDbm =
         static_cast<float>(m_geometry.rxScale.minimumDbm);
     m_peakHoldTimerRunning = false;
@@ -329,9 +332,9 @@ void SMeterWidget::setReceiveMeterReading(
     const KiwiSdrProtocol::MeterReading& reading)
 {
     m_relativeLevel = false;
+    m_levelWithdrawn = false;
     updateDescription();
     if (!m_peakReset.isActive()) { m_peakReset.start(); }
-    m_levelWithdrawn = false;
     m_receiveMeterReading = reading;
     m_receiveMeterReadingActive = true;
 
@@ -1748,6 +1751,7 @@ void SMeterWidget::updateDescription()
              "not at the antenna.")
         : QString();
     const QString description = !detail.isEmpty() ? detail
+        : m_levelWithdrawn ? tr("No recent signal sample for this receiver")
         : !m_relativeLevel ? tr("Signal strength meter, shows S-units or TX power")
         : m_relativeUnavailableReason.isEmpty()
             ? tr("Relative RF peak FFT bin in dBFS; uncalibrated, not dBm or audio level")
