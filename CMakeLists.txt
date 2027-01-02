@@ -1796,6 +1796,7 @@ set(MODEL_SOURCES
     src/models/DaxIqModel.cpp
     src/models/SpotModel.cpp
     src/models/PathForecastLayerModel.cpp
+    src/models/TerrainAnalysisModel.cpp
     src/models/CwxModel.cpp
     src/models/DvkModel.cpp
     src/models/VoiceKeyer.cpp
@@ -1975,6 +1976,8 @@ set(GUI_SOURCES
     src/gui/DxClusterStartupCommandsDialog.cpp
     src/gui/CallsignCard.cpp
     src/gui/CallsignLookupDialog.cpp
+    src/gui/TerrainAnalysisWindow.cpp
+    src/gui/TerrainPlot.cpp
     src/gui/CwxPanel.cpp
     src/gui/BandStackPanel.cpp
     src/gui/BandscopeDialog.cpp

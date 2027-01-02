@@ -2160,6 +2160,55 @@
       "alt": "MQTT Settings window with its title in the canon header and a round close button in the top-right corner, and tabs Broker, Subscriptions and Publish Buttons, on Broker. Host is localhost, Port 1883, User and Password are empty, TLS has a Use TLS option and CA cert is optional, blank = system CA bundle with a Browse… button. OK, Cancel and Apply buttons sit at the bottom."
     },
     {
+      "id": "terrain-analysis",
+      "page": "terrain-analysis",
+      "anchor_heading": "Using Terrain Analysis",
+      "radio": "demo",
+      "offscreen": true,
+      "settle": 1.5,
+      "steps": [
+        {
+          "cmd": "invoke",
+          "target": "Terrain Analysis...",
+          "action": "trigger"
+        },
+        {
+          "wait_visible": "terrainAnalysisWindow"
+        },
+        {
+          "cmd": "invoke",
+          "target": "terrainUnits",
+          "action": "setCurrentText",
+          "value": "Feet"
+        },
+        {
+          "cmd": "invoke",
+          "target": "terrainHeight1",
+          "action": "setValue",
+          "value": "35"
+        },
+        {
+          "sleep": 1.5
+        },
+        {
+          "cmd": "invoke",
+          "target": "terrainKeep",
+          "action": "click"
+        },
+        {
+          "cmd": "invoke",
+          "target": "terrainHeight1",
+          "action": "setValue",
+          "value": "70"
+        }
+      ],
+      "grab": {
+        "target": "terrainAnalysisWindow"
+      },
+      "caption": "A dipole at 70 ft compared with the same dipole at 35 ft, over level ground.",
+      "alt": "Terrain Analysis window. Controls on the left: Terrain with Level ground and Open .PRO file..., Terrain from elevation maps with a position field, Bearing and Allow elevation downloads, and Antenna with Frequency 14.200 MHz, Type Dipole, Units Feet and four heights. On the right, a plot of gain against takeoff angle with two curves, a readout of the strongest angle, Keep curve and Clear kept buttons, and a plot of the ground with the antenna at its left edge."
+    },
+    {
       "id": "callsign-lookup-prefix",
       "page": "callsign-lookup",
       "anchor_heading": "The Callsign Lookup window",

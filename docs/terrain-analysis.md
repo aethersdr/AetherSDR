@@ -1,10 +1,16 @@
-# Terrain analysis engine
+# Terrain analysis
 
 `src/core/terrain/` computes the elevation pattern of horizontally polarized HF
 antennas over a terrain profile (RFC #8389). The ray models are a C++ port of
 [OpenHFTA](https://github.com/RioDXGroup/openhfta). The full wave and the
 antenna patterns come from
 [LU5DX Terrain Analyzer](https://github.com/LU5DX/lu5dx-terrain-analyzer).
+
+The operator's window is **Tools → Terrain Analysis...**
+(`src/gui/TerrainAnalysisWindow.cpp`, user guide in
+`docs/user/docs/terrain-analysis.md`). It reaches the engine only through
+`TerrainAnalysisModel`, which calculates on the thread pool, drops out-of-date
+results and keeps positions for the session only.
 
 ## Models
 

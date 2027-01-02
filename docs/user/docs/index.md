@@ -96,6 +96,7 @@ Prefer paper? Download the [printable manual](pathname:///AetherSDR-Manual.pdf) 
 - [AetherClock and GPS](./aetherclock-and-gps.md) — WWV/WWVB time-signal decoder and the AetherGPS dashboard
 - [Satellite Passes](./satellite-passes.md) — Upcoming amateur and weather satellite passes with a sky plot and published frequencies
 - [Callsign Lookup](./callsign-lookup.md) — QRZ.com lookups, cache and the live CW contacts window
+- [Terrain Analysis](./terrain-analysis.md) — How antenna height and the ground around it shape your takeoff angles
 
 ## Station Accessories
 

@@ -194,6 +194,7 @@ class WhatsNewDialog;
 class Nr2WisdomDialog;
 class ProfileManagerDialog;
 class RadioHealthDialog;
+class TerrainAnalysisWindow;
 class RadioMessagePresenter;
 class HelpDialog;
 class SupportDialog;
@@ -2026,6 +2027,7 @@ private:
     QPointer<BandscopeDialog> m_bandscopeDialog;
     QPointer<MemoryDialog> m_memoryDialog;
     QPointer<RadioHealthDialog> m_radioHealthDialog;
+    QPointer<TerrainAnalysisWindow> m_terrainAnalysisWindow;  // kept when closed
     QPointer<NetSchedulerDialog> m_netSchedulerDialog;
     NetScheduler* m_netScheduler{nullptr};
     NetScheduleService* m_netService{nullptr};

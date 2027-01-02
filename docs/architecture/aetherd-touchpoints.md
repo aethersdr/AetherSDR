@@ -4,7 +4,7 @@
 
 Burndown manifest for the engine/UI decoupling ([RFC](../aetherd-headless-engine-design.md) §2, §10). One row per engine header the UI includes; converting a touchpoint means the UI reaches that surface through the versioned protocol instead of the header.
 
-**Totals:** 363 touchpoint headers (271 core, 92 models) — 363/363 tagged, 0/363 converted.
+**Totals:** 364 touchpoint headers (271 core, 93 models) — 364/364 tagged, 0/364 converted.
 
 | Header | Includers | Tag | Status |
 |---|---:|---|---|
@@ -359,6 +359,7 @@ Burndown manifest for the engine/UI decoupling ([RFC](../aetherd-headless-engine
 | `models/SpotModel.h` | 1 | universal — Panadapter spot store (callsign/freq/mode/lifetime/priority) on canonical state; kv ingest is trivially generic | unconverted |
 | `models/StationAntenna.h` | 1 | universal — Plain data for a station device outside the radio, an antenna switch, as the RX ANT and TX ANT menus offer it in a submenu per device beside the radio's own ports: tokens, labels and the shared refusal sentences, never the device. Family-neutral; a device registers in RadioModel's registry of station devices (addStationAntennaSource), not behind IRadioBackend. | unconverted |
 | `models/SwrSweepTarget.h` | 2 | universal — AetherSweep checks the original radio session, TX slice and tuner identity and requires confirmed bypass and receive state through the shared models. | unconverted |
+| `models/TerrainAnalysisModel.h` | 1 | universal — Terrain Analysis: terrain profile, antenna and calculated patterns; reads the radio's GPS position, sends nothing | unconverted |
 | `models/TgxlTxController.h` | 1 | peripheral(4o3a) — Engine-owned direct-only TGXL carrier-first tune coordinator through typed RadioModel and captured TX input; TGXL remains an independent peripheral. No vendor radio wire or GUI dependency. | unconverted |
 | `models/TnfModel.h` | 1 | universal — Tracking notch filter state (freq/width/depth/permanent, global enable) — generic DSP notch surface; kv parse is transport detail | unconverted |
 | `models/TransmitModel.h` | 18 | mixed(flex) — TX state model: power/MOX/VOX/CW/filter are core-profile; ATU, DAX, APD, profiles, interlock are Flex. | unconverted |
