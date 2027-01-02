@@ -1248,6 +1248,7 @@ add_test(NAME control_slice_frequency_test COMMAND control_slice_frequency_test)
 
 # Socket-free typed receive admission; injected backend intents and separate
 # normalized observations, no synthetic firmware peer or network endpoint.
+# Local display bindings use native shared memory in the same process.
 add_executable(control_receive_test tests/control_receive_test.cpp)
 target_include_directories(control_receive_test PRIVATE src tests)
 target_link_libraries(control_receive_test PRIVATE aethercore Qt6::Core)

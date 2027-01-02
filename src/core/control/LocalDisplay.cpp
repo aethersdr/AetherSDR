@@ -158,9 +158,9 @@ struct Memory {
     QString nonce;
     std::atomic<bool> connected{true};
 
-    std::atomic_ref<quint64> word(int offset) const
+    CursorWord word(int offset) const
     {
-        return std::atomic_ref<quint64>(*reinterpret_cast<quint64*>(control.data() + offset));
+        return CursorWord(*reinterpret_cast<quint64*>(control.data() + offset));
     }
     char* slot(Plane p, unsigned index) const
     {
@@ -276,7 +276,13 @@ bool Writer::publish(Plane plane, Frame f, qint64 now)
     f.source = ++track.offered;
     f.sequence = track.published + 1;
     f.publishedMs = nowMs();
-    if (!track.rate.due(now, format.fps) || !valid(f)) { return false; }
+    // Skip the sample scan on early arrivals. Only a valid frame spends credit.
+    const Rate previous = track.rate;
+    if (!track.rate.due(now, format.fps)) { return false; }
+    if (!valid(f)) {
+        track.rate = previous;
+        return false;
+    }
 
     const int offset = token(plane);
     const quint64 pinned = m_memory->word(offset + Pin).load();

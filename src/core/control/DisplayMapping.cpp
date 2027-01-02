@@ -6,7 +6,6 @@
 #include <QRegularExpression>
 #include <QtEndian>
 
-#include <atomic>
 #include <cerrno>
 #include <limits>
 
@@ -42,7 +41,7 @@ HANDLE createMapping(const QString& name, DWORD bytes)
     if (!ok || !ConvertSidToStringSidW(reinterpret_cast<TOKEN_USER*>(storage)->User.Sid, &sid)) {
         return nullptr;
     }
-    const std::wstring sddl = std::wstring(L"D:P(A;;GA;;;") + sid + L")";
+    const std::wstring sddl = MappingPolicy::windowsDacl(sid);
     LocalFree(sid);
     PSECURITY_DESCRIPTOR descriptor = nullptr;
     if (!ConvertStringSecurityDescriptorToSecurityDescriptorW(
@@ -76,8 +75,7 @@ bool Mapping::supported()
 {
 #if defined(Q_OS_WIN) || defined(Q_OS_LINUX) || defined(Q_OS_MACOS)
     return Q_BYTE_ORDER == Q_LITTLE_ENDIAN && sizeof(float) == 4
-        && std::numeric_limits<float>::is_iec559 && std::atomic_ref<quint64>::is_always_lock_free
-        && std::atomic_ref<quint64>::required_alignment <= 8;
+        && std::numeric_limits<float>::is_iec559 && kCursorSupported;
 #else
     return false;
 #endif
@@ -119,7 +117,7 @@ bool Mapping::map(const QString& name, quint64 bytes, bool writable, const QStri
     const bool create = !endpoint.isEmpty();
     m_size = bytes;
 #ifdef Q_OS_WIN
-    const QString key = QStringLiteral("Local\\") + name;
+    const QString key = MappingPolicy::windowsName(name);
     const DWORD access = writable ? FILE_MAP_WRITE : FILE_MAP_READ;
     HANDLE handle = create ? createMapping(key, static_cast<DWORD>(bytes))
                            : OpenFileMappingW(access, FALSE, key.toStdWString().c_str());
@@ -150,8 +148,8 @@ bool Mapping::map(const QString& name, quint64 bytes, bool writable, const QStri
     if (ok && create) { ok = fallocate(fd, 0, 0, static_cast<off_t>(bytes)) == 0; }
 #endif
     struct stat info{};
-    ok = ok && fstat(fd, &info) == 0 && info.st_uid == geteuid()
-        && (info.st_mode & 0077) == 0 && info.st_size == static_cast<off_t>(bytes);
+    ok = ok && fstat(fd, &info) == 0
+        && MappingPolicy::acceptsPosix(info.st_uid, geteuid(), info.st_mode, info.st_size, bytes);
     if (ok) {
         void* view = mmap(nullptr, bytes, writable ? PROT_READ | PROT_WRITE : PROT_READ,
                           MAP_SHARED, fd, 0);

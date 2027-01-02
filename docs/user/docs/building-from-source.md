@@ -99,12 +99,18 @@ Start with [AGENTS.md](https://github.com/aethersdr/AetherSDR/blob/main/AGENTS.m
 
 ### Check a local aetherd display stream
 
-Build the optional `aetherd_display_probe` target in your configured build directory.
-With a same-account local daemon already connected to a radio, run
-`aetherd_display_probe --socket NAME --seconds 10 --plot display.pgm`.
-Use the daemon's socket name and a new file name. Add `--pan ID` if more than
-one panadapter is owned. The probe observes the existing stream and leaves
-the radio connected when it exits.
+Build the optional probe with `cmake --build build --target aetherd_display_probe`.
+Replace `build` with your configured build directory. With a local daemon
+running under your account and already connected to a radio, run the probe
+from the build directory using the daemon's default socket name.
+
+```sh
+./aetherd_display_probe --socket aetherd-v1 --seconds 10 --plot display.pgm
+```
+
+If you started the daemon with `--socket`, use that name in place of
+`aetherd-v1`. Choose a new file name. Add `--pan ID` if you own more than
+one panadapter. The probe leaves the radio connected when it exits.
 
 The grayscale image shows the last spectrum above a history of waterfall
 rows. Each uses its own frequency span and normalized intensity. A headless

@@ -26,6 +26,8 @@
 #endif
 
 #include <QCoreApplication>
+#include <QDeadlineTimer>
+#include <QElapsedTimer>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QThread>
@@ -1535,7 +1537,8 @@ void localDisplayBindings()
     Fixture f;
     QTemporaryDir dir;
     ControlService service(&f.store);
-    const auto factory = makeLocalDisplays(f.radio, f.store, dir.filePath("fixture"));
+    QDeadlineTimer now = QDeadlineTimer::current(Qt::PreciseTimer);
+    const auto factory = makeLocalDisplays(f.radio, f.store, dir.filePath("fixture"), [&] { return now; });
     if (!dir.isValid() || !service.bindLocalDisplays(factory)) {
         check(false, "display source available");
         return;
@@ -1570,8 +1573,44 @@ void localDisplayBindings()
           "no stale snapshots");
     check(error(call(f.service, f.controller, "display.local.open", params())) == "capability.unavailable",
           "an unbound host offers no local display");
-    const auto pending = open().value("result").toObject();
+
+    // Closing a binding restores capacity but does not refund an allocation attempt.
+    auto small = params();
+    small.insert("spectrumBins", 1);
+    small.insert("waterfallBins", 1);
+    for (int i = 0; i < 64; ++i) {
+        const auto result = call(service, observer, "display.local.open", small).value("result").toObject();
+        if (!close(result).contains("result")) {
+            check(false, "admit the first 64 allocations in one window");
+            return;
+        }
+    }
+    now += 999;
+    check(error(call(service, second, "display.local.open", small)) == "transport.limit_exceeded",
+          "the allocation window is shared across sessions");
+    now += 1;
     Reader reader;
+    const auto late = open().value("result").toObject();
+    check(reader.attach(late), "a fresh second restores allocation capacity");
+    now += 5000;
+    check(error(ready(observer, late)) == "request.conflict" && reader.state() == State::Retired,
+          "ready at the deadline fails even before the event loop runs");
+    reader.detach();
+
+    QElapsedTimer elapsed;
+    elapsed.start();
+    const auto idle = open().value("result").toObject();
+    check(reader.attach(idle), "claimed display awaits ready");
+    while (reader.state() == State::Pending && elapsed.elapsed() < 10000) {
+        QThread::msleep(10);
+        QCoreApplication::processEvents();
+    }
+    check(elapsed.elapsed() >= 5000 && reader.state() == State::Retired
+              && error(ready(observer, idle)) == "resource.not_found",
+          "an idle attachment expires without another request and releases its reservation");
+    reader.detach();
+
+    const auto pending = open().value("result").toObject();
     if (!reader.attach(pending)) {
         check(false, "mapped pending display");
         return;

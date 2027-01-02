@@ -8,12 +8,12 @@
 #include <QFileInfo>
 #include <QJsonDocument>
 #include <QProcess>
+#include <QStringList>
 #include <QTemporaryDir>
 #include <QThread>
 
 #include <algorithm>
 #include <array>
-#include <atomic>
 #include <cstdlib>
 #include <cstdio>
 #include <limits>
@@ -106,7 +106,8 @@ bool boundaries(const QString& endpoint)
         bins.front() = std::numeric_limits<float>::infinity();
         if (writer.publish(Plane::Spectrum, f, 50 * kSecond)) { return false; }
         bins.front() = 5;
-        if (!writer.publish(Plane::Spectrum, f, 51 * kSecond)) { return false; }
+        // A rejected sample must leave the same tick available for a valid frame.
+        if (!writer.publish(Plane::Spectrum, f, 50 * kSecond)) { return false; }
         auto fresh = reader.read(Plane::Spectrum);
         if (!fresh || fresh->frame().sequence != 51 || fresh->frame().source != 52) { return false; }
         bins.push_back(0);
@@ -122,6 +123,14 @@ bool boundaries(const QString& endpoint)
 
 bool layout(const QString& endpoint)
 {
+    if (MappingPolicy::windowsName("fixture") != "Local\\fixture"
+        || MappingPolicy::windowsDacl(L"S-1-5-21-123") != L"D:P(A;;GA;;;S-1-5-21-123)"
+        || !MappingPolicy::acceptsPosix(42, 42, 0600, 4096, 4096)
+        || MappingPolicy::acceptsPosix(43, 42, 0600, 4096, 4096)
+        || MappingPolicy::acceptsPosix(42, 42, 0640, 4096, 4096)
+        || MappingPolicy::acceptsPosix(42, 42, 0602, 4096, 4096)
+        || MappingPolicy::acceptsPosix(42, 42, 0600, 4095, 4096)
+        || MappingPolicy::acceptsPosix(42, 42, 0600, 4097, 4096)) { return false; }
     const Limits limits{{2, 60}, {}};
     Writer writer;
     if (!writer.create(endpoint, limits)) { return false; }
@@ -159,8 +168,7 @@ bool layout(const QString& endpoint)
     writer.invalidate();
     if (view->current()) { return false; }
     view.reset();
-    auto pin = std::atomic_ref<quint64>(*reinterpret_cast<quint64*>(cursor.data() + 136));
-    pin.store(4);
+    CursorWord(*reinterpret_cast<quint64*>(cursor.data() + 136)).store(4);
     return !writer.publish(Plane::Spectrum, frame, kSecond) && reader.state() == State::Retired;
 }
 
@@ -177,7 +185,7 @@ bool pendingCrash(const QString& endpoint)
         .entryList({"fixture.pending-*"}, QDir::Files).isEmpty();
 }
 
-bool consume()
+bool consume(bool soak)
 {
     QFile input;
     if (!input.open(stdin, QIODevice::ReadOnly)) { return false; }
@@ -196,12 +204,17 @@ bool consume()
             if (!view) { continue; }
             const Frame& f = view->frame();
             const unsigned index = unsigned(p);
-            if (f.sequence <= last[index]) { return false; }
+            if (f.sequence <= last[index] || f.samples.size() != 2048
+                || f.timecode != (f.sequence - 1) * (index + 1)) { return false; }
             last[index] = f.sequence;
             for (size_t i = 0; i < f.samples.size(); ++i) {
                 if (f.samples[i] != float(f.timecode + i + index)) { return false; }
             }
             ++seen[index];
+            if (!soak && last[0] % 30 == 0 && last[1] * 2 == last[0]) {
+                std::puts("caught up");
+                std::fflush(stdout);
+            }
         }
         QThread::msleep(1);
     }
@@ -209,12 +222,15 @@ bool consume()
     return r.state() == State::Retired && seen[0] && seen[1];
 }
 
-bool crossProcess(const QString& endpoint, int seconds)
+bool crossProcess(const QString& endpoint, bool soak)
 {
+    const int seconds = soak ? 1800 : 2;
     Writer writer;
     if (!writer.create(endpoint, {{2048, 30}, {2048, 15}})) { return false; }
     QProcess reader;
-    reader.start(QCoreApplication::applicationFilePath(), {"--reader"});
+    QStringList arguments{"--reader"};
+    if (soak) { arguments.append("--soak"); }
+    reader.start(QCoreApplication::applicationFilePath(), arguments);
     if (!reader.waitForStarted(5000)) { return false; }
     reader.write(QJsonDocument(writer.descriptor()).toJson(QJsonDocument::Compact) + '\n');
     reader.closeWriteChannel();
@@ -226,7 +242,7 @@ bool crossProcess(const QString& endpoint, int seconds)
     for (int i = 0; i < seconds * 30; ++i) {
         const qint64 t = i * kSecond / 30;
         const qint64 wait = t - clock.nsecsElapsed();
-        if (wait > 0) { QThread::usleep(static_cast<unsigned long>(wait / 1000)); }
+        if (soak && wait > 0) { QThread::usleep(static_cast<unsigned long>(wait / 1000)); }
         for (Plane p : {Plane::Spectrum, Plane::Waterfall}) {
             if (p == Plane::Waterfall && (i % 2)) { continue; }
             Frame frame;
@@ -235,14 +251,20 @@ bool crossProcess(const QString& endpoint, int seconds)
             frame.samples = bins;
             if (!writer.publish(p, frame, t)) { return false; }
         }
+        // Two bursts exercise slot reuse without depending on scheduler throughput.
+        if (!soak && (i + 1) % 30 == 0
+            && (!reader.waitForReadyRead(5000) || reader.readLine().trimmed() != "caught up")) {
+            return false;
+        }
     }
-    QThread::msleep(40);
+    if (soak) { QThread::msleep(40); }
     writer.retire();
     if (!reader.waitForFinished(5000) || reader.exitCode() != 0) { return false; }
     const QList<QByteArray> counts = reader.readAllStandardOutput().simplified().split(' ');
     if (counts.size() != 2) { return false; }
     std::fprintf(stderr, "Received %d/%d spectra and %d/%d rows\n", counts[0].toInt(), seconds * 30,
                  counts[1].toInt(), seconds * 15);
+    if (!soak) { return counts[0].toInt() >= 2 && counts[1].toInt() >= 2; }
     return counts[0].toInt() >= seconds * 30 * .95 && counts[1].toInt() >= seconds * 15 * .95;
 }
 } // namespace
@@ -250,7 +272,8 @@ bool crossProcess(const QString& endpoint, int seconds)
 int main(int argc, char** argv)
 {
     QCoreApplication app(argc, argv);
-    if (app.arguments().contains("--reader")) { return consume() ? 0 : 1; }
+    const bool soak = app.arguments().contains("--soak");
+    if (app.arguments().contains("--reader")) { return consume(soak) ? 0 : 1; }
     if (app.arguments().size() == 3 && app.arguments()[1] == "--abandon") {
         Writer pending;
         if (!pending.create(app.arguments()[2], {{1, 1}, {}})) { return 1; }
@@ -262,11 +285,10 @@ int main(int argc, char** argv)
     if (!temp.isValid()) { return 1; }
     if (!Mapping::supported()) { return 77; }
     const QString endpoint = temp.filePath("fixture");
-    const bool soak = app.arguments().contains("--soak");
     return check(timing(), "fractional pacing and no replay after a stall")
-        && check(layout(endpoint), "golden slot layout, cursor validation and freshness")
+        && check(layout(endpoint), "mapping access policy, golden layout, cursor validation and freshness")
         && check(pendingCrash(endpoint), "recover only this endpoint's abandoned pending mappings")
         && check(boundaries(endpoint), "exclusive mapping, pinning, geometry and sample bounds")
-        && check(crossProcess(endpoint, soak ? 1800 : 2), "native writer and independent reader")
+        && check(crossProcess(endpoint, soak), "native writer and independent reader")
         ? 0 : 1;
 }

@@ -15,6 +15,7 @@
 
 #include <algorithm>
 #include <cstdio>
+#include <functional>
 #include <utility>
 #include <vector>
 
@@ -35,14 +36,16 @@ struct Source {
     int count = 0;
     quint64 bytes = 0;
     quint64 bandwidth = 0;
+    std::function<QDeadlineTimer()> now = [] { return QDeadlineTimer::current(Qt::PreciseTimer); };
     QDeadlineTimer window;
     int attempts = 0;
 
     bool reserve(const Limits& limits)
     {
-        if (window.hasExpired()) {
+        const QDeadlineTimer start = now();
+        if (start >= window) {
             attempts = 0;
-            window.setRemainingTime(1000);
+            window = start + 1000;
         }
         if (attempts >= 64 || count >= kDaemonLimit
             || bytes + limits.bytes() + 4096 > 64 * kMiB
@@ -67,7 +70,8 @@ public:
     Binding(Source& source, PanadapterModel* pan, const Limits& limits)
         : m_source(source), m_pan(pan), m_limits(limits), m_owner(pan->ownershipRevision()),
           m_geometry(pan->geometryRevision()), m_waterfall(pan->wfStreamId()),
-          m_level(source.radio->backendCapabilities().dbmAxisIsCalibrated() ? Level::Dbm : Level::Relative)
+          m_level(source.radio->backendCapabilities().dbmAxisIsCalibrated() ? Level::Dbm : Level::Relative),
+          m_deadline(source.now() + kAttachMs)
     {
         if (!m_writer->create(source.endpoint, limits)) {
             retire();
@@ -104,7 +108,7 @@ public:
     bool ready(const QString& nonce)
     {
         if (!pending()) { return false; }
-        if (m_deadline.hasExpired() || !refreshSource() || descriptor().value("nonce") != nonce
+        if (m_source.now() >= m_deadline || !refreshSource() || descriptor().value("nonce") != nonce
             || !m_writer->activate()) {
             retire();
             return false;
@@ -223,7 +227,7 @@ private:
     std::optional<quint32> m_black;
     std::optional<qint64> m_center;
     std::optional<qint64> m_width;
-    QDeadlineTimer m_deadline{kAttachMs, Qt::PreciseTimer};
+    const QDeadlineTimer m_deadline;
     std::unique_ptr<Writer> m_writer = std::make_unique<Writer>();
     QString m_id;
     quint64 m_published[2]{};
@@ -301,7 +305,8 @@ private:
 };
 } // namespace
 
-LocalDisplayFactory makeLocalDisplays(RadioModel& radio, ControlResourceStore& store, const QString& endpoint)
+LocalDisplayFactory makeLocalDisplays(RadioModel& radio, ControlResourceStore& store,
+                                      const QString& endpoint, std::function<QDeadlineTimer()> now)
 {
     if (!Mapping::supported() || endpoint.isEmpty()) { return {}; }
     Mapping::recover(endpoint);
@@ -309,6 +314,7 @@ LocalDisplayFactory makeLocalDisplays(RadioModel& radio, ControlResourceStore& s
     source->radio = &radio;
     source->store = &store;
     source->endpoint = endpoint;
+    if (now) { source->now = std::move(now); }
     return [source](ControlSession&) { return std::make_unique<Client>(source); };
 }
 } // namespace AetherSDR::control

@@ -12,8 +12,11 @@ no implied correspondence between ordinal N on the two planes.
 This is latest-value delivery. A slow reader loses intermediate observations.
 No requests connect a radio, change a display, claim a pan, change a rate at
 the radio or convey transmit authority. Frames never enter the control queue.
-The optional service is absent from the app-hosted server and all network
-transports. The paired remote desktop still needs a separate display transport.
+Only a local observer on a daemon with the service enabled sees its methods
+in capability discovery. A negotiated network session or a caller without
+observation access receives `auth.grant_denied` for all three methods, before
+parameter validation. A local observer on the app-hosted control socket or
+another host without the service receives `capability.unavailable`.
 
 ## Session and admission
 
@@ -66,8 +69,10 @@ Never persist or log the descriptor.
 | `request.conflict` | Refresh a stale revision or finish a pending attachment. Obtain a new descriptor after a failed first ready. |
 | `transport.limit_exceeded` | Close unused bindings, lower requested capacity or rate, or retry later. |
 
-One pending open and eight total bindings per session, 32 bindings per
-daemon. Admission charges pending and live bindings at full capacity. The
+These are fixed v1 contract limits, separate from the `limits` object in
+`hello` and `capabilities.get`. Each session may have one pending open and
+eight total bindings. The daemon allows 32 bindings across sessions.
+Admission charges pending and live bindings at full capacity. The
 daemon accepts up to 64 allocation attempts per one-second window, 64 MiB of
 rounded mapped storage plus a 4096-byte allowance per binding **within**
 that cap, and 128 MiB/s summed over slot stride times requested Hz. A burst
@@ -108,9 +113,9 @@ The two integer rate accumulators start with one frame plus one clock tick
 of credit. Each admitted frame costs 10^9 units. Add elapsed nanoseconds
 times negotiated Hz, capped at two frames. After two periods of silence
 restart with the initial credit. Each input can supply at most one frame.
-Do not replay after a pause. Nonfinite samples are discarded. An offered
-ordinal advances before rate and sample validation, and published sequences
-start at 1 and advance on success only.
+Do not replay after a pause. Discard nonfinite samples without spending
+publication credit. The offered ordinal advances before rate and sample
+validation. Published sequences start at 1 and advance on success only.
 
 Track waiting for the first observation separately from staleness. After
 the first frame call `stale(plane, expectedPeriodMs)` with the slower source
@@ -194,10 +199,15 @@ then closes them while the mapped views retain the pages.
 
 ## Validation
 
-Build `aetherd_display_probe` explicitly. Use `--socket NAME`, optionally
-`--pan ID`, `--bins N`, `--hz N`, `--seconds N`, `--hold-ms N` or
-`--plot new-file.pgm`. The plot shows the last spectrum above up to 1024
-waterfall rows in arrival order with white gap markers. Each trace is
+Build `aetherd_display_probe` explicitly. Pass `--socket NAME`. The daemon's
+default name is `aetherd-v1`. Optional arguments are `--pan ID`, `--bins N`,
+`--hz N`, `--seconds N`, `--hold-ms N` and
+`--plot new-file.pgm`. On a retryable revision conflict, the probe refreshes
+the same pan with `resource.get` and retries once if it is still owned.
+It never repeats an open after a missing reply.
+
+The plot shows the last spectrum above up to 1024 waterfall rows in
+arrival order with white gap markers. Each trace is
 normalized independently across its own width and range. It is unsuitable
 for comparing calibrated amplitudes or absolute horizontal positions across
 different spans. Treat the plot and validation output as private station data.
@@ -208,5 +218,7 @@ subsequent published observation on each plane by sequence and SHA-256 over
 the binding, plane, logical metadata and entire sample span. Source tracing
 adds work and writes to stderr. Keep it off in normal use. The native
 `control_local_display_test --soak` runs an independent reader for 30 minutes
-without a radio. Standard tests cover the short two-process exercise, byte
+without a radio and requires 95% delivery on each plane. The short test
+checks that the reader reaches the final spectrum and row of each burst,
+allowing intermediate observations to be skipped. Standard tests cover byte
 vectors, corruption, lifetime, admission, pacing and session authorization.

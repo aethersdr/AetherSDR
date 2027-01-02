@@ -37,7 +37,7 @@ public:
         return !m_session.isEmpty() && hello.value("capabilities").toArray().contains("display.local.open");
     }
 
-    QJsonObject call(const QString& method, const QJsonObject& params)
+    QJsonObject call(const QString& method, const QJsonObject& params, QJsonObject* error = nullptr)
     {
         const QString id = QString::number(++m_next);
         QJsonObject request{{"v", 1}, {"id", id}, {"method", method}, {"params", params}};
@@ -58,6 +58,7 @@ public:
                 continue;
             }
             if (reply.value("id") != id) { return {}; }
+            if (error) { *error = reply.value("error").toObject(); }
             return reply.value("result").toObject();
         }
         return {};
@@ -71,15 +72,27 @@ public:
         for (const QJsonValue entry : baseline.value("resources").toArray()) {
             const auto item = entry.toObject();
             const auto value = item.value("value").toObject();
-            if (!value.value("owned").toBool() || (!pan.isEmpty() && value.value("id") != pan)) { continue; }
+            const auto id = item.value("resource").toObject().value("id");
+            if (!value.value("owned").toBool() || (!pan.isEmpty() && id != pan)) { continue; }
             if (!selected.isEmpty()) { return {}; }
             selected = item;
         }
         if (selected.isEmpty()) { return {}; }
-        const auto id = selected.value("resource").toObject().value("id");
-        return call("display.local.open", {{"version", 1}, {"radioSession", "radio-1"}, {"panadapter", id},
+        const QJsonObject address = selected.value("resource").toObject();
+        QJsonObject params{{"version", 1}, {"radioSession", "radio-1"}, {"panadapter", address.value("id")},
             {"revision", selected.value("revision")}, {"spectrumBins", bins}, {"spectrumHz", hz},
-            {"waterfallBins", bins}, {"waterfallHz", hz}});
+            {"waterfallBins", bins}, {"waterfallHz", hz}};
+        QJsonObject error;
+        const QJsonObject result = call("display.local.open", params, &error);
+        if (error.value("code") != "request.conflict" || !error.value("retryable").toBool()) {
+            return result;
+        }
+        // Refresh only this pan, once. A lost reply may already have reserved a binding.
+        const QJsonObject fresh = call("resource.get", {{"resource", address}});
+        if (fresh.value("resource").toObject() != address
+            || !fresh.value("value").toObject().value("owned").toBool()) { return {}; }
+        params.insert("revision", fresh.value("revision"));
+        return call("display.local.open", params);
     }
 
     bool connected()

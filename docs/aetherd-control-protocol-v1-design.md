@@ -274,6 +274,13 @@ see [`aetherd-remote-clients.md`](aetherd-remote-clients.md) §3.  Connect reque
 typed family-neutral fields; backend-specific connection data lives in a
 namespaced validated object and never includes a persistent plaintext credential.
 
+The optional [local display service](aetherd-local-display-v1.md) adds
+`display.local.open`, `display.local.ready` and `display.local.close` for
+local `aetherd` sessions with the `observe` grant. The desktop host and
+network sessions do not advertise them. A negotiated network session or a
+caller without observation access receives `auth.grant_denied`. A local
+observer on a host without the service receives `capability.unavailable`.
+
 Advertised capabilities are the intersection of protocol support, build-time
 features, authenticated grants, active backend capabilities, and current
 engine state.  A client must not infer support from radio family names.
@@ -381,7 +388,7 @@ without recording credentials or transmitted content.
 
 ## 8. Limits and backpressure
 
-The table below defines the complete v1 target defaults. A server advertises
+The table below defines the control channel's v1 target defaults. A server advertises
 only limits that apply to capabilities it currently exposes; clients must not
 infer an unadvertised limit or capability. The initial observe-only slice
 advertises `maxMessageBytes` and enforces the handshake, structural JSON,
@@ -402,6 +409,12 @@ be tightened at runtime:
 | Pending requests per client | 128 |
 | Requests | 100/s, burst 200 |
 | Queued output per client | 4 MiB |
+
+[Local display v1](aetherd-local-display-v1.md#session-and-admission) defines
+fixed shared-memory admission limits separately from the control channel's
+`limits` object. A session can hold eight bindings, one pending for up to
+five seconds. The daemon allows 32 bindings, 64 allocation attempts per
+one-second window, 64 MiB of storage and 128 MiB/s of publication bandwidth.
 
 Input is size-capped before JSON parsing.  Resource selectors and subscription
 fan-out are validated before registration.  Coalescible telemetry keeps only

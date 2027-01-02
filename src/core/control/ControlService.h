@@ -39,9 +39,9 @@ public:
     [[nodiscard]] bool bindConnectionTarget(RadioConnectionTarget* target);
     [[nodiscard]] bool bindFrequencyTarget(SliceFrequencyTarget* target);
     [[nodiscard]] bool bindReceiveTarget(ReceiveControlTarget* target);
+    [[nodiscard]] bool bindLocalDisplays(LocalDisplayFactory factory);
     // Optional trusted verifier, loaded before serving. Its absence retains
     // the existing credential-rejecting local endpoint.
-    [[nodiscard]] bool bindLocalDisplays(LocalDisplayFactory factory);
     [[nodiscard]] bool bindCredentials(ControlCredentials* credentials);
     [[nodiscard]] bool bindTransmitTarget(TransmitControlTarget* target);
     // Remote-client pairing (aetherd-remote-clients.md §3). Bound only when a
