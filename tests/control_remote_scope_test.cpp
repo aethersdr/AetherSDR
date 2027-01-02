@@ -109,6 +109,44 @@ int main(int argc, char* argv[])
 {
     QCoreApplication app(argc, argv);
 
+    {
+        struct Displays final : LocalDisplayClient {
+            explicit Displays(int& count) : live(count) { ++live; }
+            ~Displays() override { --live; }
+            std::optional<ProtocolError> handle(const ProtocolRequest&, QJsonObject&) override
+            {
+                return std::nullopt;
+            }
+            int& live;
+        };
+        int live = 0;
+        Harness h;
+        check(h.service.bindLocalDisplays([&](ControlSession&) { return std::make_unique<Displays>(live); }),
+              "daemon binds a display factory before dispatch");
+        for (const auto* token : {&h.observeToken, &h.controlToken}) {
+            ControlSession net{&h.store, 65536, SessionAuthorization::NetworkScoped};
+            check(!hasMethod(result(h.hello(net, token)), "display."), "no network display capability");
+            for (const char* method : {"display.local.open", "display.local.ready", "display.local.close"}) {
+                check(error(h.invoke(net, method)) == "auth.grant_denied" && !live,
+                      "reject network methods before parsing parameters or allocating");
+            }
+        }
+        ControlSession local{&h.store, 1024, SessionAuthorization::Observer};
+        check(hasMethod(result(h.hello(local, nullptr)), "display.local.open") && !local.canControl()
+                  && error(h.invoke(local, "display.local.open")).isEmpty() && live == 1,
+              "local observation suffices");
+        QJsonObject baseline;
+        check(!local.subscribe({{"panadapter", "radio-1", {}}}, &baseline), "subscribe locally");
+        h.store.upsert({"panadapter", "radio-1", "one"}, {{"value", QString(2048, 'x')}});
+        check(!live && error(h.invoke(local, "display.local.open")) == "capability.unavailable",
+              "overflow retires before resync notice delivery");
+        check(!local.subscribe({{"radioSession", {}, {}}}, &baseline)
+                  && error(h.invoke(local, "display.local.open")).isEmpty() && live == 1,
+              "fresh baseline permits a new reader");
+        local.endAuthorization();
+        check(!live, "transport end releases the reader even without a revocation signal");
+    }
+
     // ---- records ----
     {
         QByteArray token;

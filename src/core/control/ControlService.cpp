@@ -6,11 +6,13 @@
 
 #include <cmath>
 #include <limits>
+#include <utility>
 
 namespace AetherSDR::control {
 namespace {
 
 constexpr qsizetype kMaxSelectorsPerSubscription = 64;
+constexpr const char* kDisplayMethods[] = {"display.local.open", "display.local.ready", "display.local.close"};
 
 std::optional<ProtocolError> onlyKeys(
     const QJsonObject& object, const QSet<QString>& allowed)
@@ -169,6 +171,14 @@ bool ControlService::bindReceiveTarget(ReceiveControlTarget* target)
     }
     m_receiveTarget = target;
     m_receiveTargetBound = true;
+    return true;
+}
+
+bool ControlService::bindLocalDisplays(LocalDisplayFactory factory)
+{
+    if (m_dispatchStarted || !factory || m_localDisplays || !m_resources
+        || m_resources->thread() != QThread::currentThread()) { return false; }
+    m_localDisplays = std::move(factory);
     return true;
 }
 
@@ -489,6 +499,24 @@ ServiceReply ControlService::handle(
                 QStringLiteral("transmit is not available to network sessions"), {}, false});
         }
         return {m_transmit->handle(request, session), false};
+    }
+    for (const char* method : kDisplayMethods) {
+        if (request.method != QLatin1String(method)) { continue; }
+        if (session->isNetwork() || !session->canObserve()) {
+            return failure(request.id, {"auth.grant_denied", "local observation required", {}, false});
+        }
+        if (!m_localDisplays || session->m_resyncRequired) {
+            return failure(request.id, {"capability.unavailable", "local display unavailable", {}, false});
+        }
+        if (!session->m_displays) { session->m_displays = m_localDisplays(*session); }
+        if (!session->m_displays) {
+            return failure(request.id, {"capability.unavailable", "display source unavailable", {}, false});
+        }
+        QJsonObject result;
+        if (const auto error = session->m_displays->handle(request, result)) {
+            return failure(request.id, *error);
+        }
+        return {ControlProtocolCodec::successResponse(request.id, result), false};
     }
     if (request.method == QStringLiteral("pairing.begin")) {
         return beginPairing(request, *session);
@@ -890,6 +918,9 @@ QJsonObject ControlService::capabilities(const ControlSession& session) const
         QStringLiteral("resource.get"),
         QStringLiteral("resource.subscribe"),
         QStringLiteral("resource.unsubscribe")} : QJsonArray{};
+    if (observe && !session.isNetwork() && m_localDisplays) {
+        for (const char* method : kDisplayMethods) { available.append(QLatin1String(method)); }
+    }
     if (observe && m_resources->get({QStringLiteral("radioCatalogue"), {}, {}})) {
         available.append(QStringLiteral("radioCatalogue.read"));
     }

@@ -97,6 +97,29 @@ AetherSDR is C++20 and Qt 6. Key source directories:
 
 Start with [AGENTS.md](https://github.com/aethersdr/AetherSDR/blob/main/AGENTS.md), the canonical project guide, and [docs/DEVELOPER-GUIDE.md](https://github.com/aethersdr/AetherSDR/blob/main/docs/DEVELOPER-GUIDE.md) for architecture and conventions. See [Contributing Guide](./contributing-guide.md) before opening a pull request.
 
+### Check a local aetherd display stream
+
+Build the optional probe with `cmake --build build --target aetherd_display_probe`.
+Replace `build` with your configured build directory. With a local daemon
+running under your account and already connected to a radio, run the probe
+from the build directory using the daemon's default socket name.
+
+```sh
+./aetherd_display_probe --socket aetherd-v1 --seconds 10 --plot display.pgm
+```
+
+If you started the daemon with `--socket`, use that name in place of
+`aetherd-v1`. Choose a new file name. Add `--pan ID` if you own more than
+one panadapter. The probe leaves the radio connected when it exits.
+
+The grayscale image shows the last spectrum above a history of waterfall
+rows. Each uses its own frequency span and normalized intensity. A headless
+radio may supply a small, nearly flat spectrum until a display size is
+configured. This diagnostic does not configure the radio or enable spectrum
+on a paired network desktop. If the session disconnects, start a fresh probe
+after reconnecting. See the [local display contract](https://github.com/aethersdr/AetherSDR/blob/main/docs/aetherd-local-display-v1.md)
+for supported platforms and limits.
+
 ## Reference
 
 ### Build options

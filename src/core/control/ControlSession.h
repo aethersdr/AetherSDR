@@ -3,6 +3,7 @@
 #include "ControlProtocolCodec.h"
 #include "ControlResourceStore.h"
 #include "ControlCredentials.h"
+#include "LocalDisplayClient.h"
 
 #include <QByteArray>
 #include <QElapsedTimer>
@@ -145,6 +146,7 @@ private:
     void rebuildSelectorIndex();
     [[nodiscard]] static QByteArray encodeFrame(const QJsonObject& message);
 
+    std::unique_ptr<LocalDisplayClient> m_displays;
     ControlResourceStore* m_resources{nullptr};
     const SessionAuthorization m_authorization;
     ControlCredentials::Principal m_principal;

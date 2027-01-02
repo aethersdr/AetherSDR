@@ -115,6 +115,16 @@ edge. It never grants permission to key. A WSPR request waits for its own
 stream selection to finish even when an audio permit is already available.
 The policy is an owner-thread query and adds no daemon capability or method.
 
+### Step 5 local display observations
+
+Follow the [local display v1 contract](../aetherd-local-display-v1.md).
+Only `aetherd` binds the service. Observe the model's existing owned
+`panFeed` streams without issuing radio commands or changing display size.
+Each attachment has its own read-only payload view and writable cursor.
+Publish only the latest complete spectrum or waterfall row. A slow reader
+can miss rows and must never delay another reader. Invalidate held views
+on geometry changes and retire bindings on ownership or session loss.
+
 ## Radio and client status observations
 
 `FlexStatusIngress` decodes Flex `radio`, `radio oscillator`,

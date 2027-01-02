@@ -7,6 +7,7 @@
 #include "core/control/ControlCredentialVault.h"
 #include "core/control/ControlEngine.h"
 #include "core/control/LocalControlServer.h"
+#include "core/control/LocalDisplayService.h"
 #include "core/control/RadioResourceAdapter.h"
 #include "core/control/RadioCatalogue.h"
 #ifdef HAVE_WEBSOCKETS
@@ -378,6 +379,12 @@ int main(int argc, char* argv[])
     [[maybe_unused]] AetherSDR::control::RadioResourceAdapter resources(
         &radioSession.radioModel(), &server.resourceStore(),
         QStringLiteral("radio-1"), nullptr, connectionTarget.get());
+    auto displays = AetherSDR::control::makeLocalDisplays(
+        radioSession.radioModel(), server.resourceStore(), server.fullServerName());
+    if (displays && !controlEngine.service.bindLocalDisplays(std::move(displays))) {
+        QTextStream(stderr) << "aetherd: cannot initialize local display service\n";
+        return 1;
+    }
     catalogue.start();
     if (!server.startServing()) {
         QTextStream(stderr) << "aetherd: cannot start local client service\n";

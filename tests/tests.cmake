@@ -622,6 +622,20 @@ target_include_directories(control_spectrum_frame_tap_test PRIVATE src)
 target_link_libraries(control_spectrum_frame_tap_test PRIVATE Qt6::Core)
 add_test(NAME control_spectrum_frame_tap_test COMMAND control_spectrum_frame_tap_test)
 
+# Separate native processes exercise shared-memory publication. No network or radio.
+add_executable(control_local_display_test
+    tests/control_local_display_test.cpp
+    src/core/control/LocalDisplay.cpp
+    src/core/control/DisplayMapping.cpp
+)
+target_include_directories(control_local_display_test PRIVATE src)
+target_link_libraries(control_local_display_test PRIVATE Qt6::Core)
+if(WIN32)
+    target_link_libraries(control_local_display_test PRIVATE advapi32)
+endif()
+add_test(NAME control_local_display_test COMMAND control_local_display_test)
+set_tests_properties(control_local_display_test PROPERTIES SKIP_RETURN_CODE 77)
+
 # Socket-free session authorization and revocation; only the real protocol
 # service/store/session are compiled. No sockets, radio models, or settings.
 add_executable(control_authorization_test
@@ -1239,6 +1253,7 @@ add_test(NAME control_slice_frequency_test COMMAND control_slice_frequency_test)
 
 # Socket-free typed receive admission; injected backend intents and separate
 # normalized observations, no synthetic firmware peer or network endpoint.
+# Local display bindings use native shared memory in the same process.
 add_executable(control_receive_test tests/control_receive_test.cpp)
 target_include_directories(control_receive_test PRIVATE src tests)
 target_link_libraries(control_receive_test PRIVATE aethercore Qt6::Core)
@@ -1273,6 +1288,11 @@ add_test(NAME control_front_end_overload_test COMMAND control_front_end_overload
 # Never part of the default build, CTest graph or per-PR CI gate.
 add_executable(aetherd_receive_smoke EXCLUDE_FROM_ALL tools/aetherd_receive_smoke.cpp)
 target_link_libraries(aetherd_receive_smoke PRIVATE Qt6::Core Qt6::Network)
+
+# Optional read-only diagnostic for an existing same-user daemon.
+add_executable(aetherd_display_probe EXCLUDE_FROM_ALL tools/aetherd_display_probe.cpp)
+target_include_directories(aetherd_display_probe PRIVATE src)
+target_link_libraries(aetherd_display_probe PRIVATE aethercore Qt6::Core Qt6::Network)
 
 # Real factory wiring, with local=false: simulator metadata only, no sockets,
 # device scans, radio connections or third-party firmware stand-ins.

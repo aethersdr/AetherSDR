@@ -178,6 +178,7 @@ void ControlSession::endAuthorization()
         return;
     }
     m_revoked = true;
+    m_displays.reset();
     m_subscriptions.clear();
     m_selectorsByType.clear();
     m_pending.clear();
@@ -460,6 +461,7 @@ void ControlSession::requireResync()
         return;
     }
     m_resyncRequired = true;
+    m_displays.reset();
     m_subscriptions.clear();
     rebuildSelectorIndex();
     m_pending.clear();
