@@ -13835,6 +13835,11 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
     target_link_libraries(desktop_pd_test PRIVATE aethercore Qt6::Network)
     add_test(NAME desktop_pd_test COMMAND desktop_pd_test)
     set_tests_properties(desktop_pd_test PROPERTIES TIMEOUT 90)
+    # Talks to a real radio. Not a test, and built by name only.
+    add_executable(aetherpd_station EXCLUDE_FROM_ALL tools/aetherpd-offline/station.cpp
+        tools/aetherpd-offline/BenchExposure.cpp)
+    target_include_directories(aetherpd_station PRIVATE src tools/aetherpd-offline)
+    target_link_libraries(aetherpd_station PRIVATE aethercore Qt6::Network)
 endif()
 
 # TX linearity measurement core. Hardware-free: every expected value comes in

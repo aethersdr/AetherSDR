@@ -23,7 +23,8 @@ public:
     };
     explicit BenchExposure(const QString& path, qint64 now);
     bool confirmRecoveryStop(qint64 now, bool rfAbsent);
-    bool confirmCold(qint64 now, bool operatorConfirmed, bool rfAbsent);
+    // `evidence`: what says the load is cold, kept in the journal.
+    bool confirmCold(qint64 now, const QString& evidence, bool rfAbsent);
     bool begin(qint64 now, const Limits& limits, const Observation& proof, bool operatorIntent);
     State poll(qint64 now, const Observation& proof, bool abort);
     bool ceased(qint64 now, bool confirmed);

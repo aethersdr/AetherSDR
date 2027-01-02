@@ -93,16 +93,16 @@ bool BenchExposure::confirmRecoveryStop(qint64 now, bool rfAbsent)
     return persist();
 }
 
-bool BenchExposure::confirmCold(qint64 now, bool operatorConfirmed, bool rfAbsent)
+bool BenchExposure::confirmCold(qint64 now, const QString& evidence, bool rfAbsent)
 {
-    if (m_unresolved || !operatorConfirmed || !rfAbsent || now < m_clock || now < 0
+    if (m_unresolved || evidence.trimmed().isEmpty() || !rfAbsent || now < m_clock || now < 0
         || m_state == State::Monitoring || m_state == State::StopRequested
         || (m_state == State::Cooling && now - m_end < 30000)) {
         return false;
     }
     m_used = 0;
     m_clock = now;
-    m_events.append(QJsonObject{{"event", "cold"}, {"atMs", now}});
+    m_events.append(QJsonObject{{"event", "cold"}, {"atMs", now}, {"evidence", evidence}});
     m_state = State::Ready;
     return persist();
 }

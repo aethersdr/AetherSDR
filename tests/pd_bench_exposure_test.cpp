@@ -37,8 +37,9 @@ int main()
     {
         Bench b(path, 0);
         check(!b.begin(0, kLimits, proof(0), true));
-        check(!b.confirmCold(0, true, false));
-        check(b.confirmCold(0, true, true));
+        check(!b.confirmCold(0, "bench", false));
+        check(!b.confirmCold(0, " ", true));
+        check(b.confirmCold(0, "bench", true));
         check(!b.begin(0, kLimits, proof(0), false));
         auto limits = kLimits;
         limits.forwardW = 16;
@@ -51,21 +52,21 @@ int main()
         check(!b.begin(0, kLimits, invalid, true));
         check(b.begin(0, kLimits, proof(0), true));
         Bench contender(path, 0);
-        check(!contender.confirmCold(0, true, true));
+        check(!contender.confirmCold(0, "bench", true));
     }
     {
         Bench b(path, 0);
         check(b.state() == State::Unknown);
-        check(!b.confirmCold(1, true, true));
+        check(!b.confirmCold(1, "bench", true));
         check(!b.confirmRecoveryStop(2, false));
         check(b.confirmRecoveryStop(3, true));
-        check(!b.confirmCold(30002, true, true));
+        check(!b.confirmCold(30002, "bench", true));
         check(!b.begin(100000, kLimits, proof(100000), true));
-        check(b.confirmCold(100000, true, true));
+        check(b.confirmCold(100000, "bench", true));
         qint64 t = 100000;
         for (int i = 0; i < 6; ++i) {
             check(b.begin(t, kLimits, proof(t), true));
-            check(!b.confirmCold(t, true, true));
+            check(!b.confirmCold(t, "bench", true));
             for (int dt = 0; dt < 9500; dt += 250) {
                 check(b.poll(t + dt, proof(t + dt), false) == State::Monitoring);
                 check(b.remainingMs(t + dt) == 9500 - dt);
@@ -103,8 +104,8 @@ int main()
     Bench b(path, 0);
     check(b.exposureMs() == 60000);
     check(!b.begin(30000, kLimits, proof(30000), true));
-    check(!b.confirmCold(29999, true, true));
-    check(b.confirmCold(30000, true, true));
+    check(!b.confirmCold(29999, "bench", true));
+    check(b.confirmCold(30000, "bench", true));
     for (int i = 0; i < 12; ++i) {
         const qint64 t = 30000 + 31000 * i;
         check(b.begin(t, kLimits, proof(t), true));

@@ -34,6 +34,7 @@ float beFloat(const unsigned char* p)
 
 constexpr qint64 kBlockNs = 1000000000LL * FlexPdWorker::kBlock / FlexPdWorker::kRateHz;
 constexpr qint64 kReserveNs = kBlockNs * FlexPdWorker::kReservePackets;
+constexpr quint16 kVitaSourcePort = 4993;
 constexpr int kReceiveBufferBytes = 1 << 20;   // §7.1 X10
 
 } // namespace
@@ -187,7 +188,14 @@ void FlexPdWorker::run(QHostAddress radio, QHostAddress local, quint16 wanted)
     m_port = bound ? socket.localPort() : 0;
     m_port.notify_one();
     std::array<char, 4096> buffer;
+    qint64 keepaliveNs = 0;
     while (bound && m_running) {
+        // A firewall on this computer lets the radio's packets in as answers, as
+        // in PanadapterStream::sendLanKeepalive().
+        if (const qint64 now = nowNs(); now >= keepaliveNs) {
+            keepaliveNs = now + 5000000000;
+            (void)socket.writeDatagram("\0", 1, m_radio, kVitaSourcePort);
+        }
         applyConfiguration();
         followKey();
         if (!socket.hasPendingDatagrams()) { (void)socket.waitForReadyRead(10); }
