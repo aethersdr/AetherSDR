@@ -221,6 +221,7 @@ private:
     QString m_mainAntenna;   // the radio repeats them unchanged
     QString m_secondAntenna;
     int m_secondGain{0};  // its panadapter was set up with
+    int m_panChannel{0};  // DAX IQ, as the operator had it
     double m_askedMhz{0.0};  // for the second antenna's IQ
     RadioSettingsScope m_scope;    // a slice or radio may be gone when it is stored
     QJsonObject m_noted;
@@ -255,6 +256,7 @@ private:
         QPointer<SliceModel> second;
         QPointer<PanadapterModel> pan;  // null: nothing to unbind
         int channel{0};
+        int panChannel{0};
         bool alone{false};
         bool both{false};               // and ESC is to stay off
         bool test{false};               // these two were a test, `kept` is not

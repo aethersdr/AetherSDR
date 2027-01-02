@@ -527,6 +527,7 @@ void DiversityModel::start(SliceModel* slice)
     m_second = partner(*slice);
     m_pan = m_radio.panadapter(slice->panId());
     m_centerMhz = m_pan->centerMhz();
+    m_panChannel = m_pan->daxiqChannel();
     m_mainAntenna = slice->rxAntenna();
     m_secondAntenna = m_second->rxAntenna();
     m_tooFar = false;
@@ -723,15 +724,18 @@ bool DiversityModel::followCenter(double centerMhz)
         return false;
     }
     m_centerMhz = centerMhz;
-    if (m_secondHeld) { m_radio.backend()->retuneAntennaIq(m_centerMhz); }
+    // Also while it is set up.
+    if (m_radio.backend()->retuneAntennaIq(m_centerMhz) != ReceiveDispatch::Unsupported) { m_askedMhz = m_centerMhz; }
     return true;
 }
 
 void DiversityModel::spotChanged()
 {
     if (!m_on || !m_slice || !m_pan) { return; }
-    // The slice says so before the radio is told, and the panadapter follows.
-    if (onOtherBand(m_centerMhz, m_slice->frequency())) {
+    // The slice says so before the radio is told, and the panadapter follows
+    // when it doesn't show that frequency. The radio may move it by itself.
+    if (std::abs(m_slice->frequency() - m_centerMhz) > m_pan->bandwidthMhz() / 2.0
+        && BandSettings::bandForFrequency(m_slice->frequency()) != BandSettings::bandForFrequency(m_centerMhz)) {
         letGo(tr("The band was changed."));
         return;
     }
@@ -1058,7 +1062,7 @@ void DiversityModel::stop(bool escStaysOff)
     // While a profile loads the radio would be told nothing.
     const bool later = m_radio.isConnected() && m_radio.profileLoadRadioStateWritesHeld();
     if (later) {
-        m_owed = Owed{m_slice, m_second, nullptr, m_channels[0], m_secondAlone, escStaysOff, m_testing && m_slice,
+        m_owed = Owed{m_slice, m_second, nullptr, m_channels[0], m_panChannel, m_secondAlone, escStaysOff, m_testing && m_slice,
                       static_cast<float>(m_phase.wanted()), static_cast<float>(m_gain.wanted()), m_kept};
         m_secondAlone = false;
         m_payBack.start();
@@ -1093,7 +1097,7 @@ void DiversityModel::stop(bool escStaysOff)
     if (later) {
         if (oursOnPan) { m_owed->pan = m_pan; }
     } else if (oursOnPan && m_radio.isConnected()) {
-        m_radio.requestPanIqBinding(m_pan, 0);
+        m_radio.requestPanIqBinding(m_pan, m_panChannel);
     }
     // Cut off, nothing went back: the note stays for the next connection.
     if (m_radio.isConnected() && !later) { forgetBorrowed(); }
@@ -1320,7 +1324,7 @@ void DiversityModel::giveBackOwed()
     }
     if (owed->pan && !m_radio.daxIqModel().stream(owed->channel).exists
         && (owed->pan->daxiqChannel() == 0 || owed->pan->daxiqChannel() == owed->channel)) {
-        m_radio.requestPanIqBinding(owed->pan, 0);
+        m_radio.requestPanIqBinding(owed->pan, owed->panChannel);
     }
     forgetBorrowed();
     emit changed();

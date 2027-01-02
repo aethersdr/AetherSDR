@@ -861,6 +861,10 @@ bool TxLinearityModel::isLeftover(const PanadapterModel& pan) const
 void TxLinearityModel::clearLeftover(PanadapterModel* pan)
 {
     qCInfo(lcTransmit) << "TX linearity: clearing IQ channel" << pan->daxiqChannel() << "left on pan" << pan->panId();
+    m_cleared.reset();
+    if (pan->daxiqChannel() != TxLinearitySettings::load().daxChannel) {  // else it was this check
+        m_cleared = Freeing{pan->panId(), pan->daxiqChannel()};
+    }
     awaitFreed(pan, pan->daxiqChannel());
     m_freeAskedAgain = true;
     m_radio.requestPanIqBinding(pan, 0);
@@ -869,10 +873,11 @@ void TxLinearityModel::clearLeftover(PanadapterModel* pan)
 void TxLinearityModel::onFreeing()
 {
     PanadapterModel* pan = m_freeing ? m_radio.panadapter(m_freeing->panId) : nullptr;
-    if (pan && !m_freeAskedAgain && pan->daxiqChannel() == m_freeing->channel
+    if (pan && !m_freeAskedAgain && m_freeing->channel != m_freeing->back
+        && pan->daxiqChannel() == m_freeing->channel
         && !m_radio.daxIqModel().stream(m_freeing->channel).exists) {
         m_freeAskedAgain = true;   // the stream is gone and the channel stayed
-        m_radio.requestPanIqBinding(pan, 0);
+        m_radio.requestPanIqBinding(pan, m_freeing->back);
     }
     connectAwaited();
     startFeedbackByItself();
@@ -1512,8 +1517,10 @@ void TxLinearityModel::releaseFeedback()
     // where the radio would keep it, also for the next session.
     if (held && m_feedbackPan && m_radio.panadapter(m_target->panId) == m_feedbackPan) {
         awaitFreed(m_feedbackPan, m_target->channel);
-        m_radio.requestPanIqBinding(m_feedbackPan, 0);
+        if (m_cleared && m_cleared->panId == m_target->panId) { m_freeing->back = m_cleared->channel; }
+        m_radio.requestPanIqBinding(m_feedbackPan, m_freeing->back);
     }
+    m_cleared.reset();
     m_feedbackPan = nullptr;
 }
 

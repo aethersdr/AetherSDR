@@ -102,9 +102,10 @@ void FlexAntennaIqSource::setUp()
     const quint64 run = m_run;
     // Nobody looks at it, so it needs no frames.
     const QStringList commands{
-        QStringLiteral("rxant=%1").arg(m_request.antenna),
+        // First: the radio remembers how it was when it left a band.
         QStringLiteral("center=%1 bandwidth=%2").arg(m_request.centerMhz, 0, 'f', 6)
             .arg(m_request.bandwidthMhz, 0, 'f', 6),
+        QStringLiteral("rxant=%1").arg(m_request.antenna),
         QStringLiteral("rfgain=%1").arg(m_request.rfGain),
         QStringLiteral("fps=1"),
         QStringLiteral("daxiq_channel=%1").arg(m_request.iqChannel)};
@@ -131,7 +132,12 @@ void FlexAntennaIqSource::setUp()
 
 bool FlexAntennaIqSource::retune(double centerMhz)
 {
-    return m_state == State::On && std::isfinite(centerMhz) && centerMhz > 0.0
+    if (!std::isfinite(centerMhz) || centerMhz <= 0.0) { return false; }
+    if (m_state == State::Waiting || m_state == State::Creating) {
+        m_request.centerMhz = centerMhz;  // setUp() sends it
+        return true;
+    }
+    return (m_state == State::On || m_state == State::SettingUp)
         && send(QStringLiteral("display pan set %1 center=%2").arg(m_panId).arg(centerMhz, 0, 'f', 6));
 }
 
