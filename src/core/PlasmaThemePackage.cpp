@@ -307,7 +307,17 @@ std::optional<PlasmaThemePackage> PlasmaThemePackage::load(
                              << "was left out:" << reason;
             continue;
         }
+        if (!svg.contains(" id=\"")) {   // artwork is looked up by element name
+            qCWarning(lcGui) << "Theme" << theme.m_name << "image" << name
+                             << "was left out: it has no named elements";
+            continue;
+        }
         theme.m_artwork.insert(name, svg);
+    }
+    if (!theme.hasArtwork() && !theme.m_colors.isValid()) {
+        message = tr("None of the images in this theme can be used, and it has no colors "
+                     "of its own.");
+        return {};
     }
     return theme;
 }
