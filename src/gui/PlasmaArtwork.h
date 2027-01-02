@@ -56,6 +56,8 @@ public:
 
     // `behind` may be null: the panel then stays see-through.
     bool hasPanel() const;
+    // Opaque where a panel of this size is, clear outside its corners.
+    QPixmap panelShape(const QSize& size, qreal scale);
 
     // The theme's own choice: how much its panel lets through, 0 to 1.
     qreal panelTransparency() const;

@@ -1791,14 +1791,15 @@ QString ThemeManager::resolveFor(const QWidget* widget,
     int offset = 0;
     QString path;   // found once, and only for a sheet that names a fallback
     const auto literal = [](const QString& s) {
-        return s.startsWith(QLatin1Char('#')) || (!s.isEmpty() && s.front().isDigit());
+        return s.startsWith(QLatin1Char('#')) || s.startsWith(QLatin1String("palette("))
+            || (!s.isEmpty() && s.front().isDigit());
     };
     while (it.hasNext()) {
         const QRegularExpressionMatch m = it.next();
         const QString token = m.captured(1).trimmed();
         // {{a|b}}: `b` where no theme scope of this widget defines `a`, and so on
-        // for {{a|b|c}}. The last is a token, or a hex color or number an older
-        // sheet had.
+        // for {{a|b|c}}. The last is a token, a hex color or number an older sheet
+        // had, or a role of the widget's palette.
         const qsizetype bar = token.indexOf(QLatin1Char('|'));
         QString name = token;
         if (bar >= 0) {
@@ -1838,7 +1839,7 @@ QStringList ThemeManager::extractReferencedTokens(const QString& stylesheetTempl
         for (const QString& name : names) {
             const QString token = name.trimmed();
             if (!token.isEmpty() && !token.startsWith(QLatin1Char('#')) && !token.front().isDigit()
-                && !tokens.contains(token)) {
+                && !token.startsWith(QLatin1String("palette(")) && !tokens.contains(token)) {
                 tokens.append(token);
             }
         }

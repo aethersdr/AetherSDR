@@ -426,9 +426,13 @@ While a Plasma Style is active, `ThemeManager` passes every stylesheet through `
 - A button with `border: none` and no fill stays bare. A button with a fixed fill and no text `color` is taken for a color swatch and left alone.
 - Anything inside `SpectrumWidget`, `VfoWidget` or `SpectrumOverlayMenu` keeps our own look.
 
-#### Plasma Styles: applet panels
+#### Plasma Styles: panels behind applets and windows
 
 If a style has panel artwork (`dialogs/background`), `PlasmaPanel` draws it behind each applet and a backdrop behind the whole rail. For these styles `color.tile.clear` is transparent in the `applet` and `canon/applet` scopes, so give an applet's ground `{{color.tile.clear|…}}` and never a solid color, or the panel is hidden. `PlasmaPanel` measures its own drawing and covers it with the window color until `color.text.primary`, `color.text.secondary` and `color.accent` reach 4.5:1. Other text on an applet needs one of those, or a check of its own.
+
+`paintCanonGround()` hands the ground of every `CanonWindow`, `CanonSurface` and `GlassGround` to the same code, through `CanonGround`. A window of ours therefore needs nothing of its own. A widget that keeps a painted ground must drop it on `CanonGround::changed()`, which fires when the operator moves the transparency slider. `color.tile.clear` is transparent in the `dialog` scope too, and solid again in the few `applet/…` scopes with no panel under them (`showPanelArtwork()` in `KdeThemeDocument.cpp`).
+
+A list row selected with `color.accent` takes its text from `{{color.list.selectedInk|palette(highlighted-text)}}`. Only KDE themes define that token.
 
 ### Slice indicators
 

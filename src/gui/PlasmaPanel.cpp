@@ -1,5 +1,6 @@
 #include "PlasmaPanel.h"
 
+#include "CanonWindow.h"
 #include "GroundContrast.h"
 #include "PlasmaArtwork.h"
 #include "PlasmaControls.h"
@@ -88,6 +89,82 @@ Backdrop backdrop(const QWidget* scope)
             safe(mix(window, accent, 0.45))};
 }
 
+void paintBackdrop(QPainter* painter, const QWidget* scope, const QRectF& r)
+{
+    const Backdrop colors = backdrop(scope);
+    QLinearGradient body(r.topLeft(), r.bottomLeft());
+    body.setColorAt(0.0, colors.top);
+    body.setColorAt(1.0, colors.bottom);
+    painter->fillRect(r, body);
+    QColor clear = colors.light;
+    clear.setAlpha(0);
+    QRadialGradient glow(QPointF(r.width() * 0.8, r.height() * 0.35), qMax(r.width(), r.height() * 0.4));
+    glow.setColorAt(0.0, colors.light);
+    glow.setColorAt(1.0, clear);
+    painter->fillRect(r, glow);
+}
+
+// The style's panel, see-through as the operator set it.
+QPixmap panelArtwork(const QWidget* scope, const QSize& size, qreal scale)
+{
+    const QRect area(QPoint(), size);
+    QPixmap ground((QSizeF(size) * scale).toSize());
+    ground.setDevicePixelRatio(scale);
+    ground.fill(Qt::transparent);
+    QPainter painter(&ground);
+    PlasmaControls::artwork()->drawPanel(&painter, area, QPixmap(),
+                                         PlasmaPanel::transparency() / 100.0);
+    painter.end();
+
+    // Text lies right on this. Where the artwork, over the backdrop, leaves it
+    // too little contrast, the window color is laid over the artwork.
+    const Backdrop behind = backdrop(scope);
+    const ThemeManager& theme = ThemeManager::instance();
+    const QList<QColor> inks{theme.color(scope, QStringLiteral("color.text.primary")),
+                             theme.color(scope, QStringLiteral("color.text.secondary")),
+                             theme.color(scope, QStringLiteral("color.accent"))};
+    const QColor window = theme.color(scope, QStringLiteral("color.background.app"));
+    const QImage drawn = ground.toImage().convertToFormat(QImage::Format_ARGB32);
+    QColor darkest;
+    QColor lightest;
+    const int step = qMax(5, qMax(drawn.width(), drawn.height()) / 120);   // enough for a large window
+    const int border = qRound(6 * ground.devicePixelRatio());
+    for (int y = border; y < drawn.height() - border; y += step) {
+        for (int x = border; x < drawn.width() - border; x += step) {
+            const QColor c = drawn.pixelColor(x, y);
+            for (const QColor& under : {behind.top, behind.bottom, behind.light}) {
+                const QColor seen = mix(under, c, c.alphaF());
+                if (!darkest.isValid() || relativeLuminance(seen) < relativeLuminance(darkest)) {
+                    darkest = seen;
+                }
+                if (!lightest.isValid() || relativeLuminance(seen) > relativeLuminance(lightest)) {
+                    lightest = seen;
+                }
+            }
+        }
+    }
+    if (!darkest.isValid()) {
+        return ground;
+    }
+    for (int cover = 0; cover <= 100; cover += 5) {
+        const double share = cover / 100.0;
+        const QList<QColor> seen{mix(darkest, window, share), mix(lightest, window, share)};
+        const bool readable = std::all_of(inks.cbegin(), inks.cend(), [&seen](const QColor& ink) {
+            return worstContrast(ink, seen) >= kTextContrast;
+        });
+        if (readable || cover == 100) {
+            if (cover > 0) {
+                QPainter over(&ground);
+                over.setOpacity(share);
+                over.setCompositionMode(QPainter::CompositionMode_SourceOver);
+                over.fillRect(area.adjusted(1, 1, -1, -1), window);
+            }
+            break;
+        }
+    }
+    return ground;
+}
+
 } // namespace
 
 PlasmaPanel::PlasmaPanel(QWidget* host, Kind kind)
@@ -147,6 +224,7 @@ void PlasmaPanel::showTransparency(int percent)
         panel->m_ground = QPixmap();
         panel->update();
     }
+    emit CanonGround::instance().changed();
 }
 
 void PlasmaPanel::savePendingTransparency()
@@ -164,6 +242,42 @@ void PlasmaPanel::resetTransparency()
     state().unsaved = false;
     storeTransparency(state().theme, std::nullopt);
     showTransparency(defaultTransparency());
+}
+
+void PlasmaPanel::paintGround(QPainter& p, const QWidget* scope, const QSize& size, qreal radius)
+{
+    const qreal scale = p.device()->devicePixelRatioF();
+    const QRect area(QPoint(), size);
+    const QPixmap panel = panelArtwork(scope, size, scale);
+    QPixmap ground(panel.size());
+    ground.setDevicePixelRatio(scale);
+    ground.fill(Qt::transparent);
+    QPainter painter(&ground);
+    paintBackdrop(&painter, scope, area);
+    painter.drawPixmap(0, 0, panel);
+    // The hairline every window of ours has: a dialog the color of the window
+    // behind it has no other edge.
+    const QColor line = ThemeManager::instance().color(scope, QStringLiteral("color.canon.lineHi"));
+    if (radius > 0) {
+        PlasmaArtwork* artwork = PlasmaControls::artwork();
+        const QPixmap shape = artwork->panelShape(size, scale);
+        QPixmap rim = shape;
+        QPainter trace(&rim);
+        trace.setCompositionMode(QPainter::CompositionMode_SourceIn);
+        trace.fillRect(area, line);
+        trace.setCompositionMode(QPainter::CompositionMode_DestinationOut);
+        trace.drawPixmap(1, 1, artwork->panelShape(size - QSize(2, 2), scale));
+        trace.end();
+        painter.setCompositionMode(QPainter::CompositionMode_DestinationIn);
+        painter.drawPixmap(0, 0, shape);
+        painter.setCompositionMode(QPainter::CompositionMode_SourceOver);
+        painter.drawPixmap(0, 0, rim);
+    } else {
+        painter.setPen(line);
+        painter.drawRect(area.adjusted(0, 0, -1, -1));
+    }
+    painter.end();
+    p.drawPixmap(0, 0, ground);
 }
 
 void PlasmaPanel::refresh()
@@ -209,80 +323,6 @@ bool PlasmaPanel::isInRail() const
     return false;
 }
 
-void PlasmaPanel::paintBackdrop(QPainter* painter) const
-{
-    const Backdrop colors = backdrop(parentWidget());
-    const QRectF r = rect();
-    QLinearGradient body(r.topLeft(), r.bottomLeft());
-    body.setColorAt(0.0, colors.top);
-    body.setColorAt(1.0, colors.bottom);
-    painter->fillRect(r, body);
-    QColor clear = colors.light;
-    clear.setAlpha(0);
-    QRadialGradient glow(QPointF(r.width() * 0.8, r.height() * 0.35), qMax(r.width(), r.height() * 0.4));
-    glow.setColorAt(0.0, colors.light);
-    glow.setColorAt(1.0, clear);
-    painter->fillRect(r, glow);
-}
-
-void PlasmaPanel::paintArtwork()
-{
-    QPainter painter(&m_ground);
-    PlasmaControls::artwork()->drawPanel(&painter, rect(), QPixmap(), transparency() / 100.0);
-    painter.end();
-
-    // Text lies right on this. Where the artwork, over the backdrop, leaves it
-    // too little contrast, the window color is laid over the artwork.
-    const Backdrop behind = backdrop(parentWidget());
-    const ThemeManager& theme = ThemeManager::instance();
-    const QWidget* scope = parentWidget();
-    const QList<QColor> inks{theme.color(scope, QStringLiteral("color.text.primary")),
-                             theme.color(scope, QStringLiteral("color.text.secondary")),
-                             theme.color(scope, QStringLiteral("color.accent"))};
-    const QColor window = theme.color(scope, QStringLiteral("color.background.app"));
-    const QImage drawn = m_ground.toImage().convertToFormat(QImage::Format_ARGB32);
-    QColor darkest;
-    QColor lightest;
-    constexpr int kStep = 5;
-    const int border = qRound(6 * m_ground.devicePixelRatio());
-    for (int y = border; y < drawn.height() - border; y += kStep) {
-        for (int x = border; x < drawn.width() - border; x += kStep) {
-            const QColor c = drawn.pixelColor(x, y);
-            for (const QColor& ground : {behind.top, behind.bottom, behind.light}) {
-                const QColor seen = mix(ground, c, c.alphaF());
-                if (!darkest.isValid() || relativeLuminance(seen) < relativeLuminance(darkest)) {
-                    darkest = seen;
-                }
-                if (!lightest.isValid() || relativeLuminance(seen) > relativeLuminance(lightest)) {
-                    lightest = seen;
-                }
-            }
-        }
-    }
-    if (!darkest.isValid()) {
-        return;
-    }
-    for (int cover = 0; cover <= 100; cover += 5) {
-        const double share = cover / 100.0;
-        const QList<QColor> seen{mix(darkest, window, share), mix(lightest, window, share)};
-        const bool readable = std::all_of(inks.cbegin(), inks.cend(), [&seen](const QColor& ink) {
-            return worstContrast(ink, seen) >= kTextContrast;
-        });
-        if (readable || cover == 100) {
-            if (cover > 0) {
-                QPainter over(&m_ground);
-                over.setOpacity(share);
-                over.setCompositionMode(QPainter::CompositionMode_SourceOver);
-                over.fillRect(rect().adjusted(1, 1, -1, -1), window);
-            }
-            break;
-        }
-    }
-    // The samples above are for the panel as a whole. A thin line can lie between them.
-    keepReadable(&m_ground, kNoText, {behind.top, behind.bottom, behind.light}, window, inks,
-                 kTextContrast);
-}
-
 void PlasmaPanel::paintEvent(QPaintEvent*)
 {
     if (!active() || (m_kind == Kind::Applet && isInsideApplet())) {
@@ -294,19 +334,18 @@ void PlasmaPanel::paintEvent(QPaintEvent*)
         return;
     }
     if (m_ground.size() != pixels) {
-        m_ground = QPixmap(pixels);
-        m_ground.setDevicePixelRatio(scale);
-        m_ground.fill(Qt::transparent);
         if (m_kind == Kind::Rail) {
+            m_ground = QPixmap(pixels);
+            m_ground.setDevicePixelRatio(scale);
             QPainter painter(&m_ground);
-            paintBackdrop(&painter);
+            paintBackdrop(&painter, parentWidget(), rect());
         } else {
-            paintArtwork();
+            m_ground = panelArtwork(parentWidget(), size(), scale);
         }
     }
     QPainter painter(this);
     if (m_kind == Kind::Applet && !isInRail()) {
-        paintBackdrop(&painter);   // popped out, or over the spectrum
+        paintBackdrop(&painter, parentWidget(), rect());   // popped out, or over the spectrum
     }
     painter.drawPixmap(0, 0, m_ground);
 }

@@ -387,6 +387,27 @@ bool PlasmaArtwork::hasPanel() const
     return hasFrame(panelImage(QStringLiteral("translucent")), QString());
 }
 
+QPixmap PlasmaArtwork::panelShape(const QSize& size, qreal scale)
+{
+    const QString image = panelImage(QStringLiteral("translucent"));
+    const QString mask = QStringLiteral("mask");
+    const QRect area(QPoint(), size);
+    QPixmap shape((QSizeF(size) * scale).toSize());
+    shape.setDevicePixelRatio(scale);
+    shape.fill(Qt::transparent);
+    QPainter painter(&shape);
+    if (hasFrame(image, mask)) {
+        drawFrame(&painter, image, mask, area);
+    } else {
+        // Round, as the guide's own windows are.
+        painter.setRenderHint(QPainter::Antialiasing);
+        painter.setPen(Qt::NoPen);
+        painter.setBrush(Qt::black);
+        painter.drawRoundedRect(area, 16, 16);
+    }
+    return shape;
+}
+
 qreal PlasmaArtwork::panelTransparency() const
 {
     const QString image = panelImage(QStringLiteral("translucent"));

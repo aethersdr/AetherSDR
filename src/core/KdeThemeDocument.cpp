@@ -296,6 +296,7 @@ private:
 
         // Small keys and lists that are one fixed dark color in every built-in theme.
         set(QStringLiteral("key.ground"), m_key);
+        set(QStringLiteral("list.selectedInk"), m_accentInk);
         set(QStringLiteral("key.hover"), m_raised);
         set(QStringLiteral("key.edge"), m_edge);
         set(QStringLiteral("key.ink"), m_text);
@@ -462,7 +463,7 @@ QColor kdePanelColor(const PlasmaColorScheme& scheme)
     });
 }
 
-void makeAppletsSeeThrough(QJsonObject* document)
+void showPanelArtwork(QJsonObject* document)
 {
     QJsonObject scopes = document->value(QLatin1String("scopes")).toObject();
     QJsonObject root = scopes.value(QLatin1String("root")).toObject();
@@ -496,10 +497,10 @@ void makeAppletsSeeThrough(QJsonObject* document)
                              {QStringLiteral("color.tile.line"), faded("color.text.primary", 0.25F)}};
     root = with(root, {QStringLiteral("applet")}, ground);
     root = with(root, {QStringLiteral("canon"), QStringLiteral("applet")}, ground);
-    // These share the applets' colors, but no applet panel lies under them.
+    root = with(root, {QStringLiteral("dialog")}, ground);
+    // These share the applets' colors, but no panel lies under them.
     const QJsonObject solid{{QStringLiteral("color.tile.clear"), faded("color.tile.clear", 1.0F)}};
-    for (const char* name : {"bandStack", "cwx", "dspPopup", "dvk", "editor", "message",
-                             "panadapter", "radios", "station", "titlebar"}) {
+    for (const char* name : {"dspPopup", "message", "panadapter", "radios", "station", "titlebar"}) {
         root = with(root, {QStringLiteral("applet"), QLatin1String(name)}, solid);
     }
 

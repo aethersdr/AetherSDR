@@ -11,12 +11,22 @@
 
 namespace AetherSDR {
 
+// A Plasma Style that draws the ground: what lies on it must let it show.
+static bool seeThrough(const QWidget* scope)
+{
+    const QString clear = ThemeManager::instance().value(scope, QStringLiteral("color.tile.clear"));
+    return !clear.isEmpty() && QColor(clear).alpha() == 0;
+}
+
+bool GlassGround::showsArtwork() const
+{
+    return !m_inApplet && CanonGround::instance().hasArtwork() && seeThrough(parentWidget());
+}
+
 QString GlassGround::bodyRules(const QWidget* scope)
 {
     if (!active(scope)) {
-        // A Plasma Style that draws the applet panels: they show through too.
-        const QString clear = ThemeManager::instance().value(scope, QStringLiteral("color.tile.clear"));
-        return !clear.isEmpty() && QColor(clear).alpha() == 0
+        return seeThrough(scope)
             ? QStringLiteral("QWidget { background: {{color.tile.clear}}; }") : QString();
     }
     return QStringLiteral(
@@ -74,6 +84,10 @@ GlassGround::GlassGround(QWidget* window, QWidget* body, FramelessWindowTitleBar
     setFocusPolicy(Qt::NoFocus);
     window->installEventFilter(this);
     connect(&ThemeManager::instance(), &ThemeManager::themeChanged, this, &GlassGround::refresh);
+    connect(&CanonGround::instance(), &CanonGround::changed, this, [this] {
+        m_ground = QPixmap();
+        update();
+    });
     refresh();
 }
 
@@ -134,7 +148,7 @@ void GlassGround::refresh()
     const bool on = active(parentWidget());
     m_ground = QPixmap();
     setGeometry(parentWidget()->rect());
-    setVisible(on || parentWidget()->testAttribute(Qt::WA_TranslucentBackground));
+    setVisible(on || showsArtwork() || parentWidget()->testAttribute(Qt::WA_TranslucentBackground));
     lower();
     if (m_titleBar) {
         m_titleBar->setGlass(on);
@@ -166,7 +180,7 @@ bool GlassGround::eventFilter(QObject* watched, QEvent* event)
 void GlassGround::paintEvent(QPaintEvent*)
 {
     const QWidget* top = parentWidget();
-    if (!active(top)) {
+    if (!active(top) && !showsArtwork()) {
         // Opened on glass, now on a theme without it: nothing else paints the
         // ground of a translucent window.
         QPainter(this).fillRect(rect(), m_plain.isValid()

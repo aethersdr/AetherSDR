@@ -28,10 +28,12 @@ CanonSurface::CanonSurface(QWidget* parent)
     connect(m_close, &QToolButton::clicked, this, &CanonSurface::closeRequested);
 
     // The ground is painted from tokens; rebuild it when the theme changes.
-    connect(&ThemeManager::instance(), &ThemeManager::themeChanged, this, [this] {
+    const auto repaintGround = [this] {
         m_ground = QPixmap();
         update();
-    });
+    };
+    connect(&ThemeManager::instance(), &ThemeManager::themeChanged, this, repaintGround);
+    connect(&CanonGround::instance(), &CanonGround::changed, this, repaintGround);
 }
 
 void CanonSurface::setCloseButtonVisible(bool visible)
