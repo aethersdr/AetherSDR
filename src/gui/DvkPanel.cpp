@@ -20,7 +20,9 @@
 #include <QHash>
 #include <QPointer>
 #include <QStyle>
+#include "CanonScrollBarStyle.h"
 #include "RoundedMenu.h"
+#include "TileGlass.h"
 #include "core/ThemeManager.h"
 #include "core/TxKeyingMarker.h"
 
@@ -97,6 +99,24 @@ constexpr const char* kPanelStyle =
     "QPushButton[dvkRole=\"transport\"]:disabled { background: transparent; color: {{color.canon.muted}};"
     " border-color: {{color.canon.line}}; }";
 
+// Put after it on a theme with glass tiles.
+constexpr const char* kGlassStyle =
+    "#dvkPanel { background: {{color.tile.clear}}; }"
+    "QFrame[dvkRole=\"slot\"] { background: {{color.tile.well}}; }"
+    "QFrame[dvkRole=\"slot\"][selected=\"true\"] { background: {{color.tile.on}}; border-color: {{color.tile.onEdge}}; }"
+    "QPushButton[dvkRole=\"fkey\"]:enabled, QPushButton[dvkRole=\"transport\"]:enabled {"
+    " background: {{color.tile.key}}; color: {{color.tile.keyInk}}; border-color: {{color.tile.keyEdge}}; }"
+    "QPushButton[dvkRole=\"fkey\"]:enabled:hover, QPushButton[dvkRole=\"transport\"]:enabled:hover {"
+    " background: {{color.tile.keyHover}}; }"
+    "QPushButton[dvkRole=\"fkey\"][empty=\"true\"]:enabled { color: {{color.tile.muted}}; }"
+    "QPushButton[dvkRole=\"fkey\"]:enabled:focus, QPushButton[dvkRole=\"transport\"]:enabled:focus {"
+    " border-color: {{color.canon.aqua}}; }"
+    "QPushButton[dvkRole=\"fkey\"][live=\"live\"]:enabled, QPushButton[dvkRole=\"transport\"]:enabled:checked {"
+    " background: {{color.tile.on}}; color: {{color.tile.onInk}}; border-color: {{color.tile.onEdge}}; }"
+    // On the air stays MOX amber.
+    "QPushButton[dvkRole=\"fkey\"][live=\"air\"]:enabled, QPushButton#dvkPlay:enabled:checked {"
+    " background: {{color.background.tx}}; color: {{color.tx.mox.text}}; border-color: {{color.tx.mox.border}}; }";
+
 // Property changes do not restyle a widget until it is re-polished.
 void setStyleProperty(QWidget* widget, const char* name, const QVariant& value)
 {
@@ -113,7 +133,7 @@ void setStyleProperty(QWidget* widget, const char* name, const QVariant& value)
 DvkPanel::DvkPanel(VoiceKeyer* keyer, QWidget* parent)
     : QWidget(parent), m_model(keyer)
 {
-    theme::setContainer(this, QStringLiteral("panel/dvk"));
+    theme::setContainer(this, QStringLiteral("applet/dvk"));
     setObjectName(QStringLiteral("dvkPanel"));
     setAttribute(Qt::WA_StyledBackground);
     setAccessibleName(QStringLiteral("Digital Voice Keyer"));
@@ -337,7 +357,12 @@ DvkPanel::DvkPanel(VoiceKeyer* keyer, QWidget* parent)
 
     outerVbox->addLayout(btnRow);
 
-    AetherSDR::ThemeManager::instance().applyStyleSheet(this, styleTemplate());
+    const auto applySheet = [this] {
+        ThemeManager::instance().applyStyleSheet(this, tileglass::active(this)
+            ? styleTemplate() + QLatin1String(kGlassStyle) + canonScrollBarRules() : styleTemplate());
+    };
+    applySheet();
+    connect(&ThemeManager::instance(), &ThemeManager::themeChanged, this, applySheet);
 
     // Wire buttons
     // A button that cannot start re-syncs to the current status, so it never

@@ -8367,10 +8367,11 @@ set_tests_properties(hgauge_a11y_test PROPERTIES
 add_executable(range_slider_a11y_test
     tests/range_slider_a11y_test.cpp
     src/gui/RangeSlider.cpp
+    $<TARGET_OBJECTS:aether_test_resources>
 )
 target_include_directories(range_slider_a11y_test PRIVATE src)
 target_link_libraries(range_slider_a11y_test PRIVATE
-    Qt6::Core Qt6::Gui Qt6::Widgets
+    aethercore Qt6::Core Qt6::Gui Qt6::Widgets
 )
 set_target_properties(range_slider_a11y_test PROPERTIES AUTOMOC ON)
 add_test(NAME range_slider_a11y_test COMMAND range_slider_a11y_test)
@@ -8386,10 +8387,11 @@ set_tests_properties(range_slider_a11y_test PROPERTIES
 add_executable(range_slider_gap_test
     tests/range_slider_gap_test.cpp
     src/gui/RangeSlider.cpp
+    $<TARGET_OBJECTS:aether_test_resources>
 )
 target_include_directories(range_slider_gap_test PRIVATE src)
 target_link_libraries(range_slider_gap_test PRIVATE
-    Qt6::Core Qt6::Gui Qt6::Widgets
+    aethercore Qt6::Core Qt6::Gui Qt6::Widgets
 )
 set_target_properties(range_slider_gap_test PROPERTIES AUTOMOC ON)
 add_test(NAME range_slider_gap_test COMMAND range_slider_gap_test)

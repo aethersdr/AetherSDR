@@ -18,6 +18,7 @@
 #include "SliceLabel.h"
 #include "SpectrumWidget.h"
 #include "Theme.h"
+#include "TileGlass.h"
 #include "core/AppSettings.h"
 #include "core/CallsignUtils.h"
 #include "gui/CopyAssistSettings.h"
@@ -107,6 +108,24 @@ void showSliceValue(QComboBox* combo, const int (&presets)[N], int hz)
     combo->setCurrentIndex(idx);
 }
 
+// The ground of a decoder strip, with the glass themes' looks for the controls
+// that set no sheet of their own.
+void dressDecodePanel(QWidget* panel)
+{
+    new GlassGround(panel, nullptr, nullptr);
+    const auto apply = [panel] {
+        ThemeManager::instance().applyStyleSheet(panel, GlassGround::bodyRules(panel) + QStringLiteral(
+            "QWidget { background: {{color.tile.clear|color.background.0}};"
+            " border-top: 1px solid {{color.tile.clear|color.background.1}}; }")
+            // The chosen row has an edge, as in the menus.
+            + (tileglass::active(panel) ? QStringLiteral(
+                "QComboBox QAbstractItemView::item { border: 1px solid transparent; }"
+                "QComboBox QAbstractItemView::item:selected { border-color: {{color.tile.onEdge}}; }") : QString()));
+    };
+    apply();
+    QObject::connect(&ThemeManager::instance(), &ThemeManager::themeChanged, panel, apply);
+}
+
 void setDecoderInputHint(QLabel* label, const QString& hint, const QString& reason,
                          const QString& accessibleName)
 {
@@ -120,7 +139,7 @@ void setDecoderInputHint(QLabel* label, const QString& hint, const QString& reas
     label->setAccessibleName(accessibleName);
     label->setAccessibleDescription(reason);
     ThemeManager::instance().applyStyleSheet(label, reason.isEmpty()
-        ? "QLabel { color: {{color.meter.bar.fill}}; font-size: 9px; background: transparent; }"
+        ? "QLabel { color: {{color.tile.muted|color.meter.bar.fill}}; font-size: 9px; background: transparent; }"
         : "QLabel { color: {{color.accent.warning}}; font-size: 9px; background: transparent; }");
     // A reason that changes under an unchanged hint is the whole content of the
     // update for a screen reader, and NameChanged does not carry it (#4896).
@@ -207,7 +226,7 @@ PanadapterApplet::PanadapterApplet(QWidget* parent)
     m_cwPanel->setCursor(Qt::ArrowCursor);  // prevent invisible cursor from native-window parent (#1096)
     m_cwPanel->setFixedHeight(m_cwPanelHeight);
     m_cwPanel->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
-    AetherSDR::ThemeManager::instance().applyStyleSheet(m_cwPanel, "QWidget { background: {{color.background.0}}; border-top: 1px solid {{color.background.1}}; }");
+    dressDecodePanel(m_cwPanel);
 
     auto* cwLayout = new QVBoxLayout(m_cwPanel);
     cwLayout->setContentsMargins(4, 0, 4, 2);
@@ -222,7 +241,7 @@ PanadapterApplet::PanadapterApplet(QWidget* parent)
     m_cwGrip->setCursor(Qt::SizeVerCursor);
     m_cwGrip->setToolTip("Drag to resize the CW decode panel");
     AetherSDR::ThemeManager::instance().applyStyleSheet(m_cwGrip,
-        "QWidget { background: {{color.background.2}}; }");
+        "QWidget { background: {{color.tile.lineHi|color.background.2}}; }");
     m_cwGrip->installEventFilter(this);
     cwLayout->addWidget(m_cwGrip);
 
@@ -300,10 +319,12 @@ PanadapterApplet::PanadapterApplet(QWidget* parent)
     m_lockPitchBtn->setCheckable(true);
     m_lockPitchBtn->setFixedSize(28, 16);
     m_lockPitchBtn->setToolTip("Lock decoder pitch to current frequency");
-    AetherSDR::ThemeManager::instance().applyStyleSheet(m_lockPitchBtn, "QPushButton { background: {{color.background.1}}; color: {{color.text.label}}; border: 1px solid {{color.background.1}};"
+    const QString lockStyle =
+        "QPushButton { background: {{color.tile.key|color.background.1}}; color: {{color.tile.keyInk|color.text.label}}; border: 1px solid {{color.tile.keyEdge|color.background.1}};"
         " border-radius: 2px; font-size: 8px; padding: 0; }"
-        "QPushButton:checked { color: {{color.accent}}; border-color: {{color.accent}}; }"
-        "QPushButton:hover { color: {{color.text.primary}}; }");
+        "QPushButton:checked { background: {{color.tile.on|color.background.1}}; color: {{color.tile.onInk|color.accent}}; border-color: {{color.tile.onEdge|color.accent}}; }"
+        "QPushButton:hover { color: {{color.text.primary}}; }";
+    AetherSDR::ThemeManager::instance().applyStyleSheet(m_lockPitchBtn, lockStyle);
     cwBar->addWidget(m_lockPitchBtn);
 
     // Lock Speed button
@@ -311,7 +332,7 @@ PanadapterApplet::PanadapterApplet(QWidget* parent)
     m_lockSpeedBtn->setCheckable(true);
     m_lockSpeedBtn->setFixedSize(28, 16);
     m_lockSpeedBtn->setToolTip("Lock decoder speed to current WPM");
-    m_lockSpeedBtn->setStyleSheet(m_lockPitchBtn->styleSheet());
+    AetherSDR::ThemeManager::instance().applyStyleSheet(m_lockSpeedBtn, lockStyle);
     cwBar->addWidget(m_lockSpeedBtn);
 
     // Pitch range — double-handle slider, label embedded in widget
@@ -346,14 +367,14 @@ PanadapterApplet::PanadapterApplet(QWidget* parent)
     cwBar->addStretch();
 
     const QString cwBtnStyle =
-        "QPushButton { background: #1a2a3a; color: #8090a0; border: 1px solid #203040;"
+        "QPushButton { background: {{color.tile.key|#1a2a3a}}; color: {{color.tile.keyInk|#8090a0}}; border: 1px solid {{color.tile.keyEdge|#203040}};"
         " border-radius: 2px; font-size: 9px; font-weight: bold;"
         " padding: 1px 6px; }"
-        "QPushButton:hover { color: #c8d8e8; background: #2a3a4a; }";
+        "QPushButton:hover { color: {{color.tile.ink|#c8d8e8}}; background: {{color.tile.keyHover|#2a3a4a}}; }";
 
     auto* copyAllBtn = new QPushButton("CPY ALL");
     copyAllBtn->setToolTip("Copy all decoded text to clipboard");
-    copyAllBtn->setStyleSheet(cwBtnStyle);
+    AetherSDR::ThemeManager::instance().applyStyleSheet(copyAllBtn, cwBtnStyle);
     connect(copyAllBtn, &QPushButton::clicked, this, [this] {
         QGuiApplication::clipboard()->setText(m_cwText->toPlainText());
     });
@@ -361,7 +382,7 @@ PanadapterApplet::PanadapterApplet(QWidget* parent)
 
     auto* copyVisBtn = new QPushButton("CPY VIS");
     copyVisBtn->setToolTip("Copy visible text to clipboard");
-    copyVisBtn->setStyleSheet(cwBtnStyle);
+    AetherSDR::ThemeManager::instance().applyStyleSheet(copyVisBtn, cwBtnStyle);
     connect(copyVisBtn, &QPushButton::clicked, this, [this] {
         QRect visibleRect = m_cwText->viewport()->rect();
         QTextCursor topCursor = m_cwText->cursorForPosition(visibleRect.topLeft());
@@ -375,28 +396,28 @@ PanadapterApplet::PanadapterApplet(QWidget* parent)
     auto* fontDownBtn = new QPushButton("A-");
     fontDownBtn->setObjectName("cwFontDown");
     fontDownBtn->setToolTip("Decrease decoded-text font size");
-    fontDownBtn->setStyleSheet(cwBtnStyle);
+    AetherSDR::ThemeManager::instance().applyStyleSheet(fontDownBtn, cwBtnStyle);
     connect(fontDownBtn, &QPushButton::clicked, this, [this] { adjustCwFont(-1); });
     cwBar->addWidget(fontDownBtn);
 
     auto* fontUpBtn = new QPushButton("A+");
     fontUpBtn->setObjectName("cwFontUp");
     fontUpBtn->setToolTip("Increase decoded-text font size");
-    fontUpBtn->setStyleSheet(cwBtnStyle);
+    AetherSDR::ThemeManager::instance().applyStyleSheet(fontUpBtn, cwBtnStyle);
     connect(fontUpBtn, &QPushButton::clicked, this, [this] { adjustCwFont(+1); });
     cwBar->addWidget(fontUpBtn);
 
     auto* clearBtn = new QPushButton("CLR");
-    clearBtn->setStyleSheet(cwBtnStyle);
+    AetherSDR::ThemeManager::instance().applyStyleSheet(clearBtn, cwBtnStyle);
     connect(clearBtn, &QPushButton::clicked, this, &PanadapterApplet::clearCwText);
     cwBar->addWidget(clearBtn);
 
     auto* closeBtn = new QPushButton("\u2715");
     closeBtn->setToolTip("Close CW decoder");
-    AetherSDR::ThemeManager::instance().applyStyleSheet(closeBtn, "QPushButton { background: {{color.background.1}}; color: {{color.text.secondary}}; border: 1px solid {{color.background.1}};"
+    AetherSDR::ThemeManager::instance().applyStyleSheet(closeBtn, "QPushButton { background: {{color.tile.key|color.background.1}}; color: {{color.tile.keyInk|color.text.secondary}}; border: 1px solid {{color.tile.keyEdge|color.background.1}};"
         " border-radius: 2px; font-size: 9px; font-weight: bold;"
         " padding: 1px 6px; }"
-        "QPushButton:hover { color: #ff6060; background: {{color.background.1}}; }");
+        "QPushButton:hover { color: #ff6060; background: {{color.tile.keyHover|color.background.1}}; }");
     connect(closeBtn, &QPushButton::clicked, this, [this]() {
         setCwPanelVisible(false);
         emit cwPanelCloseRequested();
@@ -446,8 +467,7 @@ PanadapterApplet::PanadapterApplet(QWidget* parent)
     // height where the radio can transmit RTTY (setRttyTxAvailable).
     m_rttyPanel->setFixedHeight(kRttyPanelHeight);
     m_rttyPanel->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
-    AetherSDR::ThemeManager::instance().applyStyleSheet(m_rttyPanel,
-        "QWidget { background: {{color.background.0}}; border-top: 1px solid {{color.background.1}}; }");
+    dressDecodePanel(m_rttyPanel);
 
     auto* rttyLayout = new QVBoxLayout(m_rttyPanel);
     rttyLayout->setContentsMargins(4, 2, 4, 2);
@@ -467,10 +487,10 @@ PanadapterApplet::PanadapterApplet(QWidget* parent)
     rttyBar->addWidget(m_rttyInputHint);
 
     const QString comboStyle =
-        "QComboBox { background: #1a2a3a; color: #c8d8e8; border: 1px solid #304050;"
+        "QComboBox { background: {{color.tile.field|#1a2a3a}}; color: {{color.tile.ink|#c8d8e8}}; border: 1px solid {{color.tile.line|#304050}};"
         " border-radius: 2px; font-size: 9px; padding: 0 2px; }"
         "QComboBox::drop-down { width: 10px; }"
-        "QComboBox QAbstractItemView { background: #1a2a3a; color: #c8d8e8; selection-background-color: #304050; }";
+        "QComboBox QAbstractItemView { background: {{color.tile.field|#1a2a3a}}; color: {{color.tile.ink|#c8d8e8}}; selection-background-color: {{color.tile.on|#304050}}; }";
 
     // Mark frequency
     auto* markLabel = new QLabel("Mark:");
@@ -480,7 +500,7 @@ PanadapterApplet::PanadapterApplet(QWidget* parent)
 
     m_rttyMarkCombo = new QComboBox;
     m_rttyMarkCombo->setObjectName(QStringLiteral("rttyMarkCombo"));
-    m_rttyMarkCombo->setStyleSheet(comboStyle);
+    AetherSDR::ThemeManager::instance().applyStyleSheet(m_rttyMarkCombo, comboStyle);
     m_rttyMarkCombo->setFixedWidth(68);
     m_rttyMarkCombo->setToolTip("Mark (idle) tone. Sets the slice's RTTY mark on the radio.");
     m_rttyMarkCombo->setAccessibleName(QStringLiteral("RTTY decoder mark"));
@@ -503,7 +523,7 @@ PanadapterApplet::PanadapterApplet(QWidget* parent)
 
     m_rttyShiftCombo = new QComboBox;
     m_rttyShiftCombo->setObjectName(QStringLiteral("rttyShiftCombo"));
-    m_rttyShiftCombo->setStyleSheet(comboStyle);
+    AetherSDR::ThemeManager::instance().applyStyleSheet(m_rttyShiftCombo, comboStyle);
     m_rttyShiftCombo->setFixedWidth(52);
     m_rttyShiftCombo->setToolTip("Mark-to-space shift. Sets the slice's RTTY shift on the radio.");
     m_rttyShiftCombo->setAccessibleName(QStringLiteral("RTTY decoder shift"));
@@ -526,7 +546,7 @@ PanadapterApplet::PanadapterApplet(QWidget* parent)
 
     m_rttyBaudCombo = new QComboBox;
     m_rttyBaudCombo->setObjectName(QStringLiteral("rttyBaudCombo"));
-    m_rttyBaudCombo->setStyleSheet(comboStyle);
+    AetherSDR::ThemeManager::instance().applyStyleSheet(m_rttyBaudCombo, comboStyle);
     m_rttyBaudCombo->setFixedWidth(52);
     m_rttyBaudCombo->setToolTip("Symbol rate (baud)");
     // fldigi standard baud rates (stored as float * 100 to avoid float key issues)
@@ -551,9 +571,9 @@ PanadapterApplet::PanadapterApplet(QWidget* parent)
     m_rttyRevBtn->setFixedSize(32, 16);
     m_rttyRevBtn->setToolTip("Reverse: swap mark and space, for a station sending them the other way round");
     AetherSDR::ThemeManager::instance().applyStyleSheet(m_rttyRevBtn,
-        "QPushButton { background: {{color.background.1}}; color: {{color.text.label}};"
-        " border: 1px solid {{color.background.1}}; border-radius: 2px; font-size: 8px; padding: 0; }"
-        "QPushButton:checked { color: {{color.accent}}; border-color: {{color.accent}}; }"
+        "QPushButton { background: {{color.tile.key|color.background.1}}; color: {{color.tile.keyInk|color.text.label}};"
+        " border: 1px solid {{color.tile.keyEdge|color.background.1}}; border-radius: 2px; font-size: 8px; padding: 0; }"
+        "QPushButton:checked { background: {{color.tile.on|color.background.1}}; color: {{color.tile.onInk|color.accent}}; border-color: {{color.tile.onEdge|color.accent}}; }"
         "QPushButton:hover   { color: {{color.text.primary}}; }");
     restoreRttyBaudAndReverse();
     connect(m_rttyRevBtn, &QPushButton::toggled, this, [this](bool rev) {
@@ -615,8 +635,8 @@ PanadapterApplet::PanadapterApplet(QWidget* parent)
     m_rttyOptionsBtn->setToolTip(tr("The selected decoder's own settings"));
     m_rttyOptionsBtn->setFixedSize(22, 16);
     AetherSDR::ThemeManager::instance().applyStyleSheet(m_rttyOptionsBtn,
-        "QPushButton { background: {{color.background.1}}; color: {{color.text.secondary}};"
-        " border: 1px solid {{color.background.1}}; border-radius: 2px; font-size: 13px; padding: 0; }"
+        "QPushButton { background: {{color.tile.key|color.background.1}}; color: {{color.tile.keyInk|color.text.secondary}};"
+        " border: 1px solid {{color.tile.keyEdge|color.background.1}}; border-radius: 2px; font-size: 13px; padding: 0; }"
         "QPushButton:hover { color: {{color.text.primary}}; }");
     connect(m_rttyOptionsBtn, &QPushButton::clicked, this, &PanadapterApplet::showRttyOptionsMenu);
     rttyBar->addWidget(m_rttyOptionsBtn);
@@ -632,8 +652,8 @@ PanadapterApplet::PanadapterApplet(QWidget* parent)
     m_rttyModelAction->setAccessibleName(tr("RTTY model download action"));
     m_rttyModelAction->setFixedHeight(16);
     AetherSDR::ThemeManager::instance().applyStyleSheet(m_rttyModelAction,
-        "QPushButton { background: {{color.background.1}}; color: {{color.text.secondary}};"
-        " border: 1px solid {{color.background.1}}; border-radius: 2px; font-size: 9px; padding: 0 6px; }"
+        "QPushButton { background: {{color.tile.key|color.background.1}}; color: {{color.tile.keyInk|color.text.secondary}};"
+        " border: 1px solid {{color.tile.keyEdge|color.background.1}}; border-radius: 2px; font-size: 9px; padding: 0 6px; }"
         "QPushButton:hover { color: {{color.text.primary}}; }");
     m_rttyModelAction->hide();
     connect(m_rttyModelAction, &QPushButton::clicked, this, &PanadapterApplet::rttyModelActionRequested);
@@ -651,30 +671,30 @@ PanadapterApplet::PanadapterApplet(QWidget* parent)
     rttyBar->addStretch();
 
     const QString rttBtnStyle =
-        "QPushButton { background: #1a2a3a; color: #8090a0; border: 1px solid #203040;"
+        "QPushButton { background: {{color.tile.key|#1a2a3a}}; color: {{color.tile.keyInk|#8090a0}}; border: 1px solid {{color.tile.keyEdge|#203040}};"
         " border-radius: 2px; font-size: 9px; font-weight: bold; padding: 1px 6px; }"
-        "QPushButton:hover { color: #c8d8e8; background: #2a3a4a; }";
+        "QPushButton:hover { color: {{color.tile.ink|#c8d8e8}}; background: {{color.tile.keyHover|#2a3a4a}}; }";
 
     auto* rttyCopyAllBtn = new QPushButton("CPY ALL");
     rttyCopyAllBtn->setToolTip("Copy all decoded text to clipboard");
-    rttyCopyAllBtn->setStyleSheet(rttBtnStyle);
+    AetherSDR::ThemeManager::instance().applyStyleSheet(rttyCopyAllBtn, rttBtnStyle);
     connect(rttyCopyAllBtn, &QPushButton::clicked, this, [this] {
         QGuiApplication::clipboard()->setText(m_rttyText->toPlainText());
     });
     rttyBar->addWidget(rttyCopyAllBtn);
 
     auto* clrBtn = new QPushButton("CLR");
-    clrBtn->setStyleSheet(rttBtnStyle);
+    AetherSDR::ThemeManager::instance().applyStyleSheet(clrBtn, rttBtnStyle);
     connect(clrBtn, &QPushButton::clicked, this, &PanadapterApplet::clearRttyText);
     rttyBar->addWidget(clrBtn);
 
     auto* rttyCloseBtn = new QPushButton("✕");
     rttyCloseBtn->setToolTip("Close RTTY decoder");
     AetherSDR::ThemeManager::instance().applyStyleSheet(rttyCloseBtn,
-        "QPushButton { background: {{color.background.1}}; color: {{color.text.secondary}};"
-        " border: 1px solid {{color.background.1}}; border-radius: 2px; font-size: 9px;"
+        "QPushButton { background: {{color.tile.key|color.background.1}}; color: {{color.tile.keyInk|color.text.secondary}};"
+        " border: 1px solid {{color.tile.keyEdge|color.background.1}}; border-radius: 2px; font-size: 9px;"
         " font-weight: bold; padding: 1px 6px; }"
-        "QPushButton:hover { color: #ff6060; background: {{color.background.1}}; }");
+        "QPushButton:hover { color: #ff6060; background: {{color.tile.keyHover|color.background.1}}; }");
     connect(rttyCloseBtn, &QPushButton::clicked, this, [this] {
         setRttyPanelVisible(false);
         emit rttyPanelCloseRequested();
@@ -690,10 +710,10 @@ PanadapterApplet::PanadapterApplet(QWidget* parent)
     m_rttyText->setReadOnly(true);
     m_rttyText->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Expanding);
     AetherSDR::ThemeManager::instance().applyStyleSheet(m_rttyText,
-        "QTextEdit { background: {{color.background.0}}; color: {{color.accent.success}}; border: none;"
+        "QTextEdit { background: {{color.tile.clear|color.background.0}}; color: {{color.accent.success}}; border: none;"
         " font-family: monospace; font-size: 13px; font-weight: bold; }"
-        "QScrollBar:vertical { width: 6px; background: {{color.background.0}}; }"
-        "QScrollBar::handle:vertical { background: {{color.background.2}}; border-radius: 3px; }"
+        "QScrollBar:vertical { width: 6px; background: {{color.tile.clear|color.background.0}}; }"
+        "QScrollBar::handle:vertical { background: {{color.tile.muted|color.background.2}}; border-radius: 3px; }"
         "QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical { height: 0; }");
     m_rttyText->setVerticalScrollBarPolicy(Qt::ScrollBarAsNeeded);
     m_rttyText->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
@@ -883,10 +903,10 @@ void PanadapterApplet::applyCwFont()
     // inserted runs use colour-only <span>s, so the widget font governs them.
     AetherSDR::ThemeManager::instance().applyStyleSheet(m_cwText,
         QStringLiteral(
-            "QTextEdit { background: {{color.background.0}}; color: {{color.accent.success}}; border: none;"
+            "QTextEdit { background: {{color.tile.clear|color.background.0}}; color: {{color.accent.success}}; border: none;"
             " font-family: monospace; font-size: %1px; font-weight: bold; }"
-            "QScrollBar:vertical { width: 6px; background: {{color.background.0}}; }"
-            "QScrollBar::handle:vertical { background: {{color.background.2}}; border-radius: 3px; }"
+            "QScrollBar:vertical { width: 6px; background: {{color.tile.clear|color.background.0}}; }"
+            "QScrollBar::handle:vertical { background: {{color.tile.muted|color.background.2}}; border-radius: 3px; }"
             "QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical { height: 0; }")
             .arg(m_cwFontPx));
 }
@@ -1575,9 +1595,9 @@ bool PanadapterApplet::rttyPanelVisible() const
 void PanadapterApplet::buildRttyTxLine(QVBoxLayout* rttyLayout)
 {
     const QString buttonStyle =
-        "QPushButton { background: {{color.background.1}}; color: {{color.text.secondary}};"
-        " border: 1px solid {{color.background.1}}; border-radius: 2px; font-size: 9px; padding: 0 6px; }"
-        "QPushButton:checked { color: {{color.accent}}; border-color: {{color.accent}}; }"
+        "QPushButton { background: {{color.tile.key|color.background.1}}; color: {{color.tile.keyInk|color.text.secondary}};"
+        " border: 1px solid {{color.tile.keyEdge|color.background.1}}; border-radius: 2px; font-size: 9px; padding: 0 6px; }"
+        "QPushButton:checked { background: {{color.tile.on|color.background.1}}; color: {{color.tile.onInk|color.accent}}; border-color: {{color.tile.onEdge|color.accent}}; }"
         "QPushButton:hover { color: {{color.text.primary}}; }"
         "QPushButton:disabled { color: {{color.control.unavailable}}; }";
     // One widget, so the whole line hides on radios without RTTY transmit.
@@ -1617,8 +1637,8 @@ void PanadapterApplet::buildRttyTxLine(QVBoxLayout* rttyLayout)
     m_rttyTxText->setAcceptDrops(false);
     m_rttyTxText->setFixedHeight(18);
     AetherSDR::ThemeManager::instance().applyStyleSheet(m_rttyTxText,
-        "QLineEdit { background: {{color.background.1}}; color: {{color.accent.bright}};"
-        " border: 1px solid {{color.background.2}}; border-radius: 2px;"
+        "QLineEdit { background: {{color.tile.field|color.background.1}}; color: {{color.accent.bright}};"
+        " border: 1px solid {{color.tile.line|color.background.2}}; border-radius: 2px;"
         " font-family: monospace; font-size: 12px; font-weight: bold; padding: 0 3px; }"
         "QLineEdit:focus { border-color: {{color.accent}}; }");
     m_rttyTxText->installEventFilter(this);
@@ -1651,6 +1671,16 @@ void PanadapterApplet::buildRttyTxLine(QVBoxLayout* rttyLayout)
     };
     m_rttyTxBtn = addButton(tr("TX"), "rttyTxButton", tr("RTTY transmit"));
     m_rttyTxBtn->setCheckable(true);
+    // On the air it is MOX amber on glass, as the voice keyer's keys are.
+    const auto dressTx = [this, buttonStyle] {
+        ThemeManager::instance().applyStyleSheet(m_rttyTxBtn, tileglass::active(m_rttyPanel)
+            ? buttonStyle + QStringLiteral(
+                "QPushButton:checked, QPushButton:checked:hover { background: {{color.background.tx}};"
+                " color: {{color.tx.mox.text}}; border-color: {{color.tx.mox.border}}; }")
+            : buttonStyle);
+    };
+    dressTx();
+    connect(&ThemeManager::instance(), &ThemeManager::themeChanged, m_rttyTxBtn, dressTx);
     keys(m_rttyTxBtn, false);
     connect(m_rttyTxBtn, &QPushButton::clicked, this, [this] {
         m_rttyTxBtn->setChecked(m_rttyTxPhase != RttyTxPhase::Idle);   // the transmitter decides

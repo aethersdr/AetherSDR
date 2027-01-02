@@ -1,11 +1,16 @@
 #include "RangeSlider.h"
 
+#include "TileGlass.h"
+
 #include <QAccessible>
 #include <QEvent>
 #include <QKeyEvent>
 #include <QMouseEvent>
 #include <QPainter>
 #include <algorithm>
+
+using AetherSDR::ThemeManager;
+namespace tileglass = AetherSDR::tileglass;
 
 RangeSlider::RangeSlider(int min, int max, int low, int high,
                          const QString& label, const QString& unit,
@@ -172,24 +177,32 @@ void RangeSlider::paintEvent(QPaintEvent*)
 
     // Groove background
     p.setPen(Qt::NoPen);
-    p.setBrush(QColor(0x33, 0x33, 0x33));
+    const bool glass = tileglass::active(this);
+    const QColor light = glass ? ThemeManager::instance().color(this, QStringLiteral("color.slider.foreground"))
+                               : QColor(0x19, 0x76, 0xd2);   // Material blue 700
+    const QColor prefixInk = tileglass::color(this, "muted", QColor(0x66, 0x66, 0x66));
+    const QColor valueInk = tileglass::color(this, "inkSoft", QColor(0xaa, 0xaa, 0xaa));
+    p.setBrush(glass ? ThemeManager::instance().color(this, QStringLiteral("color.slider.background"))
+                     : QColor(0x33, 0x33, 0x33));
     p.drawRoundedRect(g, 2, 2);
 
     // Highlighted range
     QRect fill(xLo, g.top(), xHi - xLo, g.height());
-    p.setBrush(QColor(0x19, 0x76, 0xd2));   // Material blue 700
+    p.setBrush(light);
     p.drawRect(fill);
 
     // Handles — focused handle gets a white focus ring
     auto drawHandle = [&](int val, Handle h) {
         QRect hr = handleRect(val);
-        p.setBrush(QColor(0xcc, 0xcc, 0xcc));
-        p.setPen(QPen(QColor(0x19, 0x76, 0xd2), 1));
-        p.drawRoundedRect(hr, 2, 2);
+        p.setBrush(glass ? ThemeManager::instance().color(this, QStringLiteral("color.slider.handle"))
+                         : QColor(0xcc, 0xcc, 0xcc));
+        p.setPen(QPen(light, 1));
+        p.drawRoundedRect(hr, glass ? hr.width() / 2.0 : 2.0, glass ? hr.width() / 2.0 : 2.0);
         if (hasFocus() && m_focused == h) {
             p.setBrush(Qt::NoBrush);
             p.setPen(QPen(QColor(0xff, 0xff, 0xff), 1, Qt::DotLine));
-            p.drawRoundedRect(hr.adjusted(-2, -2, 2, 2), 3, 3);
+            const double ring = glass ? hr.width() / 2.0 + 2.0 : 3.0;
+            p.drawRoundedRect(hr.adjusted(-2, -2, 2, 2), ring, ring);
         }
     };
     drawHandle(m_low,  Handle::Low);
@@ -210,21 +223,21 @@ void RangeSlider::paintEvent(QPaintEvent*)
         const int totalW  = prefixW + fm.horizontalAdvance(loVal);
         const int startX  = m_leftLabelW - 2 - totalW;
 
-        p.setPen(QColor(0x66, 0x66, 0x66));
+        p.setPen(prefixInk);
         p.drawText(startX, 0, prefixW, height(),
                    Qt::AlignLeft | Qt::AlignVCenter, prefix);
-        p.setPen(QColor(0xaa, 0xaa, 0xaa));
+        p.setPen(valueInk);
         p.drawText(startX + prefixW, 0, fm.horizontalAdvance(loVal) + 2, height(),
                    Qt::AlignLeft | Qt::AlignVCenter, loVal);
     } else {
-        p.setPen(QColor(0xaa, 0xaa, 0xaa));
+        p.setPen(valueInk);
         p.drawText(QRect(0, 0, m_leftLabelW - 2, height()),
                    Qt::AlignRight | Qt::AlignVCenter, loVal);
     }
 
     // Right: value only
     const QString hiStr = QString::number(m_high) + m_unit;
-    p.setPen(QColor(0xaa, 0xaa, 0xaa));
+    p.setPen(valueInk);
     p.drawText(QRect(width() - kRightLabelW + 2, 0, kRightLabelW - 2, height()),
                Qt::AlignLeft | Qt::AlignVCenter, hiStr);
 }
