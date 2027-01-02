@@ -17,11 +17,32 @@ Every color, font and size in AetherSDR comes from the active **theme**. You can
 - **AetherSDR 2027**: the default for new installs — Canon Light title bar and footer lighting, Frosted Obsidian applet and pop-out window headers, a smooth lit 3D view without lines between the traces, Canon light meter faces, glass VFO flags, and Clear Obsidian glass on menus, windows, applets, pop-up messages, net reminders, the value shown over a slider, the color picker, AetherRX, AetherTX, the stage editors, CWX, the band stack, Copy Assist, the noise reduction pop-ups, the voice keyer, the Wideband Bandscope's graph, the Net Scheduler's table, AetherMap's status bar, the CW and RTTY decoder strips and the panadapter's button strip and panels. Drop-downs, check boxes and buttons look the same everywhere in the app. The ground behind popped-out panadapters and applets is glass too, and so are the strip behind the applets' scroll bar and the top left corner of tables with row numbers.
 - **AetherSDR 2026**: the classic flat dark look. Existing installs that used Default Dark stay on AetherSDR 2026 automatically. The OpenStreetMap credit link on maps uses the theme's accent color, so you can read it on the dark background.
 - **Default Light**: a light theme for bright rooms. AetherRX and AetherTX have light glass panes and keys here.
-- Any themes you have created or imported.
+- Any themes you have created, imported or installed.
+- On Linux, **Plasma Color Schemes** lists the color schemes already installed for KDE Plasma.
 
 Colors and button icons change immediately. An open pop-up keeps its current frame until you close it. Reopen it to use the new theme’s frame. On glass, the title bar has only a **Close** button. You can still drag the edges of resizable pop-ups. The panadapter background isn't part of the theme: every theme uses the same default until you choose your own (see [Panadapter Controls](./panadapter-controls.md)).
 
 In the built-in themes, checked toggles such as **Enable** in the CAT applet use a text contrast ratio of at least 4.5:1. If you customize a theme, check the label against the checked background as well as the unchecked one.
+
+## Installing a KDE theme
+
+AetherSDR can use the color schemes on [store.kde.org](https://store.kde.org/browse?cat=112), on Windows and macOS as well as Linux.
+
+1. Download a color scheme with your web browser. Leave the `.colors`, `.tar.gz`, `.tar.xz` or `.zip` file as it is; there is no need to unpack it.
+2. Choose **View → Theme → Install Theme…** and pick the file, or drag the file onto the main window.
+
+The theme is applied at once and stays in **View → Theme**. A download that holds several schemes, such as a light and a dark one, installs them all.
+
+- **Plasma Styles** (also called Plasma Themes) install too, but only their colors are used for now. Their panel and button artwork is not drawn yet. A style with no colors of its own can't be installed.
+- **Global Themes, window decorations, icons and cursors** can't be used. AetherSDR tells you if you pick one.
+- **Radio colors stay ours.** A downloaded theme never changes the transmit, warning and error colors, the slice colors, the meters, the spectrum or the waterfall. Those come in a dark and a light set, and AetherSDR picks the one that suits the theme.
+- **Text stays readable.** Where a theme's colors are too close together, AetherSDR makes the text or border lighter or darker until it can be read. That includes warning and error text, which keeps its hue.
+- **Some areas stay dark under a light theme**: the VFO flag, and the panes that show decoded CW and RTTY.
+- **Transmit is always a solid red "TX"**, whatever the theme's highlight color is. In minimal mode it appears in the title bar.
+
+Downloaded themes can't be edited directly. If you change one in the Theme Editor, it asks you to save a copy first.
+
+To remove a theme, choose **View → Theme → Remove Theme** and then its name. Plasma's own color schemes are not in that list, because they belong to your desktop.
 
 ## Using the Theme Editor
 
@@ -77,6 +98,14 @@ Theme authors can find the token names and their meanings in the repository:
 Contributors writing new interface code take every color from theme tokens rather than hard-coded values; see [Contributing Guide](./contributing-guide.md).
 
 ## Troubleshooting
+
+### A downloaded theme was not installed
+
+The message says why. The current theme stays in use.
+
+- *not a theme AetherSDR can open*: the file is damaged or is something else. Download it again.
+- *has no Plasma Style or color scheme in it*: the download is another kind of KDE theme. Look for the same name under **Plasma Color Schemes** in the store.
+- *a link, or a file that points outside its own folder*, or *too large to open safely*: AetherSDR refuses these to protect your computer.
 
 ### Import says the theme matches a built-in theme name
 

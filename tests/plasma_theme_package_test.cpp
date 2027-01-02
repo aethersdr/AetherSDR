@@ -2,11 +2,16 @@
 // read the user's files or open a network path, leave its folder, or exhaust
 // memory, and it must never set a transmit, warning or error color.
 
+#include "core/ColorContrast.h"
+#include "core/KdeThemeDocument.h"
 #include "core/PlasmaSvgSanitizer.h"
 #include "core/PlasmaThemePackage.h"
 
 #include <QBuffer>
+#include <QFile>
 #include <QImage>
+#include <QJsonDocument>
+#include <QJsonObject>
 #include <QTemporaryDir>
 #include <QtTest>
 
@@ -177,15 +182,67 @@ private slots:
 
     void themeNeverSetsStatusOrRadioColors()
     {
+        // A scheme whose highlight is our transmit red.
         PlasmaColorScheme scheme;
-        QVERIFY(scheme.parse(kColors));
-        const QHash<QString, QColor> tokens = scheme.tokens();
-        QVERIFY(tokens.contains(QStringLiteral("color.accent")));
-        static const QRegularExpression reserved(QStringLiteral(
-            "danger|warning|success|offline|\\.tx|mox|slice|meter|waterfall|spectrum"));
-        for (auto it = tokens.keyBegin(); it != tokens.keyEnd(); ++it) {
-            QVERIFY2(!it->contains(reserved), qPrintable(*it));
+        QVERIFY(scheme.parse(kColors + "[Colors:Selection]\nBackgroundNormal=200,30,30\n"));
+        QFile file(QStringLiteral(THEME_DIR "/default-dark.json"));
+        QVERIFY(file.open(QIODevice::ReadOnly));
+        const QJsonObject base = QJsonDocument::fromJson(file.readAll()).object();
+        const auto values = [](const QJsonObject& document) {
+            return document[u"scopes"][u"root"][u"tokens"].toObject();
+        };
+        const auto at = [](const QJsonObject& tokens, const QString& token) {
+            if (tokens.contains(token)) {
+                return tokens.value(token);
+            }
+            QJsonValue value = tokens;
+            for (const QString& part : token.split(QLatin1Char('.'))) {
+                value = value.toObject().value(part);
+            }
+            return value;
+        };
+        const QJsonObject before = values(base);
+        const QJsonObject after =
+            values(kdeThemeDocument(scheme, base, base, QStringLiteral("T")));
+        QVERIFY(at(after, QStringLiteral("color.accent"))
+                != at(before, QStringLiteral("color.accent")));
+        for (const char* token :
+             {"color.slice.a", "color.slice.b", "color.background.tx", "color.border.tx",
+              "color.vfoFlag.txGem", "color.spectrum.trace", "color.waterfall.colormap",
+              "color.button.danger.background"}) {
+            const QString name = QLatin1String(token);
+            if (!at(before, name).isUndefined()) {
+                QCOMPARE(at(after, name), at(before, name));
+            }
         }
+        QCOMPARE(at(after, QStringLiteral("color.tx.solidInk")).toString(),
+                 QStringLiteral("#ffffff"));
+    }
+
+    void everyInkIsReadable()
+    {
+        // Mid-grey on mid-grey with a highlight that hardly shows.
+        PlasmaColorScheme scheme;
+        QVERIFY(scheme.parse("[Colors:Window]\nBackgroundNormal=110,110,115\n"
+                             "ForegroundNormal=130,130,130\n"
+                             "[Colors:Selection]\nBackgroundNormal=120,118,125\n"
+                             "ForegroundNormal=125,125,125\n"));
+        QFile file(QStringLiteral(THEME_DIR "/default-dark.json"));
+        QVERIFY(file.open(QIODevice::ReadOnly));
+        const QJsonObject base = QJsonDocument::fromJson(file.readAll()).object();
+        const QJsonObject tokens =
+            kdeThemeDocument(scheme, base, base, QStringLiteral("T"))[u"scopes"][u"root"][u"tokens"].toObject();
+        const auto color = [&tokens](const char* token) {
+            return QColor(tokens.value(QLatin1String(token)).toString());
+        };
+        for (const char* ground : {"color.background.0", "color.background.1",
+                                   "color.background.2", "color.tile.well"}) {
+            for (const char* ink : {"color.text.primary", "color.text.secondary",
+                                    "color.accent", "color.accent.danger"}) {
+                QVERIFY2(contrastRatio(color(ink), color(ground)) >= 4.5, ink);
+            }
+        }
+        QVERIFY(contrastRatio(color("color.canon.keyOnInk"), color("color.canon.keyOn")) >= 4.5);
     }
 };
 

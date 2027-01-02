@@ -11,28 +11,21 @@ struct Mapping {
     const char* token;
     const char* set;
     const char* role;
-    // A role drawn over this much of the set's background: KDE has no border
-    // colors, so borders are a faint version of the text color.
-    double strength;
 };
 
 constexpr std::array kMappings{
-    Mapping{"color.background.app", "Window", "BackgroundNormal", 1.0},
-    Mapping{"color.background.0", "Window", "BackgroundNormal", 1.0},
-    Mapping{"color.background.1", "Button", "BackgroundNormal", 1.0},
-    Mapping{"color.background.2", "Window", "BackgroundAlternate", 1.0},
-    Mapping{"color.text.primary", "Window", "ForegroundNormal", 1.0},
-    Mapping{"color.text.secondary", "Window", "ForegroundInactive", 1.0},
-    Mapping{"color.text.label", "Window", "ForegroundInactive", 1.0},
-    Mapping{"color.border.subtle", "Window", "ForegroundNormal", 0.15},
-    Mapping{"color.border.strong", "Window", "ForegroundNormal", 0.30},
-    Mapping{"color.border.accent", "Window", "DecorationFocus", 1.0},
-    Mapping{"color.accent", "Selection", "BackgroundNormal", 1.0},
-    Mapping{"color.accent.bright", "Window", "DecorationHover", 1.0},
-    Mapping{"color.accent.dim", "Selection", "BackgroundNormal", 0.6},
-    Mapping{"color.slider.background", "Window", "ForegroundNormal", 0.25},
-    Mapping{"color.slider.foreground", "Selection", "BackgroundNormal", 1.0},
-    Mapping{"color.slider.handle", "Selection", "BackgroundNormal", 1.0},
+    Mapping{"color.background.app", "Window", "BackgroundNormal"},
+    Mapping{"color.background.0", "Window", "BackgroundNormal"},
+    Mapping{"color.background.1", "Button", "BackgroundNormal"},
+    Mapping{"color.background.2", "Window", "BackgroundAlternate"},
+    Mapping{"color.text.primary", "Window", "ForegroundNormal"},
+    Mapping{"color.text.secondary", "Window", "ForegroundInactive"},
+    Mapping{"color.text.label", "Window", "ForegroundInactive"},
+    Mapping{"color.border.accent", "Window", "DecorationFocus"},
+    Mapping{"color.accent", "Selection", "BackgroundNormal"},
+    Mapping{"color.accent.bright", "Window", "DecorationHover"},
+    Mapping{"color.slider.foreground", "Selection", "BackgroundNormal"},
+    Mapping{"color.slider.handle", "Selection", "BackgroundNormal"},
 };
 
 QColor parseColor(const QString& text)
@@ -116,7 +109,7 @@ PlasmaColorScheme PlasmaColorScheme::fromTokens(
         const QString key = QLatin1String(mapping.set) + QLatin1Char('/')
             + QLatin1String(mapping.role);
         const QColor value = tokenColor(QString::fromLatin1(mapping.token));
-        if (mapping.strength == 1.0 && value.isValid() && !scheme.m_colors.contains(key)) {
+        if (value.isValid() && !scheme.m_colors.contains(key)) {
             scheme.m_colors.insert(key, value);
         }
     }
@@ -151,24 +144,6 @@ bool PlasmaColorScheme::isDark() const
 {
     return color(QStringLiteral("Window"), QStringLiteral("BackgroundNormal"))
                .lightness() < 128;
-}
-
-QHash<QString, QColor> PlasmaColorScheme::tokens() const
-{
-    QHash<QString, QColor> result;
-    if (!isValid()) {
-        return result;
-    }
-    for (const Mapping& mapping : kMappings) {
-        const QString set = QString::fromLatin1(mapping.set);
-        const QColor value = color(set, QString::fromLatin1(mapping.role));
-        const QColor under =
-            color(QStringLiteral("Window"), QStringLiteral("BackgroundNormal"));
-        result.insert(QString::fromLatin1(mapping.token),
-                      mapping.strength < 1.0 ? blend(value, under, mapping.strength)
-                                             : value);
-    }
-    return result;
 }
 
 } // namespace AetherSDR

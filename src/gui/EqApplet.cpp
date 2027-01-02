@@ -13,6 +13,7 @@
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <cmath>
+#include "TileGlass.h"
 #include "core/ThemeManager.h"
 
 namespace AetherSDR {
@@ -46,7 +47,7 @@ protected:
         // 3/4 arc: gap at the bottom (6 o'clock), mirrored for "undo" look.
         // Qt angles: 0 = 3 o'clock, counter-clockwise positive, units 1/16 deg.
         // Start at 225 deg (7:30 position), sweep -270 deg (CW) to -45 deg (4:30).
-        QPen pen(QColor(0xc8, 0xd8, 0xe8), 1.5);
+        QPen pen(tileglass::glyph(this, QColor(0xc8, 0xd8, 0xe8)), 1.5);
         p.setPen(pen);
         p.drawArc(cx - r, cy - r, r * 2, r * 2, 225 * 16, -270 * 16);
 

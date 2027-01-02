@@ -1845,6 +1845,7 @@ set(GUI_SOURCES
     src/gui/MainWindow_Controllers.cpp
     src/gui/MainWindow_DspApplets.cpp
     src/gui/MainWindow_Menus.cpp
+    src/gui/MainWindow_Themes.cpp
     src/gui/MainWindow_Session.cpp
     src/gui/MainWindow_Shortcuts.cpp
     src/gui/MainWindow_ControlActions.cpp
@@ -2640,6 +2641,8 @@ add_library(aetherdesktop_support STATIC
     src/core/ShortcutManager.cpp
     src/core/ThemeManager.cpp
     src/core/ThemeSeedGenerated.cpp
+    src/core/KdeThemeDocument.cpp
+    src/core/KdeThemeFiles.cpp
     src/core/PlasmaColorScheme.cpp
     src/core/PlasmaSvgSanitizer.cpp
     src/core/PlasmaThemePackage.cpp

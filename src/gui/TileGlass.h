@@ -1,5 +1,6 @@
 #pragma once
 
+#include "core/ColorContrast.h"
 #include "core/ThemeManager.h"
 
 #include <QByteArray>
@@ -7,6 +8,8 @@
 #include <QPainter>
 #include <QPainterPath>
 #include <QWidget>
+
+#include <algorithm>
 
 // Painted parts of the docked applets on a theme with glass tiles: one whose
 // "applet" scope defines color.tile.*. Elsewhere each of them keeps its colors.
@@ -30,6 +33,46 @@ namespace AetherSDR::tileglass {
 {
     const bool has = !ThemeManager::instance().value(w, QStringLiteral("color.tile.okEdge")).isEmpty();
     return QByteArray(has ? "ok" : "good") + part;
+}
+
+// A color only KDE themes define (docs/theming/canonical-tokens.md), or
+// `otherwise`, the color every other theme uses.
+[[nodiscard]] inline QColor kde(const QWidget* w, const char* token, const QColor& otherwise)
+{
+    const QString own = ThemeManager::instance().value(w, QLatin1String(token));
+    return own.isEmpty() ? otherwise : QColor(own);
+}
+
+// Painted icons and labels on the applet's own ground.
+[[nodiscard]] inline QColor glyph(const QWidget* w, const QColor& otherwise)
+{
+    return kde(w, "color.glyph", otherwise);
+}
+
+// A fixed color that carries a meaning, such as a curve or a level. A KDE theme
+// may be light, so there it moves toward the theme's text until it stands out
+// by `floor`: 3 for lines and shapes, 4.5 for words.
+[[nodiscard]] inline QColor signal(const QWidget* w, const QColor& color, double floor = 3.0)
+{
+    const QColor ink = glyph(w, QColor());
+    if (!ink.isValid()) {
+        return color;
+    }
+    auto& theme = ThemeManager::instance();
+    const QColor ground = theme.color(w, QStringLiteral("color.tile.clear"));
+    const QColor well = theme.color(w, QStringLiteral("color.tile.well"));
+    QColor tried = color;
+    for (int step = 1; step <= 20; ++step) {
+        if (std::min(contrastRatio(tried, ground), contrastRatio(tried, well)) >= floor) {
+            break;
+        }
+        const auto mixed = [share = step / 20.0f](float from, float to) {
+            return from + (to - from) * share;
+        };
+        tried = QColor::fromRgbF(mixed(color.redF(), ink.redF()), mixed(color.greenF(), ink.greenF()),
+                                 mixed(color.blueF(), ink.blueF()), color.alphaF());
+    }
+    return tried;
 }
 
 [[nodiscard]] inline QColor faded(QColor color, double alpha)

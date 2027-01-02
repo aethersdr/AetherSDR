@@ -65,6 +65,7 @@
 #include <cmath>
 #include <utility>
 #include "core/VersionNumber.h"
+#include "TileGlass.h"
 #include "core/ThemeManager.h"
 
 namespace AetherSDR {
@@ -390,6 +391,19 @@ TitleBar::TitleBar(QWidget* parent)
     audio->setContentsMargins(0, 0, 0, 0);
     audio->setSpacing(8);
     markDragHandle(audioCluster);   // the reserved timer band keeps the open-hand cursor
+
+    m_txLabel = new QLabel(tr("TX"));
+    m_txLabel->setObjectName(QStringLiteral("titleBarTxIndicator"));
+    m_txLabel->setAccessibleName(tr("Transmitting"));
+    ThemeManager::instance().applyStyleSheet(
+        m_txLabel,
+        QStringLiteral(
+            "QLabel { background: {{color.tx.solid|color.accent.danger}};"
+            " color: {{color.tx.solidInk|#ffffff}}; font-size: 12px; font-weight: bold;"
+            " border-radius: 3px; padding: 2px 8px; }"));
+    m_txLabel->setVisible(false);
+    markDragHandle(m_txLabel);
+    audio->addWidget(m_txLabel);
 
     m_otherTxLabel = new QLabel();
     ThemeManager::instance().applyStyleSheet(
@@ -742,6 +756,7 @@ void TitleBar::setTransmitting(bool active)
     if (m_brand) {
         m_brand->setTransmitting(active);
     }
+    m_txLabel->setVisible(m_minimalMode && active);
     invalidateBackdrop();
 }
 
@@ -1928,31 +1943,39 @@ void TitleBar::showFeatureRequestDialogImpl()
     dlg->setBodyLayoutMargins(QMargins(16, 16, 16, 16),
                               QMargins(16, 14, 16, 16));
 
-    auto* header = new QLabel(
-        "<h3 style='color:#c8d8e8;'>AI-Assisted Issue Reporter</h3>"
-        "<p style='color:#8090a0;'>Use any AI assistant to write a detailed bug report or feature request.</p>"
-        "<ol style='color:#c8d8e8;'>"
-        "<li><b>Choose your AI</b> below — prompt is copied to your clipboard</li>"
-        "<li><b>Paste the prompt</b> into the AI chat</li>"
-        "<li><b>Describe your idea</b> — edit the [bracketed] section</li>"
-        "<li><b>Copy the AI's output</b> and click <b>Submit Your Idea</b></li>"
-        "</ol>");
+    auto* header = new QLabel(dlg);
+    const auto writeHeader = [header] {
+        const QColor ink = tileglass::glyph(header, QColor(0xc8, 0xd8, 0xe8));
+        const QColor quiet = tileglass::signal(header, QColor(0x80, 0x90, 0xa0), 4.5);
+        header->setText(QStringLiteral(
+            "<h3 style='color:%1;'>AI-Assisted Issue Reporter</h3>"
+            "<p style='color:%2;'>Use any AI assistant to write a detailed bug report or feature request.</p>"
+            "<ol style='color:%1;'>"
+            "<li><b>Choose your AI</b> below — prompt is copied to your clipboard</li>"
+            "<li><b>Paste the prompt</b> into the AI chat</li>"
+            "<li><b>Describe your idea</b> — edit the [bracketed] section</li>"
+            "<li><b>Copy the AI's output</b> and click <b>Submit Your Idea</b></li>"
+            "</ol>").arg(ink.name(), quiet.name()));
+    };
+    writeHeader();
+    connect(&ThemeManager::instance(), &ThemeManager::themeChanged, header, writeHeader);
     header->setWordWrap(true);
     vbox->addWidget(header);
 
     // Status label — shows after provider selected
     auto* statusLabel = new QLabel;
-    statusLabel->setStyleSheet("QLabel { color: #20c060; font-size: 11px; font-weight: bold; }");
+    ThemeManager::instance().applyStyleSheet(statusLabel,
+        "QLabel { color: {{color.status.good|#20c060}}; font-size: 11px; font-weight: bold; }");
     statusLabel->setAlignment(Qt::AlignCenter);
     statusLabel->hide();
     vbox->addWidget(statusLabel);
 
     // AI provider buttons
     const QString btnStyle =
-        "QPushButton { background: #1a2a3a; border: 1px solid #304050; "
-        "border-radius: 3px; color: #c8d8e8; font-size: 12px; font-weight: bold; "
+        "QPushButton { background: {{color.key.ground|#1a2a3a}}; border: 1px solid {{color.key.edge|#304050}}; "
+        "border-radius: 3px; color: {{color.key.ink|#c8d8e8}}; font-size: 12px; font-weight: bold; "
         "padding: 6px 12px; }"
-        "QPushButton:hover { background: #203040; }";
+        "QPushButton:hover { background: {{color.key.hover|#203040}}; }";
     const auto glassOrFlat = [btnStyle] { return keySheet(btnStyle, 12, QStringLiteral("6px 12px")); };
 
     auto* btnRow1 = new QHBoxLayout;
@@ -1999,9 +2022,9 @@ void TitleBar::showFeatureRequestDialogImpl()
 
     auto* bugBtn = new QPushButton("Report a Bug", dlg);
     applyCanonSheet(bugBtn, [] {
-        return keySheet(QStringLiteral("QPushButton { background: #cc4040; color: {{color.text.primary}}; font-weight: bold; "
+        return keySheet(QStringLiteral("QPushButton { background: {{color.tx.solid|#cc4040}}; color: {{color.tx.solidInk|color.text.primary}}; font-weight: bold; "
         "border-radius: 4px; padding: 8px 20px; font-size: 13px; }"
-        "QPushButton:hover { background: #dd5050; }"), 13, QStringLiteral("8px 20px"), GlassKey::Danger);
+        "QPushButton:hover { background: {{color.tx.solid|#dd5050}}; }"), 13, QStringLiteral("8px 20px"), GlassKey::Danger);
     });
     connect(bugBtn, &QPushButton::clicked, dlg, [dlg] {
         QDesktopServices::openUrl(QUrl(
@@ -2134,6 +2157,7 @@ void TitleBar::setMinimalMode(bool on)
     if (m_appMenuBtn) m_appMenuBtn->setVisible(!on);
     else if (m_menuBar) m_menuBar->setVisible(!on);
     if (m_brand) m_brand->setVisible(!on);
+    m_txLabel->setVisible(on && m_transmitting);
     refreshUpdateBadge();
     // The radio strip stays, compacted to the active tab: its dot is the
     // radio-link indicator now, and minimal mode is exactly when an operator

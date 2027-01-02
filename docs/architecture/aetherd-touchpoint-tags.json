@@ -1,4 +1,10 @@
 {
+ "core/ColorContrast.h": {
+  "tag": "ui-support",
+  "note": "WCAG contrast math for theme colors (RFC #8394) — pure functions, no radio state.",
+  "split": "",
+  "confidence": "high"
+ },
  "core/RemoteSession.h": {
   "tag": "universal",
   "note": "isRemoteRadioSession(): whether a session is remote (WAN, routed, or a radio at a tailnet address), shared by the connection panel and RadioModel for the Radio Setup IP gate, network-quality thresholds, NTP gate, discovery socket and low-bandwidth default. Reads only RadioInfo's core-profile address and isRouted; no protocol message, no vendor ties.",

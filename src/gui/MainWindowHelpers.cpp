@@ -112,6 +112,25 @@ QString formatCategorySeqErrors(const ReceiveStreamStats::Counters& stats,
         .arg(stats.lossPercent(category), 0, 'f', 2);
 }
 
+// The tooltips below are written in fixed colors for a dark ground. A KDE theme
+// has its own ground and text.
+QString tooltipHtml(QString html)
+{
+    const auto& theme = ThemeManager::instance();
+    if (theme.value(QStringLiteral("color.glyph")).isEmpty()) {
+        return html;
+    }
+    const auto use = [&html, &theme](const char* fixed, const char* token) {
+        html.replace(QLatin1String(fixed), theme.color(QLatin1String(token)).name());
+    };
+    use("#102131", "color.background.1");
+    use("#c8d8e8", "color.text.primary");
+    use("#8aa8c0", "color.text.secondary");
+    use("#ffc000", "color.status.warning");
+    use("#30c030", "color.status.good");
+    return html;
+}
+
 QString networkTooltipSection(const QString& title)
 {
     return QStringLiteral(
@@ -273,7 +292,7 @@ QString buildNetworkTooltip(const RadioModel& model,
         "</td>"
         "</tr>"
         "</table></body></html>");
-    return html;
+    return tooltipHtml(html);
 }
 
 // ─── TNF tooltip ─────────────────────────────────────────────────────────────
@@ -312,16 +331,18 @@ QString formatTnfDepth(int depthDb)
 QString buildTnfTooltip(const TnfModel& tnfModel)
 {
     QString html = QStringLiteral(
-        "<html><body style='white-space:nowrap;'>"
+        "<html><body%1 style='white-space:nowrap;'>"
         "<div style='font-size:10pt; font-weight:600; color:#c8d8e8; margin-bottom:5px;'>"
         "Tracking Notch Filters — click to toggle"
-        "</div>");
+        "</div>")
+        .arg(ThemeManager::instance().value(QStringLiteral("color.glyph")).isEmpty()
+                 ? QString() : QStringLiteral(" bgcolor='#102131'"));
 
     if (tnfModel.tnfs().isEmpty()) {
         html += QStringLiteral(
             "<div style='color:#8aa8c0;'>No TNF filters exist.</div>"
             "</body></html>");
-        return html;
+        return tooltipHtml(html);
     }
 
     QVector<TnfEntry> filters;
@@ -372,7 +393,7 @@ QString buildTnfTooltip(const TnfModel& tnfModel)
     }
 
     html += QStringLiteral("</table></body></html>");
-    return html;
+    return tooltipHtml(html);
 }
 
 // ─── Memory / passive spot ID math ───────────────────────────────────────────

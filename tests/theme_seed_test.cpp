@@ -32,6 +32,7 @@
 #include <QApplication>
 #include <QColor>
 #include <QDir>
+#include <QFile>
 #include <QStandardPaths>
 #include <QStringList>
 #include <QWidget>
@@ -82,6 +83,8 @@ int main(int argc, char** argv)
                 QStandardPaths::GenericConfigLocation)
             + QStringLiteral("/AetherSDR");
         QDir(sandboxAppDir).removeRecursively();
+        // The computer's own Plasma color schemes are themes too (RFC #8394).
+        qputenv("XDG_DATA_DIRS", QFile::encodeName(sandboxAppDir));
     }
 
     if (qEnvironmentVariableIsEmpty("QT_QPA_PLATFORM")) {

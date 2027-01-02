@@ -11,6 +11,7 @@
 #include <QSignalBlocker>
 #include <QFrame>
 #include <QPainter>
+#include "TileGlass.h"
 #include "core/ThemeManager.h"
 #include "core/TxKeyingMarker.h"
 #include "ShortcutActionMarker.h"
@@ -39,7 +40,7 @@ protected:
         QPushButton::paintEvent(ev);
         QPainter p(this);
         p.setRenderHint(QPainter::Antialiasing);
-        p.setBrush(isDown() ? QColor(0, 0, 0) : QColor(0xc8, 0xd8, 0xe8));
+        p.setBrush(isDown() ? tileglass::kde(this, "color.canon.tabOnInk", QColor(0, 0, 0)) : tileglass::glyph(this, QColor(0xc8, 0xd8, 0xe8)));
         p.setPen(Qt::NoPen);
         const int cx = width() / 2, cy = height() / 2;
         QPolygon tri;

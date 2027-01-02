@@ -703,9 +703,9 @@ void ThemeEditorDialog::onRenameThemeClicked()
     const QPointer<ThemeEditorDialog> self(this);
     auto& tm = ThemeManager::instance();
     const QString current = tm.activeTheme();
-    if (tm.isBuiltInTheme(current)) {
+    if (tm.isReadOnlyTheme(current)) {
         showNotice(this, QStringLiteral("Cannot rename"),
-            QStringLiteral("\"%1\" is a built-in theme and can't be renamed. "
+            QStringLiteral("\"%1\" is a built-in or KDE theme and can't be renamed. "
                            "Use Save As… to create an editable copy under a "
                            "different name first.").arg(current));
         return;
@@ -833,17 +833,17 @@ void ThemeEditorDialog::onDeleteThemeClicked()
     const QPointer<ThemeEditorDialog> self(this);
     auto& tm = ThemeManager::instance();
     const QString current = tm.activeTheme();
-    if (tm.isBuiltInTheme(current)) {
+    if (!tm.isRemovableTheme(current)) {
         showNotice(this, QStringLiteral("Cannot delete"),
-            QStringLiteral("\"%1\" is a built-in theme and can't be deleted.").arg(current));
+            QStringLiteral("\"%1\" belongs to AetherSDR or to Plasma and can't be deleted.").arg(current));
         return;
     }
     const bool confirmed = confirmDestructive(this,
         QStringLiteral("Delete theme"),
         QStringLiteral("Permanently delete \"%1\"?").arg(current),
-        QStringLiteral("The theme file at %1 will be removed. "
+        QStringLiteral("Its file in %1 will be removed. "
                        "The active theme will switch to AetherSDR 2027.")
-            .arg(userThemesDir() + QDir::separator() + current + QStringLiteral(".json")),
+            .arg(userThemesDir()),
         QStringLiteral("Delete"));
     if (!self || !confirmed) {
         return;
@@ -893,9 +893,9 @@ void ThemeEditorDialog::onSaveAsClicked()
     }
 
     // Built-in names are reserved. User themes can be overwritten.
-    if (tm.isBuiltInTheme(name)) {
+    if (tm.isReadOnlyTheme(name)) {
         showNotice(this, QStringLiteral("Reserved name"),
-            QStringLiteral("\"%1\" is a built-in theme name and can't be used.")
+            QStringLiteral("\"%1\" is the name of a built-in or KDE theme and can't be used.")
                 .arg(name));
         return;
     }
@@ -925,7 +925,7 @@ void ThemeEditorDialog::onSaveAsBeforeCommit()
     const QPointer<ThemeEditorDialog> self(this);
     auto& tm = ThemeManager::instance();
     const QString current = tm.activeTheme();
-    if (!tm.isBuiltInTheme(current)) {
+    if (!tm.isReadOnlyTheme(current)) {
         // Race / stale signal — nothing to fork, just complete the
         // commit directly.
         m_tokenEditor->completeDeferredCommit();
@@ -936,7 +936,7 @@ void ThemeEditorDialog::onSaveAsBeforeCommit()
     bool ok = false;
     const QString name = promptText(this,
         QStringLiteral("Save Theme As"),
-        QStringLiteral("\"%1\" is a built-in theme and can't be modified "
+        QStringLiteral("\"%1\" is a built-in or KDE theme and can't be modified "
                        "directly. Save your changes as a new theme:")
             .arg(current),
         suggestion, QStringLiteral("Save"), &ok).trimmed();
@@ -956,9 +956,9 @@ void ThemeEditorDialog::onSaveAsBeforeCommit()
 
     // Disallow accidentally writing to another built-in or overwriting
     // an existing user theme without confirmation.
-    if (tm.isBuiltInTheme(name)) {
+    if (tm.isReadOnlyTheme(name)) {
         showNotice(this, QStringLiteral("Reserved name"),
-            QStringLiteral("\"%1\" is a built-in theme name and can't be used.")
+            QStringLiteral("\"%1\" is the name of a built-in or KDE theme and can't be used.")
                 .arg(name));
         return;
     }

@@ -87,7 +87,7 @@ protected:
                 const float env = std::exp(-decayK * t);
                 path.lineTo(x, midY + tailAmp * env * std::sin(freq * (x - wetStart)));
             }
-            p.setPen(QPen(QColor("#c060e0"), 1.6));
+            p.setPen(QPen(tileglass::signal(this, QColor("#c060e0")), 1.6));
             p.drawPath(path);
         }
 
@@ -98,7 +98,7 @@ protected:
             const float reflLen  = std::min(spacing * 0.85f, w * 0.10f);
             const float dampStep = 1.0f - m_damping * 0.45f;
             float amp = m_mix * maxAmp * 0.75f;
-            p.setPen(QPen(QColor("#ffd070"), 1.4));
+            p.setPen(QPen(tileglass::signal(this, QColor("#ffd070")), 1.4));
             for (int i = 0; i < nRefl; ++i) {
                 const float startX = wetStart + i * spacing;
                 const float endX   = std::min(startX + reflLen, w - 2.0f);

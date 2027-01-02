@@ -550,7 +550,7 @@ protected:
                 peakX = qBound(barX + 1, peakX, barX + barW - 2);
             }
             if (peakX > barX && peakX < barX + barW - 1) {
-                p.setPen(QPen(QColor(0xff, 0xff, 0xff), kPeakMarkerW));
+                p.setPen(QPen(AetherSDR::tileglass::glyph(this, QColor(0xff, 0xff, 0xff)), kPeakMarkerW));
                 p.drawLine(peakX, barY + 1, peakX, barY + barH - 2);
             }
         }
@@ -577,8 +577,8 @@ protected:
             const auto& tick = m_ticks[i];
             float tf = (tick.value - m_min) / (m_max - m_min);
             int tx = barX + static_cast<int>(tf * barW);
-            QColor tickColor = (tick.value >= m_redStart) ? QColor(0xcc, 0x33, 0x33)
-                             : (tick.value >= m_yellowStart) ? m_cautionColor
+            QColor tickColor = (tick.value >= m_redStart) ? AetherSDR::tileglass::signal(this, QColor(0xcc, 0x33, 0x33), 4.5)
+                             : (tick.value >= m_yellowStart) ? AetherSDR::tileglass::signal(this, m_cautionColor, 4.5)
                              : normalTickColor;
             p.setPen(tickColor);
             const int tw = fm.horizontalAdvance(tick.label);
@@ -603,7 +603,7 @@ protected:
         lblFont.setPixelSize(qMax(6, qRound(10 * m_metricScale)));
         lblFont.setBold(true);
         p.setFont(lblFont);
-        p.setPen(QColor(0xff, 0xff, 0xff));
+        p.setPen(AetherSDR::tileglass::glyph(this, QColor(0xff, 0xff, 0xff)));
         const QFontMetrics lfm(lblFont);
         int labelW = lfm.horizontalAdvance(m_label);
         p.drawText((w - labelW) / 2, barY + barH / 2 + lfm.ascent() / 2 - 1, m_label);
@@ -1059,7 +1059,7 @@ protected:
         f.setPixelSize(10);
         f.setBold(true);
         p.setFont(f);
-        p.setPen(QColor(0xc8, 0xd8, 0xe8));
+        p.setPen(AetherSDR::tileglass::glyph(this, QColor(0xc8, 0xd8, 0xe8)));
         p.drawText(0, barY + barH / 2 + QFontMetrics(f).ascent() / 2, m_label);
 
         // Bar background
@@ -1077,7 +1077,7 @@ protected:
                        AetherSDR::tileglass::color(this, "accent", QColor(0x00, 0xb4, 0xd8)));
 
         // Value text
-        p.setPen(QColor(0xc8, 0xd8, 0xe8));
+        p.setPen(AetherSDR::tileglass::glyph(this, QColor(0xc8, 0xd8, 0xe8)));
         const QString valText = QString::number(m_value);
         const QFontMetrics fm(f);
         p.drawText(w - valueW, barY + barH / 2 + fm.ascent() / 2, valText);

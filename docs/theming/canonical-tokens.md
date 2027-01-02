@@ -402,6 +402,21 @@ Message boxes, text prompts and other plain `QDialog`s are dressed from the
 AetherRX and Terrain Analysis have the same glass in Default Light, in the
 scopes `canon/aetherRx` and `canon/terrainAnalysis`.
 
+### KDE themes (RFC #8394)
+
+`kdeThemeDocument()` in `src/core/KdeThemeDocument.cpp` builds these themes from a KDE color scheme when they load. It also defines `color.tile.*`, `color.canon.key*` and `color.menu.*`, which stylesheets otherwise replace with a fixed dark color. Only KDE themes define the tokens below; name each with the color the built-in themes use, such as `{{color.status.off|#404858}}`. Where AetherSDR 2027 has a glass color of its own, name all three: `{{color.decode.ground|color.tile.clear|color.background.0}}`.
+
+| Token | Use |
+|---|---|
+| `color.tx.solid`, `.solidInk` | the transmit indicator: always our red with white text |
+| `color.status.on`, `.off`, `.unavailable` | a word in the status bar that is on, off or can't be used |
+| `color.status.value`, `.good`, `.warning`, `.danger`, `.separator` | status bar readings and the dots between them |
+| `color.canon.tabOnInk` | text on `color.canon.tabOn` |
+| `color.flag.badge` | an unlit badge on the VFO flag |
+| `color.glyph` | icons and labels an applet paints itself; read it with `tileglass::glyph()`, and pass fixed curve and level colors through `tileglass::signal()` |
+| `color.key.ground`, `.hover`, `.edge`, `.ink`, `.inkSoft`, `.selected` | small keys and lists that are a fixed dark color in the built-in themes |
+| `color.decode.ground`, `.ink`, `.own` | the CW and RTTY decoder panes, dark in every theme |
+
 ### Slice indicators
 
 | Token | Canonical | Notes |

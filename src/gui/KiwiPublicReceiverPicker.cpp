@@ -1,4 +1,5 @@
 #include "KiwiPublicReceiverPicker.h"
+#include "core/ThemeManager.h"
 
 #include <QDateTime>
 #include <QDialogButtonBox>
@@ -88,7 +89,7 @@ KiwiPublicReceiverPicker::KiwiPublicReceiverPicker(QWidget* parent)
     outer->addWidget(m_table, 1);
 
     m_status = new QLabel(tr("Loading public receivers…"));
-    m_status->setStyleSheet("QLabel { color: #8ea8c0; }");
+    ThemeManager::instance().applyStyleSheet(m_status, "QLabel { color: {{color.status.value|#8ea8c0}}; }");
     outer->addWidget(m_status);
 
     auto* buttons = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel);

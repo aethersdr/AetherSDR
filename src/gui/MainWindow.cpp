@@ -5412,7 +5412,8 @@ void MainWindow::showQuickAddMemoryDialog(const QString& preferredPanId)
     root->addWidget(freqLabel);
 
     auto* summaryLabel = new QLabel(summaryText, &dialog);
-    summaryLabel->setStyleSheet("QLabel { color: #70879b; font-size: 11px; }");
+    ThemeManager::instance().applyStyleSheet(
+        summaryLabel, "QLabel { color: {{color.status.value|#70879b}}; font-size: 11px; }");
     root->addWidget(summaryLabel);
 
     auto* buttonRow = new QHBoxLayout;
@@ -6273,13 +6274,8 @@ void MainWindow::buildUI()
         "QWidget#statusBarContainer, QWidget#statusBarContainer > QWidget { background: transparent; }"
         "QLabel { background: transparent; }");
 
-    const QString valStyle  = "QLabel { color: #8aa8c0; font-size: 21px; }";
-    const QString sepStyle  = "QLabel { color: #304050; font-size: 21px; }";
-    const QString greyInd   = "QLabel { color: #404858; font-weight: bold; font-size: 21px; }";
-    const QString greenInd  = "QLabel { color: #00e060; font-weight: bold; font-size: 21px; }";
-    const QString redInd    = "QLabel { color: #e04040; font-weight: bold; font-size: 21px; }";
-    const QString greyIndLg = "QLabel { color: #404858; font-weight: bold; font-size: 24px; }";
-    const QString greenIndLg= "QLabel { color: #00e060; font-weight: bold; font-size: 24px; }";
+    const QString sepStyle  = "QLabel { color: {{color.status.separator|#304050}}; font-size: 21px; }";
+    const QString greyIndLg = "QLabel { color: {{color.status.off|#404858}}; font-weight: bold; font-size: 24px; }";
     // Tab, Return/Enter and the accessible Press action reach the same action
     // as a click (#6257, docs/a11y.md interactive-QLabel rule). On/off
     // indicators are checkable, so their state is not colour alone.
@@ -6299,7 +6295,7 @@ void MainWindow::buildUI()
 
     auto addSep = [&]() -> QLabel* {
         auto* sep = new QLabel(" · ");
-        sep->setStyleSheet(sepStyle);
+        ThemeManager::instance().applyStyleSheet(sep, sepStyle);
         hbox->addWidget(sep);
         return sep;
     };
@@ -6363,7 +6359,7 @@ void MainWindow::buildUI()
     hbox->addSpacing(8);
 
     m_tnfIndicator = new QLabel("TNF");
-    m_tnfIndicator->setStyleSheet(greyIndLg);
+    ThemeManager::instance().applyStyleSheet(m_tnfIndicator, greyIndLg);
     m_tnfIndicator->setCursor(Qt::PointingHandCursor);
     m_tnfIndicator->setToolTip(buildTnfTooltip(m_radioModel.tnfModel()));
     m_tnfIndicator->setAccessibleName(QStringLiteral("Tracking notch filters"));
@@ -6381,7 +6377,7 @@ void MainWindow::buildUI()
             this, [updateTnfTooltip](int) { updateTnfTooltip(); });
 
     m_cwxIndicator = new QLabel("CWX");
-    m_cwxIndicator->setStyleSheet(greyIndLg);
+    ThemeManager::instance().applyStyleSheet(m_cwxIndicator, greyIndLg);
     m_cwxIndicator->setCursor(Qt::PointingHandCursor);
     m_cwxIndicator->setToolTip("CW Keyer — click to toggle");
     m_cwxIndicator->setAccessibleName(QStringLiteral("CW keyer"));
@@ -6391,7 +6387,7 @@ void MainWindow::buildUI()
 
 #ifdef AETHER_ASR_ENABLED
     m_asrIndicator = new QLabel("ASR");
-    m_asrIndicator->setStyleSheet(greyIndLg);
+    ThemeManager::instance().applyStyleSheet(m_asrIndicator, greyIndLg);
     m_asrIndicator->setCursor(Qt::PointingHandCursor);
     m_asrIndicator->setToolTip("Speech-to-text (Copy Assist) — click to toggle");
     m_asrIndicator->setAccessibleName(QStringLiteral("Speech-to-text (Copy Assist)"));
@@ -6403,7 +6399,7 @@ void MainWindow::buildUI()
     m_dvkIndicator = new QLabel("DVK");
     m_dvkIndicator->setObjectName(QStringLiteral("dvkIndicator"));
     m_dvkIndicator->setAccessibleName(QStringLiteral("Digital Voice Keyer"));
-    m_dvkIndicator->setStyleSheet(greyIndLg);
+    ThemeManager::instance().applyStyleSheet(m_dvkIndicator, greyIndLg);
     m_dvkIndicator->setCursor(Qt::PointingHandCursor);
     m_dvkIndicator->setToolTip(dvkIndicatorTooltip(DvkIndicatorBlocker::None));
     m_dvkIndicator->setAccessibleDescription(dvkIndicatorTooltip(DvkIndicatorBlocker::None));
@@ -6412,7 +6408,7 @@ void MainWindow::buildUI()
     hbox->addWidget(m_dvkIndicator);
 
     m_fdxIndicator = new QLabel("FDX");
-    m_fdxIndicator->setStyleSheet(greyIndLg);
+    ThemeManager::instance().applyStyleSheet(m_fdxIndicator, greyIndLg);
     m_fdxIndicator->setCursor(Qt::PointingHandCursor);
     m_fdxIndicator->setToolTip("Full Duplex — RX stays active during TX (click to toggle)");
     m_fdxIndicator->setAccessibleName(QStringLiteral("Full duplex"));
@@ -6616,9 +6612,9 @@ void MainWindow::buildUI()
             }
 #endif
             if (cpuPct >= 0.0) {
-                QString color = "#8aa8c0";
-                if (cpuPct >= 80.0) color = "#e05050";
-                else if (cpuPct >= 50.0) color = "#f0c040";
+                QString color = "{{color.status.value|#8aa8c0}}";
+                if (cpuPct >= 80.0) color = "{{color.status.danger|#e05050}}";
+                else if (cpuPct >= 50.0) color = "{{color.status.warning|#f0c040}}";
                 m_cpuLabel->setText(QString("CPU: %1%").arg(cpuPct, 0, 'f', 1));
                 applyStatusBarCompactLabelStyle(m_cpuLabel, color);
             }
@@ -6876,7 +6872,8 @@ void MainWindow::buildUI()
     m_txIndicator->setAccessibleDescription("Click to send key up, PTT off, Tune off, and MOX off.");
     m_txIndicator->installEventFilter(this);
     keyboardOperable(m_txIndicator);
-    m_txIndicator->setStyleSheet("QLabel { color: rgba(255,255,255,128); font-weight: bold; font-size: 21px; }");
+    ThemeManager::instance().applyStyleSheet(m_txIndicator,
+        "QLabel { color: {{color.status.off|#80ffffff}}; font-weight: bold; font-size: 21px; }");
     hbox->addWidget(m_txIndicator);
 
     addSep();
@@ -7498,7 +7495,8 @@ void MainWindow::onConnectionStateChanged(bool connected)
         m_pgxlContainer->setVisible(false);
         m_pgxlSeparator->setVisible(false);
         updateStatusBarMinimumWidth();
-        m_txIndicator->setStyleSheet("QLabel { color: rgba(255,255,255,128); font-weight: bold; font-size: 21px; }");
+        ThemeManager::instance().applyStyleSheet(m_txIndicator,
+        "QLabel { color: {{color.status.off|#80ffffff}}; font-weight: bold; font-size: 21px; }");
         m_txIndicator->setText("TX");
         m_connPanel->setStatusText(
             terminalConnectionFailure
@@ -11151,9 +11149,9 @@ void MainWindow::updateToolsMenuState()
 
 void MainWindow::updateKeyerAvailability()
 {
-    static const QString kActive   = "QLabel { color: #00b4d8; font-weight: bold; font-size: 24px; }";
-    static const QString kAvail    = "QLabel { color: #404858; font-weight: bold; font-size: 24px; }";
-    static const QString kDisabled = "QLabel { color: #252530; font-weight: bold; font-size: 24px; }";
+    static const QString kActive   = "QLabel { color: {{color.status.on|#00b4d8}}; font-weight: bold; font-size: 24px; }";
+    static const QString kAvail    = "QLabel { color: {{color.status.off|#404858}}; font-weight: bold; font-size: 24px; }";
+    static const QString kDisabled = "QLabel { color: {{color.status.unavailable|#252530}}; font-weight: bold; font-size: 24px; }";
 
     // QWidget::setStyleSheet() does not compare before it acts — it unpolishes
     // and repolishes the widget every call. This function is no longer reached
@@ -11163,8 +11161,9 @@ void MainWindow::updateKeyerAvailability()
     // labels restyled per second for no change is cheap but pointless, so the
     // rewrite is skipped when the sheet already matches.
     const auto setIndicatorStyle = [](QLabel* label, const QString& sheet) {
-        if (label && label->styleSheet() != sheet) {
-            label->setStyleSheet(sheet);
+        auto& theme = ThemeManager::instance();
+        if (label && label->styleSheet() != theme.resolveFor(label, sheet)) {
+            theme.applyStyleSheet(label, sheet);
         }
     };
 
