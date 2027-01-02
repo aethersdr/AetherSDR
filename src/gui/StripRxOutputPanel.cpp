@@ -335,10 +335,10 @@ StripRxOutputPanel::StripRxOutputPanel(AudioEngine* engine, QWidget* parent, Sta
             "}"
             "QPushButton:hover { color: {{color.text.primary}}; }"
             "QPushButton:checked {"
-            "  background: {{color.toggle.footer.success.background.checked}}; color: {{color.accent.success}};"
-            "  border: 1px solid {{color.accent.success}};"
+            "  background: {{color.key.on|color.toggle.footer.success.background.checked}}; color: {{color.key.onInk|color.accent.success}};"
+            "  border: 1px solid {{color.key.onEdge|color.accent.success}};"
             "}"
-            "QPushButton:checked:hover { background: {{color.toggle.footer.success.background.hover}}; }";
+            "QPushButton:checked:hover { background: {{color.key.on|color.toggle.footer.success.background.hover}}; }";
 
         auto* col = new QVBoxLayout;
         col->setContentsMargins(0, 0, 0, 0);

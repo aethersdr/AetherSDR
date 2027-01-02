@@ -3,6 +3,7 @@
 #include "CanonMessageBox.h"
 #include "FramelessResizer.h"
 #include "ModemChrome.h"
+#include "RoundedMenu.h"
 #include "ScopedChildWidget.h"
 
 #include "core/NetRecurrence.h"
@@ -115,7 +116,13 @@ QString netSchedulerSheet()
             " background: {{color.canon.tabOn|color.canon.cyan}}; }"
             "QMenu::item:disabled { color: {{color.control.unavailable}}; }"
             "QMenu::separator { height: 1px; margin: 4px 8px;"
-            " background: {{color.canon.line}}; }");
+            " background: {{color.canon.line}}; }")
+        // On glass, the same table as in the other windows.
+        + (glassMenus() ? QStringLiteral(
+            "QTableWidget { background: {{color.canon.nested}};"
+            " border: 1px solid {{color.canon.line}}; border-radius: 6px; }"
+            "QHeaderView { background: transparent; }"
+            "QHeaderView::section { color: {{color.canon.cyan}}; background: transparent; }") : QString());
 }
 
 // A notice with one OK button, for the window's errors and empty results.

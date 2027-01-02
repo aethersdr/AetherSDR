@@ -1,7 +1,10 @@
 #pragma once
 
+#include "core/ThemeManager.h"
+
 #include <QColor>
 #include <QImage>
+#include <QString>
 #include <array>
 
 namespace AetherSDR::BasemapStyle {
@@ -17,6 +20,19 @@ inline constexpr float kBlueWeight = 0.0722F;
 inline QColor nightColor(const QColor& background)
 {
     return background.darker(150);
+}
+
+// The mandatory OpenStreetMap credit. Qt's own link blue reads only on a light
+// ground, so a dark one takes the accent. Rich text keeps the color it was
+// built with: set it again when the theme changes.
+inline QString osmCredit(const QWidget* label)
+{
+    const auto& theme = ThemeManager::instance();
+    const QString style = theme.color(label, QStringLiteral("color.background.1")).lightness() < 128
+        ? QStringLiteral(" style=\"color:%1\"").arg(theme.color(label, QStringLiteral("color.canon.cyan")).name())
+        : QString();
+    return QStringLiteral("© <a href=\"https://www.openstreetmap.org/copyright\"%1>OpenStreetMap</a> contributors")
+        .arg(style);
 }
 
 inline QImage darkImage(const QImage& original, const QColor& background,

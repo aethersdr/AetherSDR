@@ -64,7 +64,7 @@ BandStackPanel::BandStackPanel(QWidget* parent)
 
     static const char* kSmallBtnStyle =
         "QPushButton { background: {{color.tile.key|#1a2a3a}}; border: 1px solid {{color.tile.keyEdge|#304050}}; "
-        "border-radius: 3px; color: {{color.tile.inkSoft|#8aa8c0}}; font-size: 13px; font-weight: bold; "
+        "border-radius: {{sizing.key.radius|3}}px; color: {{color.tile.inkSoft|#8aa8c0}}; font-size: 13px; font-weight: bold; "
         "padding: 0px; margin: 0px; }"
         "QPushButton:hover { background: {{color.tile.keyHover|#203040}}; color: {{color.tile.ink|#c8d8e8}}; }";
 
@@ -79,7 +79,7 @@ BandStackPanel::BandStackPanel(QWidget* parent)
     m_addButton = new QPushButton("+", this);
     m_addButton->setFixedSize(26, 26);
     AetherSDR::ThemeManager::instance().applyStyleSheet(m_addButton, "QPushButton { background: {{color.tile.key|color.background.1}}; border: 1px solid {{color.tile.keyEdge|color.background.2}}; "
-        "border-radius: 3px; color: {{color.text.secondary}}; font-size: 16px; font-weight: bold; "
+        "border-radius: {{sizing.key.radius|3}}px; color: {{color.text.secondary}}; font-size: 16px; font-weight: bold; "
         "padding: 0px; margin: 0px; }"
         "QPushButton:hover { background: {{color.tile.keyHover|color.background.1}}; color: {{color.text.primary}}; }");
     m_addButton->setToolTip("Save current frequency as a bookmark");

@@ -1,4 +1,6 @@
 #include "NetReminderBanner.h"
+#include "GlassGround.h"
+#include "RoundedMenu.h"
 #include "core/ThemeManager.h"
 
 #include <QFontMetrics>
@@ -33,15 +35,31 @@ NetReminderBanner::NetReminderBanner(QWidget* parent)
     auto* textCol = new QVBoxLayout();
     textCol->setSpacing(2);
     auto& theme = ThemeManager::instance();
-    connect(&theme, &ThemeManager::themeChanged, this, [this] { update(); });
+    const auto followTheme = [this] {
+        const bool glass = glassMenus();
+        theme::setContainer(this, glass ? QStringLiteral("applet/netReminder") : QString());   // where the glass keys are
+        ThemeManager::instance().applyStyleSheet(this, glass ? QStringLiteral(
+            "#NetReminderBanner > QLabel { background: transparent; }"
+            "#NetReminderBanner > QPushButton { background: {{color.tile.key|color.background.1}}; color: {{color.tile.keyInk|color.text.primary}};"
+            " border: 1px solid {{color.tile.keyEdge|color.border.strong}}; border-radius: {{sizing.key.radius|4}}px; font-weight: {{style.keyWeight|400}}; padding: 3px 10px; }"
+            "#NetReminderBanner > QPushButton:hover { background: {{color.tile.keyHover|color.background.2}}; }"
+            "#NetReminderBanner > QPushButton:default { border-color: {{color.tile.accent|color.border.accent}}; }"
+            "#NetReminderBanner > QPushButton:focus { border: 2px solid {{color.canon.ink|color.text.primary}}; padding: 2px 9px; }"
+            "#NetReminderBanner > QPushButton:disabled { color: {{color.tile.off|color.text.disabled}}; border-color: {{color.tile.line|color.border.subtle}}; }")
+                                                         : QString());
+        // Again, now in this theme's scope.
+        ThemeManager::instance().applyStyleSheet(m_headline, QStringLiteral(
+            "QLabel { font-weight: 600; font-size: 13px; color: {{color.menu.ink|color.text.primary}}; }"));
+        ThemeManager::instance().applyStyleSheet(m_detail, QStringLiteral(
+            "QLabel { color: {{color.text.secondary}}; font-size: 11px; }"));
+        update();
+    };
     m_headline = new QLabel(this);
     m_headline->setTextFormat(Qt::PlainText);
-    theme.applyStyleSheet(m_headline, QStringLiteral(
-        "QLabel { font-weight: 600; font-size: 13px; color: {{color.text.primary}}; }"));
     m_headline->setWordWrap(true);
     m_detail = new QLabel(this);
-    theme.applyStyleSheet(m_detail, QStringLiteral(
-        "QLabel { color: {{color.text.secondary}}; font-size: 11px; }"));
+    connect(&theme, &ThemeManager::themeChanged, this, followTheme);
+    followTheme();
     textCol->addWidget(m_headline);
     textCol->addWidget(m_detail);
     root->addLayout(textCol, 1);
@@ -87,6 +105,16 @@ void NetReminderBanner::showReminder(const QString& netId, const QString& headli
     }
     adjustSize();
     anchorToParent();
+    // Clear corners on glass. Only while hidden: the surface type needs a new window.
+    if (const bool glass = glassMenus(); !isVisible() && glass != testAttribute(Qt::WA_TranslucentBackground)) {
+        setAttribute(Qt::WA_TranslucentBackground, glass);
+        if (!glass) {
+            setAttribute(Qt::WA_NoSystemBackground, false);   // the line above set it too
+        }
+        if (testAttribute(Qt::WA_WState_Created)) {
+            GlassGround::dropWindow(this);
+        }
+    }
     show();
     raise();
 }
@@ -106,11 +134,18 @@ void NetReminderBanner::paintEvent(QPaintEvent* event)
     QPainter p(this);
     p.setRenderHint(QPainter::Antialiasing);
     const auto& theme = ThemeManager::instance();
-    QColor bg = theme.color(this, QStringLiteral("color.background.app"));
-    bg.setAlpha(248);
-    p.setBrush(bg);
-    p.setPen(QPen(theme.color(this, QStringLiteral("color.border.strong")), 1));
-    p.drawRoundedRect(rect().adjusted(0, 0, -1, -1), 10, 10);
+    if (glassMenus()) {
+        // The menus' glass: dark enough to read over a signal.
+        p.setBrush(theme.brush(this, QStringLiteral("color.menu.glass"), rect()));
+        p.setPen(QPen(theme.color(this, QStringLiteral("color.menu.edge")), 1));
+        p.drawRoundedRect(QRectF(rect()).adjusted(0.5, 0.5, -0.5, -0.5), 10, 10);
+    } else {
+        QColor bg = theme.color(this, QStringLiteral("color.background.app"));
+        bg.setAlpha(248);
+        p.setBrush(bg);
+        p.setPen(QPen(theme.color(this, QStringLiteral("color.border.strong")), 1));
+        p.drawRoundedRect(rect().adjusted(0, 0, -1, -1), 10, 10);
+    }
     QFrame::paintEvent(event);
 }
 

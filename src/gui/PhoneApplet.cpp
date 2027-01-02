@@ -30,7 +30,7 @@ public:
         setFlat(false);
         setFixedSize(22, 22);
         AetherSDR::ThemeManager::instance().applyStyleSheet(this, "QPushButton { background: {{color.tile.key|color.background.1}}; border: 1px solid {{color.tile.keyEdge|color.background.1}}; "
-            "border-radius: 3px; padding: 0; margin: 0; min-width: 0; min-height: 0; }"
+            "border-radius: {{sizing.key.radius|3}}px; font-weight: {{style.keyWeight|400}}; padding: 0; margin: 0; min-width: 0; min-height: 0; }"
             "QPushButton:hover { background: {{color.tile.keyHover|color.background.1}}; }"
             "QPushButton:pressed { background: {{color.tile.on|color.accent}}; }");
     }
@@ -72,13 +72,13 @@ static const QString kBlueActive =
 
 static const QString kBtnBase =
     "QPushButton { background-color: {{color.tile.key|#1a2a3a}}; color: {{color.tile.keyInk|#c8d8e8}}; "
-    "border: 1px solid {{color.tile.keyEdge|#205070}}; border-radius: 3px; font-size: 11px; "
+    "border: 1px solid {{color.tile.keyEdge|#205070}}; border-radius: {{sizing.key.radius|3}}px; font-size: 11px; "
     "font-weight: bold; padding: 2px 4px; }";
 
 // Small step button style (< > for filter cut)
 static const QString kStepBtnStyle =
     "QPushButton { background-color: {{color.tile.key|#1a2a3a}}; color: {{color.tile.keyInk|#c8d8e8}}; "
-    "border: 1px solid {{color.tile.keyEdge|#205070}}; border-radius: 2px; font-size: 11px; "
+    "border: 1px solid {{color.tile.keyEdge|#205070}}; border-radius: {{sizing.key.radius|2}}px; font-size: 11px; "
     "font-weight: bold; padding: 0px; }";
 
 // ── PhoneApplet ──────────────────────────────────────────────────────────────

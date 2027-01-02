@@ -1,4 +1,6 @@
 #include "DxClusterStartupCommandsDialog.h"
+#include "CanonIndicators.h"
+#include "GlassKeys.h"
 #include "core/AppSettings.h"
 #include "ScopedChildWidget.h"
 
@@ -61,20 +63,24 @@ DxClusterStartupCommandsDialog::DxClusterStartupCommandsDialog(
     btnRow->addStretch();
 
     auto* cancelBtn = new QPushButton("Cancel");
-    AetherSDR::ThemeManager::instance().applyStyleSheet(cancelBtn, "QPushButton { background: {{color.canon.key|color.background.1}}; color: {{color.text.primary}}; "
-        "border: 1px solid {{color.background.2}}; border-radius: 3px;"
+    applyCanonSheet(cancelBtn, [] {
+        return keySheet(QStringLiteral("QPushButton { background: {{color.canon.key|color.background.1}}; color: {{color.text.primary}}; "
+        "border: 1px solid {{color.background.2}}; border-radius: {{sizing.key.radius|3}}px; font-weight: {{style.keyWeight|400}};"
         " padding: 6px 16px; font-size: 11px; }"
-        "QPushButton:hover { background: {{color.canon.key|color.background.1}}; border-color: {{color.accent.dim}}; }");
+        "QPushButton:hover { background: {{color.canon.key|color.background.1}}; border-color: {{color.accent.dim}}; }"), 11, QStringLiteral("6px 16px"));
+    });
     connect(cancelBtn, &QPushButton::clicked, this, &QDialog::reject);
     btnRow->addWidget(cancelBtn);
 
     auto* okBtn = new QPushButton("OK");
     okBtn->setDefault(true);
-    AetherSDR::ThemeManager::instance().applyStyleSheet(okBtn, "QPushButton { background: {{color.canon.keyLit|color.accent}}; color: {{color.background.0}}; font-weight: bold;"
+    applyCanonSheet(okBtn, [] {
+        return keySheet(QStringLiteral("QPushButton { background: {{color.canon.keyLit|color.accent}}; color: {{color.background.0}}; font-weight: bold;"
         " border: 1px solid {{color.accent.dim}}; border-radius: 3px;"
         " padding: 6px 16px; font-size: 11px; }"
         "QPushButton:hover { background: {{color.canon.keyLit|color.accent.bright}}; }"
-        "QPushButton:default { border: 2px solid #00f0ff; }");
+        "QPushButton:default { border: 2px solid #00f0ff; }"), 11, QStringLiteral("6px 16px"), GlassKey::Main);
+    });
     connect(okBtn, &QPushButton::clicked, this, &QDialog::accept);
     btnRow->addWidget(okBtn);
 

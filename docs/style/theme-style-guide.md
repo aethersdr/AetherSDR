@@ -53,8 +53,9 @@ applets are glass on AetherSDR 2027 through `color.tile.*` in the `applet` scope
 every theme. Painted parts use `TileGlass.h`. These use the same tokens from scopes of their own: the stage
 editors (`applet/editor`), CWX (`applet/cwx`), the band stack (`applet/bandStack`), the noise reduction
 pop-ups (`applet/dspPopup`), messages over the panadapter (`applet/message`), the station name
-(`applet/station`), the voice keyer (`applet/dvk`) and the title bar's radios list (`applet/radios`, only
-where menus are glass). A stage editor creates a `StageEditorGlass` first in its constructor. A window that is
+(`applet/station`), the voice keyer (`applet/dvk`) and, only where menus are glass, the title bar's radios
+list (`applet/radios`), the net reminder (`applet/netReminder`) and the Wideband Bandscope's graph
+(`applet/bandscope`). A stage editor creates a `StageEditorGlass` first in its constructor. A window that is
 hidden and shown again calls `GlassGround::remakeWindow()` when the theme changes, and one whose plain
 ground is not `color.background.0` names it with `setPlainGround()`. Right-click menus and plain
 dialogs take the glass by themselves. A call to `QColorDialog::getColor` passes

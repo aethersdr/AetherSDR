@@ -3369,6 +3369,8 @@ void MainWindow::sendPanDimensionsToRadio(const QString& panId,
             m_radioModel.setReceiveHeight(currentPan, ypix);
             swGuard->prepareForFftPixelScaleChange();
             swGuard->setEncoderYPixels(ypix);
+            // A later echo of this height no longer counts as a change.
+            markProfileLoadPanDimensionsReady(panId, ypix);
         };
 
         if (updateLocalDecoderImmediately) {

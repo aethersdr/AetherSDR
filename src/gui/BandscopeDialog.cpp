@@ -1,6 +1,8 @@
 #include "BandscopeDialog.h"
 
 #include "ClientEqFftAnalyzer.h"
+#include "RoundedMenu.h"
+#include "TileGlass.h"
 #include "core/ThemeManager.h"
 #include "core/backends/IRadioBackend.h"
 #include "core/backends/RadioCapabilities.h"
@@ -74,7 +76,13 @@ BandscopeTrace::BandscopeTrace(QWidget* parent)
         QStringLiteral("color.text.secondary"),
     });
     // A stylesheet-painted widget gets this for free; a painted one must ask.
-    connect(&tm, &ThemeManager::themeChanged, this, qOverload<>(&QWidget::update));
+    const auto followTheme = [this] {
+        // Where the glass tiles' colors are. Other themes keep the dialog's own scope.
+        theme::setContainer(this, glassMenus() ? QStringLiteral("applet/bandscope") : QString());
+        update();
+    };
+    connect(&tm, &ThemeManager::themeChanged, this, followTheme);
+    followTheme();
 }
 
 void BandscopeTrace::setFrame(const QVector<float>& binsDb, double sampleRateHz)
@@ -98,7 +106,9 @@ void BandscopeTrace::paintEvent(QPaintEvent*)
     const auto& theme = ThemeManager::instance();
 
     const QRectF r = QRectF(rect());
-    p.fillRect(r, theme.color(this, QStringLiteral("color.background.spectrum")));
+    if (!tileglass::drawWell(p, this, r)) {
+        p.fillRect(r, theme.color(this, QStringLiteral("color.background.spectrum")));
+    }
 
     // Room on the left for the dB labels and below for the MHz labels.
     const QRectF plot = r.adjusted(44, 10, -10, -20);
@@ -156,7 +166,8 @@ void BandscopeTrace::drawTrace(QPainter& p, const QRectF& plot) const
         return;
 
     const auto& theme = ThemeManager::instance();
-    const QColor trace = theme.color(this, QStringLiteral("color.spectrum.trace"));
+    const QColor trace = tileglass::color(this, "accent",
+                                          theme.color(this, QStringLiteral("color.spectrum.trace")));
 
     const double span = double(kTopDb - kBottomDb);
     const auto yOf = [&](float db) {

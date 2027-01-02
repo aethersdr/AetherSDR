@@ -1333,6 +1333,7 @@ set(CORE_SOURCES
     src/core/TxLinearitySettings.cpp # owned config object, "TxLinearity" root key
     src/core/terrain/TerrainAnalysis.cpp
     src/core/terrain/TerrainElevationSource.cpp
+    src/core/terrain/TerrainAntennaModel.cpp
     src/core/terrain/TerrainFullWave.cpp
     src/core/terrain/TerrainProfileFile.cpp
     src/core/terrain/TerrainSettings.cpp
@@ -2014,6 +2015,7 @@ set(GUI_SOURCES
     src/gui/PersistentDialog.cpp
     src/gui/GlassGround.cpp
     src/gui/GlassMenus.cpp
+    src/gui/GlassControls.cpp
     src/gui/GlassPopups.cpp
     src/gui/AetherLabWidget.cpp
     src/gui/CanonWindow.cpp

@@ -403,7 +403,7 @@ QToolButton {
     color: {{color.canon.keyInk|color.canon.cyan}};
     background: {{color.canon.key|color.canon.control}};
     border: 1px solid {{color.canon.lineHi}};
-    border-radius: 4px;
+    border-radius: {{sizing.key.radius|4}}px;
     padding: 7px 14px;
     font-weight: 600;
 }
@@ -755,6 +755,7 @@ int installedWaveformTypeBadgeWidth(const QLabel* label,
 QWidget* makeEmptyWaveformsState(QWidget* parent = nullptr)
 {
     auto* state = new QWidget(parent);
+    state->setObjectName(QStringLiteral("WaveformListEmpty"));
     state->setAccessibleName(QObject::tr("No radio waveforms installed"));
     auto* layout = new QVBoxLayout(state);
     layout->setContentsMargins(12, 18, 12, 18);
@@ -852,7 +853,7 @@ QProgressBar {
 QProgressBar::chunk { background: {{color.brand.gradient}}; border-radius: 3px; }
 QPushButton {
     color: {{color.canon.keyInk|color.canon.cyan}}; background: {{color.canon.key|color.canon.control}};
-    border: 1px solid {{color.canon.lineHi}}; border-radius: 4px; padding: 6px 16px; font-weight: bold;
+    border: 1px solid {{color.canon.lineHi}}; border-radius: {{sizing.key.radius|4}}px; padding: 6px 16px; font-weight: bold;
 }
 QPushButton:hover { background: {{color.canon.key|color.canon.nested}}; color: {{color.canon.aqua}}; }
 QPushButton:focus { border-color: {{color.canon.aqua}}; }
@@ -912,7 +913,11 @@ WaveformsDialog::WaveformsDialog(RadioModel* model, QWidget* parent)
     FramelessResizer::install(this);
     bodyWidget()->setObjectName(QStringLiteral("waveformsBody"));
     applyCanonSheet(bodyWidget(), [] {
-        return QString::fromLatin1(kWaveformsDialogStyle) + canonIndicatorRules();
+        return QString::fromLatin1(kWaveformsDialogStyle) + canonIndicatorRules()
+            // The main window's sheet would fill the list on glass.
+            + (glassMenus() ? QStringLiteral(
+                "QScrollArea > QWidget, QWidget#WaveformList, QWidget#WaveformListEmpty { background: transparent; }")
+                            : QString());
     });
 
     auto* root = new QVBoxLayout(bodyWidget());
@@ -1420,6 +1425,7 @@ WaveformsDialog::WaveformsDialog(RadioModel* model, QWidget* parent)
     scroll->setFrameShape(QFrame::NoFrame);
 
     m_listContainer = new QWidget;
+    m_listContainer->setObjectName(QStringLiteral("WaveformList"));
     m_listLayout = new QVBoxLayout(m_listContainer);
     m_listLayout->setSpacing(4);
     m_listLayout->setContentsMargins(0, 0, 0, 0);

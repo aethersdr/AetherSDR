@@ -1,4 +1,6 @@
 #include "PanLayoutDialog.h"
+#include "CanonIndicators.h"
+#include "GlassKeys.h"
 #include "GlassGround.h"
 
 #include <QVBoxLayout>
@@ -208,9 +210,11 @@ void PanLayoutDialog::buildUI(int maxPans, const QString& currentLayout)
 
     auto* cancelBtn = new QPushButton("Cancel");
     cancelBtn->setFixedWidth(80);
-    AetherSDR::ThemeManager::instance().applyStyleSheet(cancelBtn, "QPushButton { background: {{color.canon.key|color.background.2}}; border: 1px solid {{color.background.2}}; "
-        "border-radius: 3px; color: {{color.text.primary}}; font-size: 11px; padding: 4px; }"
-        "QPushButton:hover { background: {{color.canon.key|color.background.1}}; }");
+    applyCanonSheet(cancelBtn, [] {
+        return keySheet(QStringLiteral("QPushButton { background: {{color.canon.key|color.background.2}}; border: 1px solid {{color.background.2}}; "
+        "border-radius: {{sizing.key.radius|3}}px; font-weight: {{style.keyWeight|400}}; color: {{color.text.primary}}; font-size: 11px; padding: 4px; }"
+        "QPushButton:hover { background: {{color.canon.key|color.background.1}}; }"), 11, QStringLiteral("4px"));
+    });
     connect(cancelBtn, &QPushButton::clicked, this, &QDialog::reject);
     vbox->addWidget(cancelBtn, 0, Qt::AlignCenter);
 }

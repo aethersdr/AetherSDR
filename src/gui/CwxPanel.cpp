@@ -191,7 +191,7 @@ void CwxBubble::paintEvent(QPaintEvent*)
 
 static const char* kBtnStyle =
     "QPushButton { background: {{color.tile.key|#1a2a3a}}; border: 1px solid {{color.tile.keyEdge|#304050}}; "
-    "border-radius: 3px; color: {{color.tile.keyInk|#c8d8e8}}; font-size: 11px; font-weight: bold; "
+    "border-radius: {{sizing.key.radius|3}}px; color: {{color.tile.keyInk|#c8d8e8}}; font-size: 11px; font-weight: bold; "
     "padding: 4px 10px; }"
     "QPushButton:checked { background: {{color.tile.on|#00b4d8}}; color: {{color.tile.onInk|#000000}}; border: 1px solid {{color.tile.onEdge|#00d4f8}}; }"
     "QPushButton:hover { background: {{color.tile.keyHover|#203040}}; }";
@@ -276,7 +276,7 @@ CwxPanel::CwxPanel(CwxModel* model, QWidget* parent)
     m_dxCallClearBtn->setToolTip(tr("Clear the DX call"));
     m_dxCallClearBtn->setFixedWidth(20);
     AetherSDR::ThemeManager::instance().applyStyleSheet(m_dxCallClearBtn, "QPushButton { background: {{color.tile.key|color.background.1}}; color: {{color.text.secondary}}; border: 1px solid {{color.tile.keyEdge|color.background.2}}; "
-        "border-radius: 2px; font-size: 9px; font-weight: bold; padding: 2px; }");
+        "border-radius: {{sizing.key.radius|2}}px; font-size: 9px; font-weight: bold; padding: 2px; }");
     titleLayout->addWidget(m_dxCallClearBtn);
     vbox->addWidget(titleRow);
 
@@ -781,7 +781,7 @@ void CwxPanel::buildSetupView()
         label->setFixedWidth(28);
         label->setSizePolicy(QSizePolicy::Fixed, QSizePolicy::Expanding);
         AetherSDR::ThemeManager::instance().applyStyleSheet(label, "QPushButton { background: {{color.tile.key|color.background.1}}; border: 1px solid {{color.tile.keyEdge|color.background.2}}; "
-            "border-radius: 2px; color: {{color.text.primary}}; font-size: 10px; font-weight: bold; "
+            "border-radius: {{sizing.key.radius|2}}px; color: {{color.text.primary}}; font-size: 10px; font-weight: bold; "
             "padding: 2px; }"
             "QPushButton:hover { background: {{color.tile.keyHover|color.background.1}}; }");
         macroGrid->addWidget(label, i, 0);

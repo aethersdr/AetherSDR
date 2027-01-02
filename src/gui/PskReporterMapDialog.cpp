@@ -242,7 +242,7 @@ QToolButton {
     color: {{color.canon.keyInk|color.canon.cyan}};
     background: {{color.canon.key|color.canon.control}};
     border: 1px solid {{color.canon.lineHi}};
-    border-radius: 4px;
+    border-radius: {{sizing.key.radius|4}}px;
     padding: 5px 12px;
     font-weight: 600;
 }
@@ -1405,7 +1405,7 @@ PskReporterMapDialog::PskReporterMapDialog(AudioEngine* audioEngine,
     statusBar->setObjectName(QStringLiteral("pskReporterStatusBar"));
     statusBar->setAccessibleName(tr("PSK Reporter status"));
     ThemeManager::instance().applyStyleSheet(statusBar, QStringLiteral(
-        "QFrame#pskReporterStatusBar { background: {{color.background.1}};"
+        "QFrame#pskReporterStatusBar { background: {{color.canon.glass.clear|color.background.1}};"
         " border-top: 1px solid {{color.border.subtle}}; }"));
     auto* footerLayout = new QVBoxLayout(statusBar);
     footerLayout->setContentsMargins(6, 4, 6, 4);

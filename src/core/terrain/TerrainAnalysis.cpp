@@ -1,5 +1,6 @@
 #include "core/terrain/TerrainAnalysis.h"
 
+#include "core/terrain/TerrainAntennaModel.h"
 #include "core/terrain/TerrainFullWave.h"
 
 #include <algorithm>
@@ -32,6 +33,7 @@ struct AntennaShape {
     double fieldGain;
 };
 
+// OpenHFTA's antennas.
 AntennaShape antennaShape(TerrainAntenna antenna)
 {
     switch (antenna) {
@@ -42,27 +44,9 @@ AntennaShape antennaShape(TerrainAntenna antenna)
     case TerrainAntenna::Yagi5: return {55.0, 2.985};
     case TerrainAntenna::Yagi6: return {50.0, 3.548};
     case TerrainAntenna::Yagi8: return {45.0, 3.981};
+    default: break;
     }
     return {90.0, 1.281};
-}
-
-// Elevation shape of each antenna in free space, as a power of the cosine with
-// the given half-power width. A dipole seen broadside is uniform.
-double elementShape(TerrainAntenna antenna, double angle)
-{
-    double widthDeg = 0.0;
-    switch (antenna) {
-    case TerrainAntenna::Dipole: return 1.0;
-    case TerrainAntenna::Yagi2: widthDeg = 120.0; break;
-    case TerrainAntenna::Yagi3: widthDeg = 100.0; break;
-    case TerrainAntenna::Yagi4: widthDeg = 90.0; break;
-    case TerrainAntenna::Yagi5: widthDeg = 80.0; break;
-    case TerrainAntenna::Yagi6: widthDeg = 72.0; break;
-    case TerrainAntenna::Yagi8: widthDeg = 62.0; break;
-    }
-    const double power = std::log(std::numbers::sqrt2 / 2.0)
-        / std::log(std::cos(widthDeg / 2.0 * kRadPerDeg));
-    return std::pow(std::max(0.0, std::cos(angle)), power);
 }
 
 // The UTD transition function F(x) for x >= 0: a series for small x, linear
@@ -143,7 +127,6 @@ public:
     Solver(const TerrainRequest& request, const std::atomic<bool>* cancelled)
         : m_cancelled(cancelled)
         , m_lossy(request.model == TerrainModel::LossyGround)
-        , m_antenna(request.antenna)
         , m_elements(request.elements)
         , m_lambda(kLightFtMhz / request.frequencyMhz)
         , m_k(kTwoPi / m_lambda)
@@ -153,6 +136,9 @@ public:
         const AntennaShape shape = antennaShape(request.antenna);
         m_patternScale = 60.0 / shape.beamwidthDeg;
         m_elementGain = shape.fieldGain / std::sqrt(static_cast<double>(m_elements.size()));
+        if (m_lossy) {
+            m_sources = terrainAntennaSources(request);
+        }
         buildProfile(request.profile);
         m_isEdge.assign(m_points.size(), false);
         m_direct.assign(m_elements.size(), std::vector<Direct>(m_points.size()));
@@ -194,12 +180,18 @@ private:
     double slope(std::size_t i) const { return std::atan2(dh(i), dx(i)); }
     double height(std::size_t i) const { return m_points[i].heightFt; }
     double elementHeight(std::size_t e) const { return height(0) + m_elements[e].heightFt; }
-    double elementPhase(std::size_t e) const { return m_elements[e].outOfPhase ? kPi : 0.0; }
-    double elementField(double angle) const
+    // Path phase is counted as +ks here, so the antenna's enters conjugated.
+    double elementPhase(std::size_t e, double angle) const
     {
-        const double shape = m_lossy ? elementShape(m_antenna, angle)
-                                     : std::cos(angle * m_patternScale);
-        return shape * m_elementGain;
+        if (m_lossy) {
+            return -std::arg(m_sources[e].field(angle));
+        }
+        return m_elements[e].outOfPhase ? kPi : 0.0;
+    }
+    double elementField(std::size_t e, double angle) const
+    {
+        return m_lossy ? std::abs(m_sources[e].field(angle))
+                       : std::cos(angle * m_patternScale) * m_elementGain;
     }
 
     // Points that differ in height by less than an eighth of a wavelength from
@@ -400,7 +392,8 @@ private:
                     return;
                 }
                 scanEdge(i, Wedge(slope(i), slope(i + 1), direct.angle), direct.slantFt,
-                         elementField(direct.angle), direct.slantFt * m_k + elementPhase(e), true);
+                         elementField(e, direct.angle),
+                         direct.slantFt * m_k + elementPhase(e, direct.angle), true);
             }
         }
     }
@@ -432,11 +425,11 @@ private:
                         continue;
                     }
                     const Wedge wedge(slope(first), slope(first + 1), direct.angle);
-                    const double phase = direct.slantFt * m_k + elementPhase(e);
+                    const double phase = direct.slantFt * m_k + elementPhase(e, direct.angle);
                     const Polar d = diffraction(wedge, m_lossy ? direct.slantFt : phase / m_k,
                                                 wedge.aroundAngle(angle));
                     wave += std::polar(1.0, phase - d.phase)
-                        * (d.magnitude * elementField(direct.angle));
+                        * (d.magnitude * elementField(e, direct.angle));
                 }
                 if (wave != Complex{}) {
                     scanEdge(second, Wedge(slope(second), slope(second + 1), angle),
@@ -468,8 +461,8 @@ private:
         double angle = launch;
         double h = elementHeight(e);
         double next = h;
-        double amplitude = elementField(launch);
-        double phase = elementPhase(e);
+        double amplitude = elementField(e, launch);
+        double phase = elementPhase(e, launch);
         for (std::size_t i = 1; i < m_points.size(); ++i) {
             next = h + std::tan(angle) * dx(i);
             if (next > height(i)) {
@@ -602,10 +595,10 @@ private:
             rayAngle = aim;
             return EdgeSearch::NotReached;
         }
-        const double phase = m_k * slantFt + elementPhase(e)
+        const double phase = m_k * slantFt + elementPhase(e, aim)
             + (m_lossy ? totalReflectionPhase : reflectionPhase);
         scanEdge(edge, Wedge(slope(edge), slope(edge + 1), arrival), slantFt,
-                 elementField(aim) * (m_lossy ? strength : 1.0), phase, false);
+                 elementField(e, aim) * (m_lossy ? strength : 1.0), phase, false);
         return EdgeSearch::Diffracted;
     }
 
@@ -627,8 +620,8 @@ private:
 
     const std::atomic<bool>* m_cancelled;
     bool m_lossy;
-    TerrainAntenna m_antenna;
     std::vector<TerrainAntennaElement> m_elements;
+    std::vector<FullWaveSource> m_sources;
     double m_lambda;
     double m_k;
     Complex m_soil;
@@ -657,12 +650,8 @@ std::optional<TerrainPattern> fullWavePattern(const TerrainRequest& request,
     wave.frequencyMhz = request.frequencyMhz;
     wave.ground = request.ground;
     wave.earthCurvature = request.earthCurvature;
-    wave.elementPattern = [antenna = request.antenna](double angle) {
-        return elementShape(antenna, angle);
-    };
-    for (const TerrainAntennaElement& element : request.elements) {
-        wave.sources.push_back({element.heightFt, element.outOfPhase ? -1.0 : 1.0});
-    }
+    wave.verticalPolarization = isVerticalAntenna(request.antenna);
+    wave.sources = terrainAntennaSources(request);
     for (std::size_t i = kFirst; i < TerrainPattern::kAngles; ++i) {
         wave.anglesDegrees.push_back(TerrainPattern::angleDegrees(i));
     }
@@ -670,12 +659,10 @@ std::optional<TerrainPattern> fullWavePattern(const TerrainRequest& request,
     if (!field) {
         return std::nullopt;
     }
-    const double gain = antennaShape(request.antenna).fieldGain
-        / std::sqrt(static_cast<double>(request.elements.size()));
     TerrainPattern result;
     result.gainDbi.fill(kFloorDb);
     for (std::size_t i = kFirst; i < TerrainPattern::kAngles; ++i) {
-        result.gainDbi[i] = 20.0 * std::log10(std::max((*field)[i - kFirst] * gain, 1e-4));
+        result.gainDbi[i] = 20.0 * std::log10(std::max((*field)[i - kFirst], 1e-4));
     }
     return result;
 }
@@ -705,9 +692,15 @@ bool isValidTerrainRequest(const TerrainRequest& request)
     if (highest - lowest > kTerrainMaxReliefFt) {
         return false;
     }
+    if (isVerticalAntenna(request.antenna)
+        && (request.elements.size() != 1 || request.model != TerrainModel::FullWave)) {
+        return false;
+    }
+    const bool onGround = request.antenna == TerrainAntenna::VerticalOnGround;
     if (request.elements.empty() || request.elements.size() > kTerrainMaxElements
-        || !std::ranges::all_of(request.elements, [](const TerrainAntennaElement& element) {
-               return std::isfinite(element.heightFt) && element.heightFt > 0.0
+        || !std::ranges::all_of(request.elements, [onGround](const TerrainAntennaElement& element) {
+               return std::isfinite(element.heightFt)
+                   && (onGround ? element.heightFt == 0.0 : element.heightFt > 0.0)
                    && element.heightFt <= kTerrainMaxElementFt;
            })) {
         return false;

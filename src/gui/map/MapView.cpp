@@ -1,6 +1,8 @@
 #include "MapView.h"
 #include "BasemapStyle.h"
 #include "RadarCoverageItem.h"
+#include "gui/CanonIndicators.h"
+#include "gui/RoundedMenu.h"
 #include "DarkBasemapLayer.h"
 #include "MapProviderNetworkAccessManager.h"
 #include "CityLightsItem.h"
@@ -328,8 +330,7 @@ MapView::MapView(QWidget* parent, ViewportMode viewportMode)
     m_map->addItem(m_markerLayer);
 
     // Mandatory attribution per the OSM tile usage policy.
-    m_attribution = new QLabel(
-        QStringLiteral("© <a href=\"https://www.openstreetmap.org/copyright\">OpenStreetMap</a> contributors"), this);
+    m_attribution = new QLabel(this);
     m_attribution->setObjectName(QStringLiteral("flatMapAttribution"));
     m_attribution->setOpenExternalLinks(true);
     updateAttributionStyle();
@@ -942,7 +943,7 @@ void MapView::setDetailedAttributionVisible(bool visible)
 
 void MapView::updateMapAttribution()
 {
-    QString text = QStringLiteral("© <a href=\"https://www.openstreetmap.org/copyright\">OpenStreetMap</a> contributors");
+    QString text = BasemapStyle::osmCredit(m_attribution);
     if (m_detailedAttributionVisible && m_cityLightsVisible) {
         text += QStringLiteral(" · Lights: NASA/GSFC, 2016");
     }
@@ -965,8 +966,7 @@ void MapView::updateAttributionStyle()
             " color: {{color.text.primary}};"
             " border: 1px solid {{color.border.subtle}};"
             " border-radius: 4px; padding: 4px 6px; font-size: 10px; }"));
-    m_attribution->adjustSize();
-    layoutOverlayButtons();
+    updateMapAttribution();   // its link color follows the theme
 }
 
 void MapView::rebuildPaths()
@@ -1136,13 +1136,23 @@ QToolButton* MapView::makeOverlayButton(const QString& text, const QString& tip)
     btn->setFixedSize(30, 30);
     btn->setCursor(Qt::ArrowCursor);
     btn->setFocusPolicy(Qt::NoFocus);  // keep arrow/+/- keys on the map
-    btn->setStyleSheet(QStringLiteral(
-        "QToolButton {"
-        "  background-color: rgba(40, 40, 40, 200);"
-        "  color: white; border: 1px solid rgba(255,255,255,60);"
-        "  border-radius: 4px; font-size: 16px; font-weight: bold; }"
-        "QToolButton:hover { background-color: rgba(70, 70, 70, 220); }"
-        "QToolButton:pressed { background-color: rgba(20, 20, 20, 220); }"));
+    applyCanonSheet(btn, [] {
+        const QString shape = QStringLiteral(
+            "QToolButton { border-radius: 4px; font-size: 16px; font-weight: bold; }");
+        if (glassMenus()) {
+            // The dark glass of AetherTX's keys: the clear one is unreadable on a map.
+            return shape + QStringLiteral(
+                "QToolButton { background: {{color.canon.keyOnDark}}; color: {{color.canon.keyInk}};"
+                " border: 1px solid {{color.canon.keyEdge}}; }"
+                "QToolButton:hover { background: {{color.canon.keyBottom}}; color: {{color.canon.keyOnInk}}; }"
+                "QToolButton:pressed { background: {{color.canon.keyOnDark}}; }");
+        }
+        return shape + QStringLiteral(
+            "QToolButton { background-color: rgba(40, 40, 40, 200); color: white;"
+            " border: 1px solid rgba(255,255,255,60); }"
+            "QToolButton:hover { background-color: rgba(70, 70, 70, 220); }"
+            "QToolButton:pressed { background-color: rgba(20, 20, 20, 220); }");
+    });
     btn->raise();
     return btn;
 }

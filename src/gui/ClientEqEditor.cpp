@@ -161,7 +161,7 @@ ClientEqEditor::ClientEqEditor(AudioEngine* engine, QWidget* parent)
             "Toggle off to resume normal decay.");
         AetherSDR::ThemeManager::instance().applyStyleSheet(peakHoldBtn, "QPushButton {"
             "  background: {{color.tile.key|color.background.0}}; color: {{color.text.primary}};"
-            "  border: 1px solid {{color.tile.keyEdge|color.background.1}}; border-radius: 3px;"
+            "  border: 1px solid {{color.tile.keyEdge|color.background.1}}; border-radius: {{sizing.key.radius|3}}px;"
             "  padding: 2px 12px; font-size: 11px; font-weight: bold;"
             "}"
             "QPushButton:hover { background: {{color.tile.keyHover|color.background.1}}; }"
@@ -214,7 +214,7 @@ ClientEqEditor::ClientEqEditor(AudioEngine* engine, QWidget* parent)
         resetBtn->setToolTip("Reset all bands to default values");
         AetherSDR::ThemeManager::instance().applyStyleSheet(resetBtn, "QPushButton {"
             "  background: {{color.tile.key|color.background.0}}; color: {{color.text.primary}};"
-            "  border: 1px solid {{color.tile.keyEdge|color.background.1}}; border-radius: 3px;"
+            "  border: 1px solid {{color.tile.keyEdge|color.background.1}}; border-radius: {{sizing.key.radius|3}}px;"
             "  padding: 2px 12px; font-size: 11px; font-weight: bold;"
             "}"
             "QPushButton:hover { background: {{color.tile.keyHover|color.background.1}}; }"

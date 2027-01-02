@@ -2,6 +2,7 @@
 
 #include "CanonIndicators.h"
 #include "CanonScrollBarStyle.h"
+#include "RoundedMenu.h"
 #include "FramelessResizer.h"
 #include "TxLinearityReportView.h"
 #include "core/ThemeManager.h"
@@ -505,6 +506,8 @@ TxLinearityReportDialog::TxLinearityReportDialog(QWidget* parent)
         "QPushButton:checked { color: {{color.canon.keyOnInk|color.canon.onAccent}}; background: {{color.canon.keyOn|color.canon.cyan}};"
         " border-color: {{color.canon.cyan}}; }"
         "QPushButton:focus { border: 2px solid {{color.canon.ink}}; padding: 3px 11px; }")
+        // The main window's sheet would fill the pages on glass.
+        + (glassMenus() ? QStringLiteral("QStackedWidget, QScrollArea > QWidget { background: transparent; }") : QString())
         + canonScrollBarRules(); });
     auto* col = new QVBoxLayout(bodyWidget());
     col->setContentsMargins(14, 12, 14, 14);

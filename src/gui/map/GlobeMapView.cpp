@@ -248,8 +248,7 @@ GlobeMapView::GlobeMapView(QWidget* parent)
                     m_weatherRadarSource.frameTime());
             });
 
-    m_attribution = new QLabel(
-        QStringLiteral("© <a href=\"https://www.openstreetmap.org/copyright\">OpenStreetMap</a> contributors"), this);
+    m_attribution = new QLabel(this);
     m_attribution->setObjectName(QStringLiteral("globeMapAttribution"));
     m_attribution->setOpenExternalLinks(true);
     m_legend = new QLabel(this);
@@ -2027,7 +2026,7 @@ void GlobeMapView::setDetailedAttributionVisible(bool visible)
 
 void GlobeMapView::updateMapAttribution()
 {
-    QString text = QStringLiteral("© <a href=\"https://www.openstreetmap.org/copyright\">OpenStreetMap</a> contributors");
+    QString text = BasemapStyle::osmCredit(m_attribution);
     if (m_detailedAttributionVisible && m_cityLightsVisible) {
         text += QStringLiteral(" · Lights: NASA/GSFC, 2016");
     }
@@ -2868,6 +2867,7 @@ void GlobeMapView::updateTheme()
         " color: {{color.text.primary}}; border: 1px solid {{color.border.subtle}};"
         " border-radius: 4px; padding: 4px 6px; font-size: 10px; }");
     theme.applyStyleSheet(m_attribution, overlayStyle);
+    updateMapAttribution();   // its link color follows the theme
     theme.applyStyleSheet(m_legend, overlayStyle);
     theme.applyStyleSheet(m_hoverCard, overlayStyle);
     const QString buttonStyle = QStringLiteral(

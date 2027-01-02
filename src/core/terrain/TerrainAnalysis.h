@@ -6,8 +6,7 @@
 #include <optional>
 #include <vector>
 
-// Elevation pattern of horizontally polarized HF antennas over a terrain
-// profile, by the full wave or by rays: Fresnel reflection, and uniform-theory
+// Elevation pattern of HF antennas over a terrain profile, by the full wave or by rays: Fresnel reflection, and uniform-theory
 // diffraction at the terrain's edges. The rays are ported from OpenHFTA and the
 // full wave from LU5DX Terrain Analyzer; see THIRD_PARTY_LICENSES.
 
@@ -27,7 +26,18 @@ enum class TerrainAntenna {
     Yagi5,
     Yagi6,
     Yagi8,
+    // A quarter-wave vertical, its foot on the ground in a complete screen of
+    // radials. It has no height of its own.
+    VerticalOnGround,
+    // A quarter-wave vertical over four quarter-wave radials in the air, which
+    // are the height given.
+    VerticalRaised,
 };
+
+constexpr bool isVerticalAntenna(TerrainAntenna antenna)
+{
+    return antenna == TerrainAntenna::VerticalOnGround || antenna == TerrainAntenna::VerticalRaised;
+}
 
 struct TerrainAntennaElement {
     double heightFt{0.0};
@@ -40,7 +50,7 @@ struct TerrainGround {
 };
 
 enum class TerrainModel {
-    // OpenHFTA's results: terrain edges conduct perfectly, and the strength
+    // OpenHFTA's results, with its fixed antennas: terrain edges conduct perfectly, and the strength
     // lost in a reflection is left out of the reflected-only rays.
     Reference,
     // Soil losses in every reflection and, by Luebbers' method, at every edge
@@ -93,7 +103,8 @@ inline constexpr double kTerrainMaxConductivitySm = 1e7;
 
 // True if the request can be analysed: 2 to kTerrainMaxPoints finite points
 // starting at distance 0 with rising distances, 1 to 4 elements above ground,
-// 1.8 to 54 MHz, and everything within the limits above.
+// 1.8 to 54 MHz, and everything within the limits above. A vertical is always
+// one element, and needs the full wave; on the ground its height is 0.
 bool isValidTerrainRequest(const TerrainRequest& request);
 
 // Runs for many seconds on the longest profiles at the highest frequencies: call it off the GUI thread.

@@ -18,6 +18,8 @@ struct Palette {
 };
 
 [[nodiscard]] Palette paletteFor(const QWidget* widget);
+// The colors of a named theme scope.
+[[nodiscard]] Palette paletteAt(const QString& scope);
 
 // The widget's own font at a size and weight.
 [[nodiscard]] QFont sized(const QWidget* w, int px, QFont::Weight weight = QFont::Normal);

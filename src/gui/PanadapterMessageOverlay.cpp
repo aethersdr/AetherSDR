@@ -878,7 +878,7 @@ void PanadapterMessageOverlay::updateActionButtons(Item& item)
             button,
             QStringLiteral("QPushButton { color: {{color.text.primary}};"
                            " background: {{color.tile.key|color.background.2}};"
-                           " border: 1px solid {{color.tile.keyEdge|color.border.strong}}; border-radius: 4px;"
+                           " border: 1px solid {{color.tile.keyEdge|color.border.strong}}; border-radius: {{sizing.key.radius|4}}px; font-weight: {{style.keyWeight|400}};"
                            " font-size: 10pt; padding: 0px 8px; }"
                            "QPushButton:hover, QPushButton:focus {"
                            " border-color: {{color.accent.bright}}; }"));

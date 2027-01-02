@@ -50,12 +50,14 @@ TerrainSceneView::TerrainSceneView(QWidget* parent)
 }
 
 void TerrainSceneView::setTerrain(const QString& name, const std::vector<TerrainPoint>& profile,
-                                  const std::vector<double>& heightsFt, bool metric)
+                                  const std::vector<double>& heightsFt, double uprightFt,
+                                  bool metric)
 {
     m_name = name;
     m_profile = profile;
     m_heights = heightsFt;
     std::sort(m_heights.begin(), m_heights.end());
+    m_uprightFt = uprightFt;
     m_metric = metric;
     place();
     invalidateStill();
@@ -91,7 +93,8 @@ void TerrainSceneView::place()
     s.perFoot = (s.right - s.left) / m_profile.back().distanceFt;
     // The antenna counts too: in a low window there must be sky above it.
     const double highest = std::max(high->heightFt, m_profile.front().heightFt
-                                                        + (m_heights.empty() ? 0.0 : m_heights.back()));
+                                                        + (m_heights.empty() ? 0.0 : m_heights.back())
+                                                        + m_uprightFt);
     const double relief = (highest - low->heightFt) * s.perFoot;
     const double most = std::max(10.0, std::min(kMostRelief * (s.bottom - 10.0),
                                                 s.bottom - kEarth - s.top - 60.0));
@@ -108,7 +111,7 @@ void TerrainSceneView::place()
     s.lowFt = low->heightFt;
     s.lowY = s.bottom - kEarth;
     m_place = s;
-    double middle = 0.0;
+    double middle = m_uprightFt / 2.0;
     for (const double height : m_heights) {
         middle += height / static_cast<double>(m_heights.size());
     }
@@ -433,7 +436,14 @@ void TerrainSceneView::paintLive(QPainter& p, const Palette& c)
         const QPointF at(m_place.left, yOf(m_profile.front().heightFt + height));
         drawGlow(p, at, 0.9 * light(), true);
         p.setPen(QPen(c.hot, 2.0, Qt::SolidLine, Qt::RoundCap));
-        p.drawLine(at - QPointF(5.0, 0.0), at + QPointF(5.0, 0.0));
+        if (m_uprightFt > 0.0) {
+            // Long enough to see, also where the whole scene is miles wide.
+            const double top = yOf(m_profile.front().heightFt + height + m_uprightFt);
+            p.drawLine(at, QPointF(at.x(), std::min(top, at.y() - 7.0)));
+        }
+        if (m_uprightFt <= 0.0 || height > 0.0) {
+            p.drawLine(at - QPointF(5.0, 0.0), at + QPointF(5.0, 0.0));
+        }
     }
 
     if (!curves().isEmpty()) {

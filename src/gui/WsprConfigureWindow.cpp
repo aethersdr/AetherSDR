@@ -4,7 +4,6 @@
 #include "CanonMessageBox.h"
 #include "CanonTableStyle.h"
 #include "ReceiverDaxCombo.h"
-#include "RoundedMenu.h"
 #include "ScopedChildWidget.h"
 
 #include "core/TailnetShimTokenStore.h"
@@ -74,7 +73,7 @@ constexpr const char* kWsprStyle =
     " border-radius: 6px; }"
     "QTableWidget#wsHopTable:disabled { color: {{color.canon.muted}}; }"
     "QPushButton { background: {{color.canon.key|color.canon.control}}; color: {{color.canon.keyInk|color.canon.cyan}};"
-    " border: 1px solid {{color.canon.lineHi}}; border-radius: 4px; padding: 6px 16px;"
+    " border: 1px solid {{color.canon.lineHi}}; border-radius: {{sizing.key.radius|4}}px; padding: 6px 16px;"
     " font-size: 12px; font-weight: bold; }"
     "QPushButton:hover { background: {{color.canon.key|color.canon.nested}}; color: {{color.canon.aqua}}; }"
     "QPushButton:focus { border-color: {{color.canon.aqua}}; }"
@@ -167,10 +166,7 @@ WsprConfigureWindow::WsprConfigureWindow(RadioModel* model, QWidget* parent)
     bodyWidget()->setObjectName(QStringLiteral("wsprBody"));
     applyCanonSheet(bodyWidget(), [] {
         return QString::fromLatin1(kWsprStyle) + canonIndicatorRules() + canonSpinArrowRules()
-             + canonItemCheckRules(QStringLiteral("QTableWidget")) + canonTableRules()
-             + (glassMenus() ? QStringLiteral("QTableCornerButton::section { background: {{color.canon.raised}};"
-                                              " border: none; border-bottom: 1px solid {{color.canon.line}}; }")
-                             : QString());
+             + canonItemCheckRules(QStringLiteral("QTableWidget")) + canonTableRules();
     });
 
     QWidget* body = bodyWidget();
