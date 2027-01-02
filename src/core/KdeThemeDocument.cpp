@@ -496,6 +496,12 @@ void makeAppletsSeeThrough(QJsonObject* document)
                              {QStringLiteral("color.tile.line"), faded("color.text.primary", 0.25F)}};
     root = with(root, {QStringLiteral("applet")}, ground);
     root = with(root, {QStringLiteral("canon"), QStringLiteral("applet")}, ground);
+    // These share the applets' colors, but no applet panel lies under them.
+    const QJsonObject solid{{QStringLiteral("color.tile.clear"), faded("color.tile.clear", 1.0F)}};
+    for (const char* name : {"bandStack", "cwx", "dspPopup", "dvk", "editor", "message",
+                             "panadapter", "radios", "station", "titlebar"}) {
+        root = with(root, {QStringLiteral("applet"), QLatin1String(name)}, solid);
+    }
 
     // An applet's header lies on its panel too.
     QJsonObject header;
